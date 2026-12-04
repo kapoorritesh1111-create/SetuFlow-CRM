@@ -25,60 +25,60 @@ export async function GET() {
     if(roleError) return reply({error:'Unable to verify report permissions.'},503);
     const allowed=(roleRows??[]).some((r:any)=>['owner','admin'].includes(String(r.roles?.name??'').toLowerCase()));
     if(!allowed && !targetMember.is_internal_support) return reply({error:'Stark Packmate owner, admin or assigned internal support access is required.'},403);
-    const now = Date.now(), end = Math.floor((now+IST)/DAY)*DAY-IST, start=end-28*DAY;
-    const iso=(t:number)=>new Date(t).toISOString();
-    const date=(t:number)=>iso(t+IST).slice(0,10);
-    const index=(t:string|null)=>t ? Math.floor((Date.parse(t)-start)/(7*DAY)) : -1;
-    const weeks=Array.from({length:4},(_,i)=>({from:date(start+i*7*DAY),to:date(start+(i+1)*7*DAY-DAY),inquiries:0,converted:0,other:0,leads:0,quotes:0,inboundWon:0,otherWon:0,incoming:0,outgoing:0,active:0}));
-    async function rows(table:string,columns:string,configure?:(q:any)=>any,order='id'):Promise<any[]> {
+    async function rows(table:string,cols:string,configure?:(q:any)=>any,org=true):Promise<any[]>{
       const out:any[]=[];
       for(let offset=0;offset<100000;offset+=1000){
-        let q=db.from(table).select(columns).eq('organization_id',ORG);
-        if(configure) q=configure(q);
-        const {data,error}=await q.order(order).range(offset,offset+999);
-        if(error) throw new Error(table);
-        out.push(...(data??[])); if((data??[]).length<1000) return out;
-      }
-      throw new Error('Report row limit');
+        let q=db.from(table).select(cols);if(org)q=q.eq('organization_id',ORG);if(configure)q=configure(q);
+        const {data,error}=await q.order('id').range(offset,offset+999);
+        if(error)throw new Error(table);out.push(...(data??[]));if((data??[]).length<1000)return out;
+      }throw new Error('Report row limit');
     }
-    const window=(col:string)=>(q:any)=>q.gte(col,iso(start)).lt(col,iso(end));
-    const [leads,links1,links2,history,pipelines,inquiries,quotes,audits,activities,members]=await Promise.all([
-      rows('leads','id,created_at,created_by'),
-      rows('lead_intake_staging','id,qualified_lead_id',q=>q.not('qualified_lead_id','is',null)),
-      rows('lead_intake_inquiries','id,qualified_lead_id',q=>q.not('qualified_lead_id','is',null)),
+    const [leads,intakes,inquiries,quotes,history,pipelines,meetings,members,families,activities,followups,audits]=await Promise.all([
+      rows('leads','id,created_at,created_by,owner_user_id,company_name,source_type,source_label,lead_type,stage_id,main_product_category,product_type,deal_value,deal_currency'),
+      rows('lead_intake_staging','id,qualified_lead_id,qualified_at,qualified_by,company_name,person_name,contact_name,source_provider,channel_source,setu_assigned_user_id,setu_assigned_name,packaging_type,pouch_type'),
+      rows('lead_intake_inquiries','id,intake_id,started_at,qualified_at,qualified_by,qualified_lead_id,provider,status'),
+      rows('quotes','id,created_at,created_by,lead_id,quote_number,status,sent_at,source_type'),
       rows('lead_stage_history','id,lead_id,to_stage_id,changed_at,changed_by'),
       rows('pipelines','id'),
-      rows('lead_intake_inquiries','id,started_at',window('started_at')),
-      rows('quotes','id,created_at,created_by,status',window('created_at')),
-      rows('audit_logs','id,actor_user_id,created_at',window('created_at')),
-      rows('lead_activities','id,actor_user_id,occurred_at',window('occurred_at')),
-      rows('organization_members','id,user_id,is_active,is_internal_support',q=>q.eq('is_active',true).eq('is_internal_support',false))
+      rows('calendar_events','id,starts_at,created_at,created_by,owner_user_id,title,status,meeting_metadata',q=>q.eq('meeting_metadata->>sales_meeting','true')),
+      rows('organization_members','id,user_id,display_name,is_active,is_internal_support'),
+      rows('packaging_service_families','id,name'),
+      rows('lead_activities','id,actor_user_id,lead_id,occurred_at,kind'),
+      rows('lead_follow_ups','id,lead_id,assigned_user_id,created_at,scheduled_at,completed_at,status,created_by'),
+      rows('audit_logs','id,actor_user_id,created_at')
     ]);
-    const {data:stages,error:stageError}=await db.from('pipeline_stages').select('id,is_won').in('pipeline_id',pipelines.map(x=>x.id));
-    if(stageError) throw new Error('Stages');
-    const wonStages=new Set((stages??[]).filter((x:any)=>x.is_won).map((x:any)=>x.id));
-    const linked=new Set([...links1,...links2].map(x=>x.qualified_lead_id));
-    const known=new Set(leads.map(x=>x.id));
-    const activeMembers=new Set(members.map(x=>x.user_id)), active=weeks.map(()=>new Set<string>());
-    function touch(t:string,u:string){const i=index(t);if(weeks[i]&&activeMembers.has(u))active[i].add(u);}
-    for(const x of inquiries){const w=weeks[index(x.started_at)];if(w)w.inquiries++;}
-    for(const x of leads){const w=weeks[index(x.created_at)];if(w){w.leads++;if(linked.has(x.id))w.converted++;else w.other++;touch(x.created_at,x.created_by);}}
-    for(const x of quotes){const w=weeks[index(x.created_at)];if(w){w.quotes++;touch(x.created_at,x.created_by);}}
-    const first=new Map<string,string>();
-    for(const x of history){touch(x.changed_at,x.changed_by);if(known.has(x.lead_id)&&wonStages.has(x.to_stage_id)&&(!first.has(x.lead_id)||Date.parse(x.changed_at)<Date.parse(first.get(x.lead_id)!)))first.set(x.lead_id,x.changed_at);}
-    for(const [id,t] of first){const w=weeks[index(t)];if(w){if(linked.has(id))w.inboundWon++;else w.otherWon++;}}
-    for(const x of audits)touch(x.created_at,x.actor_user_id);
-    for(const x of activities)touch(x.occurred_at,x.actor_user_id);
-    await Promise.all(weeks.map(async(w,i)=>{
-      w.active=active[i].size;
-      for(const direction of ['inbound','outbound']){
-        const col=direction==='inbound'?'received_at':'sent_at';
-        const a=iso(start+i*7*DAY), b=iso(start+(i+1)*7*DAY);
-        const {count,error}=await db.from('lead_intake_messages').select('id',{count:'exact',head:true}).eq('organization_id',ORG).eq('direction',direction).or('and('+col+'.gte.'+a+','+col+'.lt.'+b+'),and('+col+'.is.null,created_at.gte.'+a+',created_at.lt.'+b+')');
-        if(error||count===null)throw new Error('Messages');
-        if(direction==='inbound')w.incoming=count;else w.outgoing=count;
-      }
-    }));
-    return reply({weeks,activeUsers:new Set(active.flatMap(s=>Array.from(s))).size,enabledUsers:members.length,updatedAt:iso(now),organization:'Stark Packmate'});
-  } catch { return reply({error:'Live data could not be loaded. Retry or contact SETU support.'},500); }
+    const stageRows=await rows('pipeline_stages','id,name,is_won,is_lost',q=>q.in('pipeline_id',pipelines.map(x=>x.id)),false);
+    const stages=new Map(stageRows.map(x=>[x.id,x]));
+    const familyNames=new Map(families.map(x=>[x.id,x.name]));
+    const quoteFamilies=new Map<string,Set<string>>();
+    for(let i=0;i<quotes.length;i+=150){
+      const batch=quotes.slice(i,i+150).map(x=>x.id);
+      const lines=await rows('quote_line_items','id,quote_id,packaging_family_id',q=>q.in('quote_id',batch),false);
+      for(const line of lines){const name=familyNames.get(line.packaging_family_id);if(name){if(!quoteFamilies.has(line.quote_id))quoteFamilies.set(line.quote_id,new Set());quoteFamilies.get(line.quote_id)!.add(name);}}
+    }
+    const memberMap=new Map(members.map(x=>[x.user_id,x]));
+    const roles=members.length?await rows('user_roles','id,organization_member_id,roles(name)',q=>q.in('organization_member_id',members.map(x=>x.id)),false):[];
+    const roleMap=new Map<string,string[]>();for(const x of roles){const name=x.roles?.name;if(name){const a=roleMap.get(x.organization_member_id)??[];a.push(name);roleMap.set(x.organization_member_id,a);}}
+    const users=members.map(x=>({id:x.user_id,name:x.display_name||'Unnamed user',active:x.is_active,support:x.is_internal_support,roles:roleMap.get(x.id)??[]}));
+    const intakeMap=new Map(intakes.map(x=>[x.id,x]));
+    const linked=new Set([...intakes,...inquiries].map(x=>x.qualified_lead_id).filter(Boolean));
+    const leadMap=new Map(leads.map(x=>[x.id,x]));
+    const tidy=(v:any)=>String(v??'').trim();
+    const source=(v:any)=>tidy(v)||'Unspecified';
+    const ldim=(l:any)=>({customer:tidy(l?.company_name)||'Unnamed customer',source:source(l?.source_type),type:linked.has(l?.id)?'Inbound-linked':'Other CRM',product:[tidy(l?.main_product_category||l?.product_type)].filter(Boolean),stage:stages.get(l?.stage_id)?.name||'Unspecified'});
+    const idim=(i:any,p:any)=>({customer:tidy(i?.company_name||i?.person_name||i?.contact_name)||'Unnamed inquiry',source:source(i?.source_provider||p),type:'Inbound-linked',product:[tidy(i?.pouch_type||i?.packaging_type)].filter(Boolean),stage:tidy(i?.status)||'Unspecified'});
+    const events:any[]=[];
+    const add=(metric:string,id:string,at:any,user:any,dim:any,extra:any={})=>{if(at&&Number.isFinite(Date.parse(at)))events.push({metric,id,at,user:user||'',...dim,...extra});};
+    for(const x of inquiries){const i=intakeMap.get(x.intake_id);add('inquiries',x.id,x.started_at,i?.setu_assigned_user_id,idim(i,x.provider),{ref:x.intake_id,entity:'inbound',stage:x.status||'Unspecified'});}
+    for(const l of leads){const dim=ldim(l);add('leads',l.id,l.created_at,l.created_by,dim,{ref:l.id,entity:'lead'});if(linked.has(l.id))add('converted',l.id,l.created_at,l.created_by,dim,{ref:l.id,entity:'lead'});}
+    for(const q of quotes){const l=leadMap.get(q.lead_id),dim=ldim(l);add('quotes',q.id,q.created_at,q.created_by,{...dim,source:source(l?.source_type||q.source_type),product:Array.from(quoteFamilies.get(q.id)??new Set(dim.product)),stage:q.status||'Unspecified'},{ref:q.id,entity:'quote',number:q.quote_number||''});}
+    const first=new Map<string,any>();for(const x of history){if(stages.get(x.to_stage_id)?.is_won&&leadMap.has(x.lead_id)&&(!first.has(x.lead_id)||Date.parse(x.changed_at)<Date.parse(first.get(x.lead_id).changed_at)))first.set(x.lead_id,x);}
+    for(const [id,x] of first){const l=leadMap.get(id),dim=ldim(l);add('wins',id,x.changed_at,x.changed_by,{...dim,stage:'Won'},{ref:id,entity:'lead',value:Number(l?.deal_value)||0,currency:l?.deal_currency||''});}
+    for(const x of activities){const l=leadMap.get(x.lead_id);add('activities',x.id,x.occurred_at,x.actor_user_id,ldim(l),{ref:x.lead_id,entity:'lead',number:x.kind||''});}
+    for(const x of followups){const l=leadMap.get(x.lead_id);add('followups',x.id,x.created_at,x.created_by||x.assigned_user_id,{...ldim(l),stage:x.status||'Unspecified'},{ref:x.lead_id,entity:'lead',scheduled:x.scheduled_at,completed:x.completed_at});}
+    const meetingList=meetings.map(x=>{const m=x.meeting_metadata??{},isInbound=m.entity_type==='inbound_lead',dim=isInbound?idim(intakeMap.get(m.entity_id),''):ldim(leadMap.get(m.entity_id));return {id:x.id,at:x.created_at,starts:x.starts_at,user:x.owner_user_id||x.created_by||'',...dim,customer:tidy(m.company_name)||dim.customer,stage:x.status==='cancelled'?'cancelled':m.meeting_status||'scheduled',booking:m.booking_type||'unspecified',ref:m.entity_id||'',entity:isInbound?'inbound':'lead',completed:m.completed_at||null};});
+    for(const m of meetingList){if(m.booking!=='walk_in')add('meetings',m.id,m.at,m.user,m,{at:m.at});if(m.completed)add('meetingCompleted',m.id,m.completed,m.user,m,{at:m.completed});}
+    const activityDays=new Map<string,{user:string,at:string}>();for(const x of [...audits.map(a=>({user:a.actor_user_id,at:a.created_at})),...events]){if(x.user&&x.at&&memberMap.has(x.user)){const day=new Date(Date.parse(x.at)+IST).toISOString().slice(0,10);activityDays.set(x.user+day,{user:x.user,at:day+'T00:00:00+05:30'});}}
+    return reply({events,meetings:meetingList,users,activityDays:Array.from(activityDays.values()),updatedAt:new Date().toISOString(),organization:'Stark Packmate'});
+  }catch(error){console.error('Stark report failed',error instanceof Error?error.message:'Unknown');return reply({error:'Live report could not load. Retry or contact SETU support.'},500);}
 }
