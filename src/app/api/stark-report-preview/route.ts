@@ -11,9 +11,20 @@ export async function GET() {
   try {
     const ws = await getWorkspaceAccess();
     if (!ws.user) return reply({error:'Sign in to Setu Flow first.'},401);
-    if (!ws.membership?.is_active || ws.organization?.id !== ORG || !ws.canAccessAdmin) return reply({error:'Select Stark Packmate and sign in as an owner or admin.'},403);
     const db = createAdminSupabaseClient() as any;
     if (!db) return reply({error:'Reporting service unavailable.'},503);
+    // This dedicated report targets Stark Packmate, regardless of the active workspace cookie.
+    // Authorize against the signed-in user's actual, active target-organization membership.
+    const {data:targetMember,error:membershipError}=await db.from('organization_members')
+      .select('id,is_active,is_internal_support').eq('organization_id',ORG)
+      .eq('user_id',ws.user.id).eq('is_active',true).maybeSingle();
+    if(membershipError) return reply({error:'Unable to verify report access.'},503);
+    if(!targetMember) return reply({error:'An active Stark Packmate membership is required.'},403);
+    const {data:roleRows,error:roleError}=await db.from('user_roles')
+      .select('roles(name)').eq('organization_member_id',targetMember.id);
+    if(roleError) return reply({error:'Unable to verify report permissions.'},503);
+    const allowed=(roleRows??[]).some((r:any)=>['owner','admin'].includes(String(r.roles?.name??'').toLowerCase()));
+    if(!allowed && !targetMember.is_internal_support) return reply({error:'Stark Packmate owner, admin or assigned internal support access is required.'},403);
     const now = Date.now(), end = Math.floor((now+IST)/DAY)*DAY-IST, start=end-28*DAY;
     const iso=(t:number)=>new Date(t).toISOString();
     const date=(t:number)=>iso(t+IST).slice(0,10);
