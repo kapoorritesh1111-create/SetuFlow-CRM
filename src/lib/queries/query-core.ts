@@ -1,3 +1,4 @@
+import { buildLeadServiceFamilyFilter, type LeadFamilyFilter } from '@/features/leads/lib/service-family-filter';
 import { readVisibleLeadRelatedPages } from './visible-lead-related-pages';
 import { createScopedIdBatchReader } from './scoped-id-batches';
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
@@ -356,6 +357,7 @@ export type LeadsPageData = QueryIssuePayload & {
   profiles: Pick<ProfileRow, 'id' | 'full_name' | 'username'>[];
   countries: Pick<CountryRow, 'id' | 'name' | 'phone_code' | 'market_id'>[];
   leadMarkets: Pick<LeadMarketRow, 'lead_id' | 'market_id'>[];
+  packagingProductFilter?: LeadFamilyFilter;
   leadProductInterests: Pick<LeadProductInterestRow, 'lead_id' | 'product_id'>[];
   followUps: Pick<
     FollowUpRow,
@@ -2225,12 +2227,17 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
 
   const issues: string[] = [];
   const supabase = await createClient();
+  const useServiceFamilies = organizationId === 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
+  const familyCatalog = useServiceFamilies
+    ? supabase.from('packaging_service_families').select('id,name,slug').eq('organization_id', organizationId)
+      .eq('is_active', true).order('sort_order').order('name')
+    : Promise.resolve({ data: [], error: null });
   const [{ stages, pipelines }, memberUserIds] = await Promise.all([
     getOrganizationStages(organizationId, issues),
     getOrganizationMemberUserIds(organizationId, issues),
   ]);
 
-  const [leadsResult, nextStepsResult, tradeEventsResult, productCategoriesResult, productsResult, marketsResult, countriesResult] =
+  const [leadsResult, nextStepsResult, tradeEventsResult, productCategoriesResult, productsResult, marketsResult, countriesResult, serviceFamiliesResult] =
     await Promise.all([
       supabase
         .from('leads')
@@ -2257,6 +2264,7 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
       supabase.from('products').select('id, name, sku, category_id').eq('organization_id', organizationId).eq('is_active', true).order('name'),
       supabase.from('markets').select('id, name').eq('organization_id', organizationId).eq('is_active', true).order('sort_order'),
       supabase.from('countries').select('id, name, phone_code, market_id, iso2_code').eq('organization_id', organizationId).eq('is_active', true).order('name'),
+      familyCatalog,
     ]);
 
   addIssue(issues, 'leads', leadsResult.error);
@@ -2266,6 +2274,7 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
   addIssue(issues, 'products', productsResult.error);
   addIssue(issues, 'markets', marketsResult.error);
   addIssue(issues, 'countries', countriesResult.error);
+  addIssue(issues, 'packaging service families', serviceFamiliesResult.error);
 
   const leadIds = (rows(leadsResult.data) as LeadsPageData['leads']).map((lead) => lead.id);
   const readRelated = createScopedIdBatchReader();
@@ -2295,7 +2304,9 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
     }),
     readVisibleLeadRelatedPages(leadIds, (after, size) => {
       const query = supabase.from('lead_product_interests')
-        .select('id,lead_id,product_id,parent:leads!lead_product_interests_lead_id_fkey!inner(id)')
+        .select(useServiceFamilies
+          ? 'id,lead_id,product_id,interest_type,family_id:source_context->>family_id,pouch_type:source_context->>pouch_type,packaging_type:source_context->>packaging_type,parent:leads!lead_product_interests_lead_id_fkey!inner(id)'
+          : 'id,lead_id,product_id,parent:leads!lead_product_interests_lead_id_fkey!inner(id)')
         .eq('organization_id', organizationId).eq('parent.organization_id', organizationId)
         .order('id', { ascending: true }).limit(size);
       return after ? query.gt('id', after) : query;
@@ -2438,6 +2449,15 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
     versionLineItems,
   );
 
+  const packagingProductFilter = useServiceFamilies ? buildLeadServiceFamilyFilter({
+    allowedLeadIds: leadIds,
+    families: rows(serviceFamiliesResult.data) as Array<{id:string;name:string;slug:string}>,
+    requirements: leadProductsRows.data,
+    quotes,
+    quoteLines: quoteLineItems.map(row => ({quote_id:row.quote_id, family_id:row.packaging_family_id, line_type:row.line_type})),
+    versionLines: versionLineItems,
+  }) : undefined;
+
   const interestedProductIds = new Set(
     mergedLeadProductInterests.map((item) => item.product_id).filter(Boolean)
   );
@@ -2550,7 +2570,8 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
     profiles,
     countries: rows(countriesResult.data) as LeadsPageData['countries'],
     leadMarkets: rows(leadMarketsRows.data) as LeadsPageData['leadMarkets'],
-    leadProductInterests: mergedLeadProductInterests as LeadsPageData['leadProductInterests'],
+    leadProductInterests: mergedLeadProductInterests.map(({lead_id,product_id}) => ({lead_id,product_id})) as LeadsPageData['leadProductInterests'],
+    packagingProductFilter,
     followUps: limitItemsPerKey(
       rows(followUpsResult.data) as LeadsPageData['followUps'],
       (item) => item.lead_id,

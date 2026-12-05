@@ -211,7 +211,7 @@ export default async function LeadsPage({
             country_id: lead.country_id ?? null,
           }))}
           leadMarkets={data.leadMarkets}
-          leadProductInterests={data.leadProductInterests}
+          leadProductInterests={data.packagingProductFilter?.links ?? data.leadProductInterests}
           countries={data.countries.map((country) => ({ id: country.id, market_id: country.market_id ?? null }))}
         />
         <LeadsWorkspace
@@ -229,6 +229,7 @@ export default async function LeadsPage({
           tradeEvents={data.tradeEvents}
           productCategories={data.productCategories}
           products={data.products}
+          packagingProductFilter={data.packagingProductFilter}
           markets={data.markets}
           profiles={data.profiles}
           countries={data.countries}

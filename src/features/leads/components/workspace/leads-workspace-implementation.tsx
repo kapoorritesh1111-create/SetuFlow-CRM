@@ -212,6 +212,7 @@ export function LeadsWorkspace({
   tradeEvents,
   productCategories,
   products,
+  packagingProductFilter,
   markets,
   profiles,
   countries,
@@ -627,6 +628,21 @@ export function LeadsWorkspace({
     return map;
   }, [workspaceLeadProductInterests]);
 
+  const filterProducts = packagingProductFilter?.choices ?? products;
+  const productFilterLinks = useMemo(() => {
+    if (!packagingProductFilter) return leadProductsMap;
+    const mapped = new Map<string, string[]>();
+    for (const row of packagingProductFilter.links) {
+      mapped.set(row.lead_id, [...(mapped.get(row.lead_id) ?? []), row.product_id]);
+    }
+    return mapped;
+  }, [packagingProductFilter, leadProductsMap]);
+  useEffect(() => {
+    if (packagingProductFilter && productIdFilter && !packagingProductFilter.choices.some(choice => choice.id === productIdFilter)) {
+      setProductIdFilter('');
+    }
+  }, [packagingProductFilter, productIdFilter]);
+
   const savedViewsBase: Array<{ id: SavedView; label: string; description: string }> = activeJourney
     ? [
         { id: activeJourney.key === 'buyer' ? 'buyers' : 'suppliers', label: activeJourney.queueLabel, description: `${activeJourney.pluralLabel} only, with dedicated journey copy and defaults.` },
@@ -683,7 +699,7 @@ export function LeadsWorkspace({
       const matchesStage = !stageIdFilter || lead.stage_id === stageIdFilter;
       const matchesCountry = !countryIdFilter || lead.country_id === countryIdFilter;
       const matchesMarket = !marketIdFilter || (leadMarketsMap.get(lead.id)?.includes(marketIdFilter) ?? false);
-      const matchesProduct = !productIdFilter || (leadProductsMap.get(lead.id)?.includes(productIdFilter) ?? false);
+      const matchesProduct = !productIdFilter || (productFilterLinks.get(lead.id)?.includes(productIdFilter) ?? false);
       const matchesTradeEvent = !tradeEventFilter || lead.trade_event_id === tradeEventFilter;
 
       const matchesFilters =
@@ -712,7 +728,7 @@ export function LeadsWorkspace({
       );
       return matchesSavedView && matchesSearch && matchesFilters && matchesToday && matchesAdvanced;
     });
-  }, [currentUserId, leadTypeFilter, ownerId, savedView, search, pipelineIdFilter, stageIdFilter, countryIdFilter, marketIdFilter, productIdFilter, tradeEventFilter, todayFilter, todayLeadIdSet, workspaceLeads, leadMarketsMap, leadProductsMap, stableNowIso, advDealMin, advDealMax, advFollowUpTiming, advSourceType, terminalStageIds]);
+  }, [currentUserId, leadTypeFilter, ownerId, savedView, search, pipelineIdFilter, stageIdFilter, countryIdFilter, marketIdFilter, productIdFilter, tradeEventFilter, todayFilter, todayLeadIdSet, workspaceLeads, leadMarketsMap, productFilterLinks, stableNowIso, advDealMin, advDealMax, advFollowUpTiming, advSourceType, terminalStageIds]);
 
   // SF-18-101: Feed live context to Guru widget
   const overdueCountForGuru = preparedLeads.filter(l => getStableFollowUpVisualState(l.next_follow_up_at, stableNowIso) === 'overdue').length;
@@ -1481,7 +1497,7 @@ export function LeadsWorkspace({
     stageIdFilter ? { key: 'stage', label: `Stage: ${stageMap.get(stageIdFilter) ?? 'Selected stage'}`, clear: () => setStageIdFilter('') } : null,
     countryIdFilter ? { key: 'country', label: `Country: ${countries.find((country) => country.id === countryIdFilter)?.name ?? 'Selected country'}`, clear: () => setCountryIdFilter('') } : null,
     marketIdFilter ? { key: 'market', label: `Market: ${markets.find((market) => market.id === marketIdFilter)?.name ?? 'Selected market'}`, clear: () => setMarketIdFilter('') } : null,
-    productIdFilter ? { key: 'product', label: `Product: ${products.find((product) => product.id === productIdFilter)?.name ?? 'Selected product'}`, clear: () => setProductIdFilter('') } : null,
+    productIdFilter ? { key: 'product', label: `Product: ${filterProducts.find((product) => product.id === productIdFilter)?.name ?? 'Selected product'}`, clear: () => setProductIdFilter('') } : null,
     tradeEventFilter ? { key: 'event', label: `Source event: ${tradeEventMap.get(tradeEventFilter) ?? 'Selected event'}`, clear: () => handleTradeEventFilterChange('') } : null,
   ].filter(Boolean) as Array<{ key: string; label: string; clear: () => void }>;
 
@@ -1553,7 +1569,7 @@ export function LeadsWorkspace({
             <select value={productIdFilter} onChange={(e) => setProductIdFilter(e.target.value)}
               className="border-none bg-transparent outline-none text-xs font-bold text-slate-800 appearance-none cursor-pointer leading-snug">
               <option value="">All products ▾</option>
-              {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {filterProducts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
         </label>
