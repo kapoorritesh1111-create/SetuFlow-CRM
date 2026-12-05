@@ -131,6 +131,22 @@ export function applyPackagingFilters(facts: FilterableFacts, request: Packaging
 }
 
 /** Use the same facts and identity counts when moving from a filtered metric to its underlying records. */
+export function selectPackagingOutcomeEvidence(rows: readonly TimedKpiFact[] | null, period: PackagingKpiWindow, page: number, size: number) {
+  const selected = selectPackagingFilteredEvidenceIds(rows, period, page, size);
+  if (!selected || !rows) return null;
+  const dates = new Map<string,string>();
+  const inPage = new Set(selected.ids);
+  const min = period.startUtc === null ? -Infinity : Date.parse(period.startUtc);
+  const max = Date.parse(period.endUtc);
+  for (const fact of rows) {
+    const at = Date.parse(fact.occurredAt);
+    if (!inPage.has(fact.id) || !(at >= min && at < max)) continue;
+    const current = dates.get(fact.id);
+    if (!current || at > Date.parse(current)) dates.set(fact.id,fact.occurredAt);
+  }
+  return { ...selected, dates };
+}
+
 export function selectPackagingFilteredEvidenceIds(
   rows: readonly TimedKpiFact[] | null,
   period: PackagingKpiWindow,
@@ -153,4 +169,26 @@ export function selectPackagingFilteredEvidenceIds(
   const matching = [...seen].sort(([leftId, leftAt], [rightId, rightAt]) =>
     rightAt - leftAt || (rightId < leftId ? -1 : rightId > leftId ? 1 : 0));
   return { ids: matching.slice(start, start + size).map(([id]) => id), hasMore: matching.length > start + size };
+}
+
+/** Detail filters need an explicit evidence path in both the UI and export. */
+export function supportsPackagingDetailFilters(
+  detail: 'pipeline' | 'commercial' | 'operations',
+  request: PackagingFilterRequest,
+) {
+  if (!request.ok) return false;
+  if (!request.active) return true;
+  const f = request.filters;
+  if (f.provider || f.employee || detail === 'operations') return false;
+  if (detail === 'pipeline') return !f.productFamily && (!f.stage || f.stage.kind === 'crm');
+  return !f.stage || f.stage.kind === 'quotation';
+}
+
+export function matchesPackagingPipelineCohort(lead: { id: string; stage_id: string | null }, f: PackagingFilters) {
+  return (!f.customer || lead.id === f.customer) && (!f.stage || f.stage.kind === 'crm' && lead.stage_id === f.stage.value);
+}
+
+export function matchesPackagingCommercialCohort(quote: { lead_id: string | null; status: string | null }, f: PackagingFilters) {
+  return (!f.customer || quote.lead_id === f.customer)
+    && (!f.stage || f.stage.kind === 'quotation' && quote.status?.toLowerCase().trim() === f.stage.value);
 }

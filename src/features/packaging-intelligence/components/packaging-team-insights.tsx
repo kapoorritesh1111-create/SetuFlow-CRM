@@ -8,6 +8,8 @@ const metrics: Array<[keyof PackagingScorecardCounts, string]> = [
 ];
 const inboundMetrics: typeof metrics = [
   ['callAttempted','Calls attempted'],['callConnected','Connected'],['callUnanswered','No answer'],
+  ['inquiryAssigned','New assignments'],['inquiryWorked','Inquiries worked'],['inquiryContacted','Inquiries contacted'],
+  ['outboundMessage','Recorded human replies'],['inquiryConverted','Inbound converted'],['meetingCompleted','Inbound meetings completed'],
   ['inquiryQualified','Inbound qualified'],['firstWin','Inbound-origin first wins'],['followUpCompleted','Follow-ups completed'],
 ];
 const number = new Intl.NumberFormat('en-IN');
@@ -31,9 +33,10 @@ function ActivityTable({ rows, totals, caption, measures = metrics }: { rows: Sc
   </div>;
 }
 
-export function PackagingTeamInsights({ scorecard, inbound, providers }: {
+export function PackagingTeamInsights({ scorecard, inbound, workload, providers }: {
   scorecard: Scorecard | null;
   inbound: Scorecard | null;
+  workload: { label: string; internalSupport: boolean; assigned: number; pending: number }[] | null;
   providers: { label: string; count: number }[] | null;
 }) {
   return <section className="grid gap-4 xl:grid-cols-3" aria-label="Recorded reporting evidence">
@@ -50,8 +53,22 @@ export function PackagingTeamInsights({ scorecard, inbound, providers }: {
     </div>
     {inbound ? <section className={`${workspacePanelClass} min-w-0 p-5 xl:col-span-3`} aria-label="Inbound-only employee scorecard">
       <h2 className="text-section font-semibold text-content-primary">Inbound-only employee scorecard</h2>
-      <p className="mt-1 text-small text-content-muted">Based on the recorded actor and verified inbound evidence. Assignment history, response timing, pending workload and other incomplete measures are not shown as zero.</p>
+      <p className="mt-1 text-small text-content-muted">Based on the recorded actor and verified inbound evidence. Historical assignments and response timing are unavailable where evidence is incomplete. Current workload below is not historical credit.</p>
       <ActivityTable rows={inbound.rows} totals={inbound.unattributed} measures={inboundMetrics} caption="Inbound-only activity by recorded actor" />
+      {inbound.supportRows.length ? <details className="mt-3"><summary className="cursor-pointer text-small font-medium">Separate internal support activity</summary>
+        <ActivityTable rows={inbound.supportRows} measures={inboundMetrics} caption="Inbound support activity by recorded actor" /></details> : null}
+      <h3 className="mt-5 text-small font-semibold">Current inbound workload</h3>
+      <p className="text-small text-content-muted">Pending includes Reply now, Follow-up and Review. The current owner is not credited for prior activity.</p>
+      {workload === null ? <p className="mt-2 text-small text-content-muted">Current workload unavailable.</p>
+        : workload.length === 0 ? <p className="mt-2 text-small text-content-muted">No active inbox records.</p>
+        : <div className="mt-2 overflow-x-auto"><table className="w-full text-small">
+          <thead><tr><th scope="col" className="text-left">Assigned to</th><th scope="col" className="text-right">Active</th><th scope="col" className="text-right">Pending</th></tr></thead>
+          <tbody className="divide-y divide-line">{workload.map((row,index) => <tr key={row.label+index}>
+            <th scope="row" className="py-2 text-left font-medium">{row.label}{row.internalSupport ? ' (Internal support)' : ''}</th>
+            <td className="text-right"><Count value={row.assigned} /></td><td className="text-right"><Count value={row.pending} /></td>
+          </tr>)}</tbody>
+        </table></div>}
+
     </section> : null}
     <div className={`${workspacePanelClass} p-5`}>
       <h2 className="text-section font-semibold text-content-primary">Inquiry feed coverage</h2>

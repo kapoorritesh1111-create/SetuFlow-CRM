@@ -1,18 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyInboundAction, type InboundActionQueue } from '../../src/features/integrations/interakt/actionable-queue';
-import { activeInboundQueue, inboundActionQueueHref, projectInboundActionPage } from '../../src/features/integrations/interakt/inbound-action-page';
+import { classifyInboundAction } from '../../src/features/integrations/interakt/actionable-queue';
+import { activeInboundQueue, inboundActionQueueHref } from '../../src/features/integrations/interakt/inbound-action-page';
 
-test('Owner and Inbound share the queue semantic and only count the authorized visible page', () => {
-  const items = (['reply_now','waiting','follow_up','review','linked_converted','excluded','reply_now'] as InboundActionQueue[])
-    .map((queue,id)=>({id,next_action:{queue}}));
-  const page = projectInboundActionPage(items, 'reply_now');
-  assert.deepEqual(page.counts, {reply_now:2,waiting:1,follow_up:1,review:1});
-  assert.deepEqual(page.rows.map(row=>row.id),[0,6]);
-  assert.equal(page.sourceRows,5);
-  assert.equal(inboundActionQueueHref('reply_now'),'/leads/inbound?queue=reply_now');
-  assert.equal(activeInboundQueue('__proto__'),null);
-  assert.deepEqual(projectInboundActionPage(items,'excluded').rows.map(x=>x.id),[0,1,2,3,6]);
+test('Owner and Inbound share a strict allowlist and canonical drilldown', () => {
+  assert.equal(activeInboundQueue('reply_now'), 'reply_now');
+  assert.equal(inboundActionQueueHref('reply_now'), '/leads/inbound?queue=reply_now');
+  for (const value of ['__proto__','excluded','linked_converted',undefined]) assert.equal(activeInboundQueue(value),null);
 });
 
 test('manual review persists above missing transcript evidence, but never reopens an excluded record', () => {

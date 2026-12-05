@@ -15,6 +15,8 @@ import { buildLeadsPageViewModel } from '@/features/leads/logic/build-leads-page
 import { buildMobileLeadCardsFromAppData, buildMobileSignedInSummary, buildMobileUserContextFromWorkspace } from '@/features/mobile/lib/app-mobile-leads';
 import type { MobileLeadType } from '@/features/mobile/lib/role-aware-leads';
 import { redirect } from 'next/navigation';
+import { StarkCrmFollowUpQueue } from '@/features/sales-meetings/StarkCrmFollowUpQueue';
+import { inboundWorkStatus } from '@/features/sales-meetings/stark-work-queue';
 
 function readParam(value?: string | string[]) {
   return Array.isArray(value) ? value[0] ?? '' : value ?? '';
@@ -49,6 +51,8 @@ export default async function LeadsPage({
     leadId?: string | string[];
     view?: string | string[];
     quoteId?: string | string[];
+    work?: string | string[];
+    page?: string | string[];
   };
 }) {
   const requestedLeadId = readParam(searchParams?.leadId).trim();
@@ -78,6 +82,13 @@ export default async function LeadsPage({
         primaryActionLabel="Go to dashboard"
       />
     );
+  }
+
+  const workStatus = inboundWorkStatus(readParam(searchParams?.work));
+  if (workStatus && workspace.organization.id === 'b97913cb-3b95-4247-8ced-ffdc0d392d2a' && workspace.user) {
+    const rawPage = Number(readParam(searchParams?.page));
+    const page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 1_000_000 ? rawPage : 1;
+    return <StarkCrmFollowUpQueue access={{ orgId: workspace.organization.id, userId: workspace.user.id, roles: workspace.currentRoles }} status={workStatus} page={page} />;
   }
 
   const data = await getLeadsPageData(workspace.organization.id);

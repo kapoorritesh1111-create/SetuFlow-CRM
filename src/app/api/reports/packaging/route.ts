@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
   if (!report || (detail === 'operations' && !report.enabledOperations)) return new Response('Packaging reporting is unavailable.', { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
   if (report.request.error) return new Response('Apply a valid reporting period before exporting.', { status: 400, headers: { 'Cache-Control': 'private, no-store' } });
   if (!report.filters.ok) return new Response(report.filters.error, { status: 400, headers: { 'Cache-Control': 'private, no-store' } });
-  if (detail && report.detailOmittedByFilters) return new Response('This detailed export uses date filters only. Clear the record filters or export the filtered KPI summary.', { status: 422, headers: { 'Cache-Control': 'private, no-store' } });
+  if (detail && report.detailOmittedByFilters) return new Response('The selected record filters are not supported for this detail export. Adjust the filters or export the filtered KPI summary.', { status: 422, headers: { 'Cache-Control': 'private, no-store' } });
   const applied = report.filters.active ? ' · Filtered by ' + packagingFilterSummary(report.filters.filters).join(', ') : '';
   const label = (range: typeof report.request.current) => (range.isPartial ? `${range.label} (partial)` : range.label) + applied;
   const payload = {

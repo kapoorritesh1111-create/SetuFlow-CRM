@@ -108,6 +108,18 @@ function createClock(timeZone: string) {
   return { toLocal, toInstant };
 }
 
+/** Upcoming window includes the rest of today and six more local calendar days. */
+export function packagingCalendarQueueHorizon(timeZone: string, now: Date) {
+  const instant = now.getTime();
+  if (!Number.isFinite(instant)) throw new RangeError('A valid queue timestamp is required');
+  const clock = createClock(timeZone);
+  const today = atMidnight(clock.toLocal(instant));
+  return {
+    todayEndUtc: new Date(clock.toInstant(addDays(today, 1))).toISOString(),
+    nextSevenEndUtc: new Date(clock.toInstant(addDays(today, 7))).toISOString(),
+  };
+}
+
 export function resolvePackagingDateRange(options: PackagingDateOptions): { current: PackagingDateWindow; comparison: PackagingDateWindow | null } {
   const clock = createClock(options.timeZone);
   if (typeof options.now === 'string' && !/(?:Z|[+-]\d{2}:\d{2})$/i.test(options.now)) {

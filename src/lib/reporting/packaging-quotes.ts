@@ -28,6 +28,7 @@ export type PackagingQuoteVersionLine = {
   line_role?: 'product' | 'charge' | null;
   quantity?: MoneyInput;
   quantity_unit?: string | null;
+  specification?: { width?: unknown; height?: unknown; construction?: unknown; supplyForm?: unknown; minimumRunM?: unknown } | null;
 };
 export type PackagingQuoteCommunication = {
   id: string; organization_id: string; quote_id?: string | null;
@@ -113,6 +114,24 @@ function display(value: bigint): string {
 function currencyCode(value: unknown): string | null {
   const code = clean(value).toUpperCase();
   return /^[A-Z]{3}$/.test(code) && code !== 'XXX' && code !== 'XTS' ? code : null;
+}
+function commercialNumber(value: unknown) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+(?:\.\d{1,4})?$/.test(value))) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= 1_000_000 ? parsed : null;
+}
+
+function recordedSpec(line: PackagingQuoteVersionLine) {
+  const spec = line.specification;
+  const width = commercialNumber(spec?.width), height = commercialNumber(spec?.height);
+  const raw = clean(spec?.construction);
+  const construction = /^[a-z0-9][a-z0-9 ()+./,&%-]{0,69}$/i.test(raw) ? raw : null;
+  const form = key(spec?.supplyForm);
+  const supply = form.endsWith('_pouch') || form === 'pouch' ? 'Pouch'
+    : form.endsWith('_roll') || form === 'roll' ? 'Roll' : null;
+  const minRun = commercialNumber(spec?.minimumRunM);
+  return [supply, width && height ? `${width} × ${height} mm` : null, construction, minRun ? `Minimum run ${minRun} m` : null]
+    .filter(Boolean).join(' · ') || null;
 }
 function unitCode(value: unknown): QuantityUnit | null {
   switch (key(value)) {
@@ -242,7 +261,7 @@ export function summarizePackagingQuotes(input: JoinedQuoteData) {
     acceptanceEvidence: hasAcceptanceSource ? 'available' as const : 'unavailable' as const,
   };
   const byFamily = new Map<string, {
-    name: string; quoted: Set<string>; accepted: Set<string>; units: Map<QuantityUnit, bigint>; missingQuantityLines: number;
+    name: string; quoted: Set<string>; accepted: Set<string>; units: Map<QuantityUnit, bigint>; specifications: Map<string, number>; missingQuantityLines: number;
   }>();
   const missingFamily = { quoted: 0, accepted: 0 };
   const unmappedProductLines = { quoted: 0, accepted: 0 };
@@ -261,7 +280,7 @@ export function summarizePackagingQuotes(input: JoinedQuoteData) {
     if (!hasLineSource || !Number.isInteger(version.total_line_count) || version.total_line_count <= 0) return null;
     const indexed = uniqueRows(lines.get(version.id) ?? [], r => JSON.stringify([
       r.display_currency, String(r.extended_amount ?? ''), r.packaging_family_id, r.line_type,
-      r.line_role, String(r.quantity ?? ''), r.quantity_unit,
+      r.line_role, String(r.quantity ?? ''), r.quantity_unit, recordedSpec(r),
     ]));
     if (indexed.size !== version.total_line_count) return null;
     const rows = [...indexed.values()];
@@ -290,10 +309,12 @@ export function summarizePackagingQuotes(input: JoinedQuoteData) {
       if (!name) { unmappedProductLines[lane]++; continue; }
       found = true;
       const item = byFamily.get(familyId) ?? {
-        name, quoted: new Set<string>(), accepted: new Set<string>(), units: new Map<QuantityUnit,bigint>(), missingQuantityLines: 0,
+        name, quoted: new Set<string>(), accepted: new Set<string>(), units: new Map<QuantityUnit,bigint>(), specifications: new Map<string,number>(), missingQuantityLines: 0,
       };
       item[lane].add(quoteId);
       if (lane === 'quoted') {
+        const specification = recordedSpec(row);
+        if (specification) item.specifications.set(specification, (item.specifications.get(specification) ?? 0) + 1);
         const unit = unitCode(row.quantity_unit);
         const quantity = decimal(row.quantity);
         if (unit && quantity !== null && quantity > BigInt(0)) item.units.set(unit, (item.units.get(unit) ?? BigInt(0)) + quantity);
@@ -409,6 +430,8 @@ export function summarizePackagingQuotes(input: JoinedQuoteData) {
           quotedQuantityByUnit: [...item.units].sort(([a],[b]) => a.localeCompare(b))
             .map(([unit, quantity]) => ({ unit, amount: display(quantity) })),
           missingQuantityLines: item.missingQuantityLines,
+          recordedSpecifications: [...item.specifications].sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+            .map(([label, lines]) => ({ label, lines })),
         })),
       quotesWithoutMappedFamily: missingFamily.quoted,
       acceptedQuotesWithoutMappedFamily: missingFamily.accepted,

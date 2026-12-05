@@ -6,6 +6,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { requireWorkspace } from '@/lib/workspace/auth';
 import { createClient } from '@/lib/supabase/server';
 import { classifyInboundAction, type InboundActionMessage } from './actionable-queue';
+import { activeInboundQueue, ACTIVE_INBOUND_QUEUES, type ActiveInboundQueue } from './inbound-action-page';
 import { readPackagingKpiPages } from '@/lib/reporting/packaging-kpis';
 
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
@@ -31,6 +32,7 @@ export type InboundWorkspaceQuery = {
   provider?: string | null;
   owner?: string | null;
   sort?: string | null;
+  queue?: string | null;
 };
 
 function clean(value: unknown) { return String(value ?? '').trim(); }
@@ -123,6 +125,8 @@ const readInboundRpcCached = unstable_cache(
     sort: string,
     pageSize: number,
     offset: number,
+    queue: ActiveInboundQueue | null = null,
+    countOnly = false,
   ) => {
     const db: any = createAdminSupabaseClient();
     if (!db) throw new Error('Database admin client unavailable.');
@@ -138,6 +142,7 @@ const readInboundRpcCached = unstable_cache(
       p_sort: sort,
       p_limit: pageSize,
       p_offset: offset,
+      ...(rpcName === 'stark_inbound_workspace_action_page' ? { p_action_queue: queue, p_count_only: countOnly } : {}),
     });
     if (error) throw new Error(String(error.message ?? 'unknown database error'));
     return data ?? {};
@@ -145,6 +150,45 @@ const readInboundRpcCached = unstable_cache(
   ['stark-inbound-workspace-read'],
   { revalidate: 5 },
 );
+
+type WorkloadRow = { userId: string | null; assigned: number; pending: number };
+type ActionCounts = Record<ActiveInboundQueue, number>;
+
+function actionCountSummary(stats?: { actionCounts?: Partial<ActionCounts>; actionTotal?: number }) {
+  const counts = stats?.actionCounts;
+  if (!counts || Object.keys(ACTIVE_INBOUND_QUEUES).some(key => {
+    const n = counts[key as ActiveInboundQueue];
+    return typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0;
+  })) return null;
+  const total = stats?.actionTotal;
+  if (typeof total !== 'number' || total !== Object.values(counts).reduce((sum, n) => sum + n, 0)) return null;
+  return { counts: counts as ActionCounts, total };
+}
+
+export async function readInboundActionCounts() {
+  const workspace = await requireStark();
+  const payload = await readInboundRpcCached('stark_inbound_workspace_action_page',
+    workspace.organization.id, inboundAssignmentScope(workspace), null, 'all', 'all', 'all', 'all', null, 'recent', 1, 0, null, true);
+  const summary = actionCountSummary(payload.stats);
+  if (!summary) return null;
+  const raw: unknown = payload.stats?.actionWorkload;
+  const rows = Array.isArray(raw) && raw.every((row: WorkloadRow) => row
+    && (row.userId === null || typeof row.userId === 'string' && inboundId.test(row.userId))
+    && Number.isSafeInteger(row.assigned) && Number.isSafeInteger(row.pending)
+    && row.pending >= 0 && row.assigned >= row.pending) ? raw as WorkloadRow[] : null;
+  const workload = rows?.reduce((sum, row) => sum + row.assigned, 0) === summary.total ? rows : null;
+  return { ...summary, workload };
+}
+
+export async function readInboundWorkCounts() {
+  const workspace = await requireStark();
+  const payload = await readInboundRpcCached('stark_inbound_workspace_page',
+    workspace.organization.id, inboundAssignmentScope(workspace), null, 'all', 'all', 'all', 'all', null, 'recent', 1, 0);
+  return {
+    followUpsToday: typeof payload.stats?.dueToday === 'number' ? payload.stats.dueToday : null,
+    overdue: typeof payload.stats?.overdue === 'number' ? payload.stats.overdue : null,
+  };
+}
 
 export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
   const workspace = await requireStark();
@@ -161,16 +205,17 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
   const provider = ['interakt', 'indiamart'].includes(requestedProvider) ? requestedProvider : 'all';
   const owner = canSeeAll ? safeSearch(input.owner) : '';
   const sort = clean(input.sort) || 'recent';
-  const rpcName = 'stark_inbound_workspace_page';
-
-  let data: any;
-  try {
-    data = await readInboundRpcCached(rpcName, organizationId, scopedUserId, q || null, status, guru, source, provider, owner || null, sort, pageSize, (page - 1) * pageSize);
-  } catch (error: any) {
-    throw new Error(`Unable to load inbound workspace: ${String(error?.message ?? 'unknown database error')}`);
-  }
-
-  const payload = (data ?? {}) as { rows?: any[]; stats?: Record<string, number> };
+  const queue = activeInboundQueue(input.queue);
+  const readPage = (rpc: string) => readInboundRpcCached(rpc, organizationId, scopedUserId,
+    q || null, status, guru, source, provider, owner || null, sort, pageSize, (page - 1) * pageSize, queue);
+  const data = await readPage('stark_inbound_workspace_action_page').catch(async error => {
+    // Preserve the ordinary inbox during a rollout mismatch, but never
+    // display a partial sample or a zero as the selected global queue.
+    if (queue) throw new Error('The selected action queue is temporarily unavailable.', { cause: error });
+    return readPage('stark_inbound_workspace_page');
+  });
+  const payload = (data ?? {}) as { rows?: any[]; stats?: Record<string, number> & { actionCounts?: ActionCounts; actionTotal?: number } };
+  const actionSummary = actionCountSummary(payload.stats);
   const payloadRows = payload.rows ?? [];
   const priorConversationIds = new Set<string>();
   const latestNoteByIntake = new Map<string, any>();
@@ -198,7 +243,7 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
         .order('sent_at', { ascending: false, nullsFirst: false })
         .order('created_at', { ascending: false })
         .limit(1000),
-      readPackagingKpiPages<InboundActionMessage>(async after => {
+      actionSummary ? Promise.resolve(null) : readPackagingKpiPages<InboundActionMessage>(async after => {
         let messages = db.from('lead_intake_messages')
           .select('id,organization_id,intake_id,provider,event_type,direction,actor_type,message_type,status,received_at,sent_at,updated_at,external_message_id,callback_data')
           .eq('organization_id', organizationId).in('intake_id', ids).in('direction', ['inbound','outbound'])
@@ -249,7 +294,7 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
       missing_fields: assessment.leadBlockers,
       lead_blockers: assessment.leadBlockers,
       later_enrichment: assessment.laterEnrichment,
-      next_action: classifyInboundAction({
+      next_action: actionSummary ? row.next_action : classifyInboundAction({
         nowUtc: asOf,
         organizationId,
         intake: row,
@@ -264,7 +309,7 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
   const stats = payload.stats ?? {};
   const filteredCount = Number(stats.filteredCount ?? 0);
   return {
-    rows, count: filteredCount, page, pageSize,
+    rows, count: filteredCount, page, pageSize, actionSummary,
     totalPages: Math.max(1, Math.ceil(filteredCount / pageSize)),
     kpis: {
       active: Number(stats.active ?? 0), needsReply: Number(stats.needsReply ?? 0), needsInfo: Number(stats.needsInfo ?? 0),

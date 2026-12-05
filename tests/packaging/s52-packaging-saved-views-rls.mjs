@@ -55,6 +55,8 @@ await db.exec(`
 `);
 const migration = '20261205065415_s52_pbi_014_packaging_saved_views.sql';
 await db.exec(readFileSync('supabase/migrations/' + migration, 'utf8'));
+const filterMigration = '20261205144936_s52_packaging_saved_view_safe_filters.sql';
+await db.exec(readFileSync('supabase/migrations/' + filterMigration, 'utf8'));
 let currentUser = null;
 const use = async user => { currentUser = user; await db.exec('reset role;'); await db.query("select set_config('request.jwt.claim.sub', $1, false)", [user]); await db.exec('set role authenticated'); };
 const list = () => db.query('select id, label_key, visibility from public.packaging_report_saved_views order by label_key,id');
@@ -63,7 +65,12 @@ const put = (org, label, visibility, section=null, period='rolling_7', start=nul
   [org,label,visibility,section,period,start,end,owner]);
 await use(ids.alice);
 const a = (await put(ids.a,'weekly_review','private')).rows[0].id;
-const shared = (await put(ids.a,'weekly_review','organization')).rows[0].id;
+const putFiltered = (org, provider, status) => db.query(
+  "insert into public.packaging_report_saved_views(organization_id,label_key,visibility,route,period_key,comparison_key,provider_key,report_status_key) values($1,'weekly_review','organization','/reports','rolling_7','wow',$2,$3) returning id", [org,provider,status]);
+await assert.rejects(putFiltered(ids.a,'bad-provider','inquiry:new'),error=>error.code==='23514');
+await assert.rejects(putFiltered(ids.a,'indiamart','crm:fictional'),error=>error.code==='23514');
+await assert.rejects(putFiltered(ids.b,'indiamart','inquiry:qualified'),error=>error.code==='42501');
+const shared = (await putFiltered(ids.a,'indiamart','inquiry:qualified')).rows[0].id;
 assert.equal((await list()).rows.length,2);
 await assert.rejects(put(ids.a,'weekly_review','organization'), error => error.code === '23505');
 await assert.rejects(put(ids.a,'operations','organization','operations'), error => error.code === '42501');
@@ -75,6 +82,8 @@ await assert.rejects(db.query('select owner_user_id from public.packaging_report
 await assert.rejects(db.query("update public.packaging_report_saved_views set visibility='organization' where id=$1",[a]), error=>error.code==='42501');
 await use(ids.bob);
 assert.deepEqual((await list()).rows.map(x=>x.id), [shared]);
+assert.deepEqual((await db.query('select provider_key,report_status_key from public.packaging_report_saved_views')).rows,
+  [{provider_key:'indiamart',report_status_key:'inquiry:qualified'}]);
 assert.equal((await db.query('delete from public.packaging_report_saved_views where id=$1 returning id',[a])).rows.length, 0);
 assert.equal((await db.query('delete from public.packaging_report_saved_views where id=$1 returning id',[shared])).rows.length, 1);
 await use(ids.support);
@@ -97,6 +106,7 @@ await use(ids.bob); assert.deepEqual((await list()).rows.map(row => row.id), [su
 await db.exec(`reset role; update org_module_grants set enabled=false where organization_id=${q(ids.a)} and module_key='analytics';`);
 await use(ids.bob); assert.equal((await list()).rows.length,0);
 await db.exec("reset role");
+await db.exec(readFileSync('supabase/rollbacks/' + filterMigration, 'utf8'));
 await assert.rejects(db.exec(readFileSync('supabase/rollbacks/' + migration, 'utf8')), /Cannot roll back packaging saved views while saved data exists/);
 await db.exec("rollback; delete from public.packaging_report_saved_views");
 await db.exec(readFileSync('supabase/rollbacks/' + migration, 'utf8'));

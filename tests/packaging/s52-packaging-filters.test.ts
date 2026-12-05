@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  applyPackagingFilters, packagingFilterParams, packagingFilterSummary, parsePackagingFilters, selectPackagingFilteredEvidenceIds, unavailablePackagingFilter,
+  supportsPackagingDetailFilters, matchesPackagingPipelineCohort, matchesPackagingCommercialCohort, applyPackagingFilters, packagingFilterParams, packagingFilterSummary, parsePackagingFilters, selectPackagingFilteredEvidenceIds, selectPackagingOutcomeEvidence, unavailablePackagingFilter,
   type FilterableFacts,
 } from '../../src/lib/reporting/packaging-filters';
 import { countPackagingKpis } from '../../src/lib/reporting/packaging-kpis';
@@ -131,4 +131,29 @@ test('filtered evidence pagination retains KPI boundaries and stable unique reco
   assert.deepEqual(selectPackagingFilteredEvidenceIds(base, range, 2, 2), { ids: ['inquiry-2'], hasMore: false });
   assert.equal(selectPackagingFilteredEvidenceIds(filtered({ biProvider: 'interakt' }).salesWon, range, 1, 2), null);
   assert.deepEqual(selectPackagingFilteredEvidenceIds(filtered({ biProvider: 'interakt' }).inquiriesStarted, range, 1, 2), { ids: ['inquiry-3'], hasMore: false });
+});
+
+test('detailed UI and exports permit only evidenced cohorts', () => {
+  const pipeline = parsePackagingFilters({biCustomer:lead,biStage:'crm:'+crmStage});
+  assert.equal(supportsPackagingDetailFilters('pipeline',pipeline),true);
+  assert.equal(supportsPackagingDetailFilters('commercial',pipeline),false);
+  assert.equal(matchesPackagingPipelineCohort({id:lead,stage_id:crmStage},pipeline.filters),true);
+  assert.equal(matchesPackagingPipelineCohort({id:lead,stage_id:null},pipeline.filters),false);
+  const commercial = parsePackagingFilters({biCustomer:lead,biProductFamily:family,biStage:'quotation:accepted'});
+  assert.equal(supportsPackagingDetailFilters('commercial',commercial),true);
+  assert.equal(supportsPackagingDetailFilters('pipeline',commercial),false);
+  assert.equal(matchesPackagingCommercialCohort({lead_id:lead,status:'Accepted'},commercial.filters),true);
+  assert.equal(matchesPackagingCommercialCohort({lead_id:lead,status:'sent'},commercial.filters),false);
+  assert.equal(supportsPackagingDetailFilters('commercial',parsePackagingFilters({biEmployee:actor})),false);
+  assert.equal(supportsPackagingDetailFilters('operations',pipeline),false);
+});
+
+test('qualification and win drilldowns use the KPI event date and half-open period', () => {
+  const window = { startUtc:'2026-11-01T00:00:00Z', endUtc:'2026-12-01T00:00:00Z' };
+  const rows = [{id:lead,occurredAt:'2026-11-20T01:00:00Z'},
+    {id:lead,occurredAt:'2026-11-24T01:00:00Z'}, {id:other,occurredAt:window.endUtc}];
+  const evidence = selectPackagingOutcomeEvidence(rows,window,1,20);
+  assert.deepEqual(evidence?.ids,[lead]);
+  assert.equal(evidence?.dates.get(lead),'2026-11-24T01:00:00Z');
+  assert.equal(selectPackagingOutcomeEvidence(null,window,1,20),null);
 });

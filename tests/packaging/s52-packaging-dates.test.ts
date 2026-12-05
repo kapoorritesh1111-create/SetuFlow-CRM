@@ -1,3 +1,4 @@
+import { packagingCalendarQueueHorizon } from '../../src/lib/reporting/packaging-dates';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PACKAGING_COMPARISONS, PACKAGING_DATE_PRESETS, comparePackagingValues, resolvePackagingDateRange } from '../../src/lib/reporting/packaging-dates';
@@ -129,3 +130,12 @@ test('deltas retain absolute direction and never emit a fake percent for zero ba
   assert.deepEqual(comparePackagingValues(4, null), { absoluteChange: null, percentageChange: null, baselineIsZero: false });
 });
 
+
+test('upcoming queue horizon uses local date boundaries across midnight and DST', () => {
+  assert.deepEqual(packagingCalendarQueueHorizon('Asia/Kolkata', new Date('2026-12-05T18:30:00.000Z')), {
+    todayEndUtc: '2026-12-06T18:30:00.000Z', nextSevenEndUtc: '2026-12-12T18:30:00.000Z',
+  });
+  assert.deepEqual(packagingCalendarQueueHorizon('America/New_York', new Date('2026-03-08T05:30:00.000Z')), {
+    todayEndUtc: '2026-03-09T04:00:00.000Z', nextSevenEndUtc: '2026-03-15T04:00:00.000Z',
+  });
+});

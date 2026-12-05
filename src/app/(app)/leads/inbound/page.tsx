@@ -6,6 +6,7 @@ import { SystemTime } from '@/components/ui/system-time';
 import { CopyPhoneButton } from '@/components/ui/copy-phone-button';
 import { InboundConversationPanel } from '@/features/integrations/interakt/components/inbound-conversation-panel';
 import { InboundFollowUpCard } from '@/features/integrations/interakt/components/inbound-follow-up-card';
+import { inboundWorkStatus } from '@/features/sales-meetings/stark-work-queue';
 import { StarkSalesWorkQueueTabs } from '@/features/sales-meetings/StarkSalesWorkQueueTabs';
 import { InboundViewControls } from '@/features/integrations/interakt/components/inbound-view-controls';
 import { OwnerFilterSelect } from '@/features/integrations/interakt/components/owner-filter-select';
@@ -20,7 +21,7 @@ import {
 } from '@/features/integrations/interakt/server';
 import { readSharedInboundConversation } from '@/features/integrations/interakt/shared-inbound-conversation';
 import { readExactActiveInboundInquiry, readLinkedInboundHistory } from '@/features/integrations/interakt/inbound-workspace';
-import { ACTIVE_INBOUND_QUEUES, projectInboundActionPage } from '@/features/integrations/interakt/inbound-action-page';
+import { ACTIVE_INBOUND_QUEUES, activeInboundQueue } from '@/features/integrations/interakt/inbound-action-page';
 import type { InboundActionResult } from '@/features/integrations/interakt/actionable-queue';
 import {
   addStarkInboundQuickNote,
@@ -61,6 +62,7 @@ const STARK_TIME_ZONE = 'Asia/Kolkata';
 
 type SearchParams = {
   review?: string;
+  work?: string;
   queue?: string;
   page?: string;
   q?: string;
@@ -224,6 +226,8 @@ function selectedColumns(raw: string | undefined) {
 }
 
 export default async function InboundLeadsPage({ searchParams = {} }: { searchParams?: SearchParams }) {
+  const workStatus = inboundWorkStatus(searchParams.work);
+  if (workStatus) searchParams = { ...searchParams, status: workStatus, queue: undefined, work: undefined };
   const workspace = await getWorkspaceAccess();
   if (!workspace.membership || !workspace.organization) return <WorkspaceState eyebrow="Leads · Inbound" title="Workspace membership needed" description="Sign in to your organization to review inbound inquiries." primaryActionHref="/leads" primaryActionLabel="Back to Leads" />;
   const isStark = workspace.organization.id === STARK_PACKMATE_ORG_ID || String(workspace.organization.slug ?? '').toLowerCase() === STARK_PACKMATE_SLUG;
@@ -235,11 +239,12 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const assignedName = String(searchParams.assigned ?? '').trim() || 'the assigned Sales owner';
   const canManageAssignments = workspace.currentRoles.some((role) => MANAGER_ROLES.has(String(role).toLowerCase()));
   const view = searchParams.view === 'list' ? 'list' : 'review';
-  const page = Math.max(1, Number(searchParams.page ?? '1') || 1);
-  const workspaceData = await readInboundWorkspaceV2({ page, pageSize: view === 'list' ? 30 : 15, q: searchParams.q, status: searchParams.status, guru: searchParams.guru, source: searchParams.source, provider: searchParams.provider, owner: searchParams.owner, sort: searchParams.sort });
-  const actionPage = projectInboundActionPage(workspaceData.rows as any[], searchParams.queue);
-  const rows = actionPage.rows;
-  const actionTabs = <ActionQueueTabs page={actionPage} searchParams={searchParams} />;
+  const rawPage = Number(searchParams.page ?? '1');
+  const page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 1_000_000 ? rawPage : 1;
+  const workspaceData = await readInboundWorkspaceV2({ page, pageSize: view === 'list' ? 30 : 15, q: searchParams.q, status: searchParams.status, guru: searchParams.guru, source: searchParams.source, provider: searchParams.provider, owner: searchParams.owner, sort: searchParams.sort, queue: searchParams.queue });
+  const selectedQueue = activeInboundQueue(searchParams.queue);
+  const rows = workspaceData.rows.filter((row: any) => row.next_action?.queue !== 'excluded' && row.next_action?.queue !== 'linked_converted');
+  const actionTabs = <ActionQueueTabs summary={workspaceData.actionSummary} searchParams={searchParams} />;
 
   if (view === 'list') {
     return <div className="space-y-3 pb-8"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{actionTabs}<ListView rows={rows} workspaceData={workspaceData} searchParams={searchParams} canWorkInbound={canWorkInbound} /></div>;
@@ -272,7 +277,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
     </section>
   </div>;
 
-  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{actionTabs}{actionPage.queue ? <Pagination page={workspaceData.page} totalPages={workspaceData.totalPages} count={workspaceData.count} pageSize={workspaceData.pageSize} searchParams={searchParams} /> : null}<WorkspaceState eyebrow="Leads · Inbound" title={requestedId ? "Requested inquiry is not available in this view" : "No matching inbound records"} description={requestedId ? "No other customer has been opened. Return to the queue and select the inquiry you want to review." : "Try changing the current filters or syncing the selected inbound provider."} primaryActionHref="/leads/inbound" primaryActionLabel={requestedId ? "Return to inbound queue" : "Clear filters"} /></div>;
+  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{actionTabs}{selectedQueue ? <Pagination page={workspaceData.page} totalPages={workspaceData.totalPages} count={workspaceData.count} pageSize={workspaceData.pageSize} searchParams={searchParams} /> : null}<WorkspaceState eyebrow="Leads · Inbound" title={requestedId ? "Requested inquiry is not available in this view" : "No matching inbound records"} description={requestedId ? "No other customer has been opened. Return to the queue and select the inquiry you want to review." : "Try changing the current filters or syncing the selected inbound provider."} primaryActionHref="/leads/inbound" primaryActionLabel={requestedId ? "Return to inbound queue" : "Clear filters"} /></div>;
 
   const leadBlockers = (selected.lead_blockers ?? selected.missing_fields ?? []) as string[];
   const laterEnrichment = (selected.later_enrichment ?? []) as string[];
@@ -302,7 +307,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
 
     <div className="grid items-start gap-3 xl:grid-cols-[300px_minmax(0,1fr)_310px]">
       <aside className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-100 px-4 py-3"><div className="flex items-center justify-between gap-2"><div><h2 className="text-sm font-bold text-slate-950">Inbound queue</h2><p className="mt-0.5 text-[11px] text-slate-500">{actionPage.queue ? rows.length.toLocaleString() + ' matching on this page' : rows.length.toLocaleString() + ' inquiries on this page'}</p></div>{canWorkInbound && rows.length ? <form action={evaluateStarkInteraktPage}><input type="hidden" name="rowIds" value={rows.map((row) => row.id).join(',')} /><PendingSubmitButton idleLabel="✨ Evaluate page" pendingLabel="Evaluating…" pendingDetail={`Reviewing ${rows.length} inquiries on this page`} className="rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-[10px] font-bold text-violet-700" /></form> : null}</div></div>
+        <div className="border-b border-slate-100 px-4 py-3"><div className="flex items-center justify-between gap-2"><div><h2 className="text-sm font-bold text-slate-950">Inbound queue</h2><p className="mt-0.5 text-[11px] text-slate-500">{selectedQueue ? rows.length.toLocaleString() + ' matching on this page' : rows.length.toLocaleString() + ' inquiries on this page'}</p></div>{canWorkInbound && rows.length ? <form action={evaluateStarkInteraktPage}><input type="hidden" name="rowIds" value={rows.map((row) => row.id).join(',')} /><PendingSubmitButton idleLabel="✨ Evaluate page" pendingLabel="Evaluating…" pendingDetail={`Reviewing ${rows.length} inquiries on this page`} className="rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-[10px] font-bold text-violet-700" /></form> : null}</div></div>
         <div className="divide-y divide-slate-100">
           {rows.map((row) => {
             const active = row.id === selected.id;
@@ -416,13 +421,14 @@ function Kpis({ kpis, searchParams }: { kpis: any; searchParams: SearchParams })
   return <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-7">{items.map((item) => <Link prefetch={false} key={item.label} href={paramsHref(searchParams, { ...item.patch, page: '1', review: undefined })} className={`group rounded-2xl border px-4 py-3 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${tones[item.tone]}`}><div className="flex items-center justify-between gap-2"><p className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-500">{item.label}</p><span className="text-sm opacity-70 transition group-hover:scale-110">{item.icon}</span></div><p className="mt-1 text-xl font-black text-slate-950">{String(item.value)}</p><p className="mt-1 truncate text-[9px] text-slate-400">{item.detail}</p></Link>)}</div>;
 }
 
-function ActionQueueTabs({ page, searchParams }: { page: ReturnType<typeof projectInboundActionPage>; searchParams: SearchParams }) {
+function ActionQueueTabs({ summary, searchParams }: { summary: Awaited<ReturnType<typeof readInboundWorkspaceV2>>['actionSummary']; searchParams: SearchParams }) {
+  const queue = activeInboundQueue(searchParams.queue);
   return <nav aria-label="Inbound action queues" className="space-y-2 rounded-xl border border-line bg-surface p-3">
-    <p className="text-small text-content-muted">Action counts reflect the current page of inquiries, not the whole inbox.</p>
+    <p className="text-small text-content-muted">{summary ? 'Counts cover all matching inquiries you can access.' : 'Action queue counts are temporarily unavailable.'}</p>
     <div className="flex flex-wrap gap-2">
-      <Link prefetch={false} aria-current={!page.queue ? 'page' : undefined} href={paramsHref(searchParams, { queue: undefined, review: undefined })} className="rounded-ctl border border-line px-3 py-2 text-small">All on this page ({page.sourceRows})</Link>
-      {Object.entries(ACTIVE_INBOUND_QUEUES).map(([key, label]) =>
-        <Link prefetch={false} key={key} aria-current={page.queue === key ? 'page' : undefined} href={paramsHref(searchParams, { queue: key, review: undefined })} className="rounded-ctl border border-line px-3 py-2 text-small">{label} ({page.counts[key as keyof typeof page.counts]})</Link>)}
+      <Link prefetch={false} aria-current={!queue ? 'page' : undefined} href={paramsHref(searchParams, { queue: undefined, page: undefined, review: undefined })} className="rounded-ctl border border-line px-3 py-2 text-small">All matching{summary ? ` (${summary.total})` : ''}</Link>
+      {summary ? Object.entries(ACTIVE_INBOUND_QUEUES).map(([key, label]) =>
+        <Link prefetch={false} key={key} aria-current={queue === key ? 'page' : undefined} href={paramsHref(searchParams, { queue: key, page: undefined, review: undefined })} className="rounded-ctl border border-line px-3 py-2 text-small">{label} ({summary.counts[key as keyof typeof summary.counts]})</Link>) : null}
     </div>
   </nav>;
 }
@@ -476,5 +482,5 @@ function Pagination({ page, totalPages, count, pageSize, searchParams }: { page:
   const start = count === 0 || (page - 1) * pageSize >= count ? 0 : (page - 1) * pageSize + 1;
   const end = Math.min(page * pageSize, count);
   const startPage = totalPages <= 5 ? 1 : Math.min(Math.max(1, page - 2), Math.max(1, totalPages - 4));
-  return <div className="border-t border-slate-100 px-4 py-3"><p className="text-center text-[10px] text-slate-500">{start > 0 ? `Inbox page range: ${start}–${end} of ${count} before action classification` : 'No records on this page'}</p><div className="mt-2 flex items-center justify-center gap-1"><Link prefetch={false} aria-disabled={page <= 1} href={paramsHref(searchParams, { page: String(Math.max(1, page - 1)), review: undefined })} className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${page <= 1 ? 'pointer-events-none border-slate-100 text-slate-300' : 'border-slate-200 text-slate-600'}`}>‹ Prev</Link>{Array.from({ length: Math.min(5, totalPages) }, (_, index) => startPage + index).map((candidate) => <Link prefetch={false} key={candidate} href={paramsHref(searchParams, { page: String(candidate), review: undefined })} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-bold ${candidate === page ? 'bg-blue-600 text-white' : 'border border-slate-200 text-slate-600'}`}>{candidate}</Link>)}<Link prefetch={false} aria-disabled={page >= totalPages} href={paramsHref(searchParams, { page: String(Math.min(totalPages, page + 1)), review: undefined })} className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${page >= totalPages ? 'pointer-events-none border-slate-100 text-slate-300' : 'border-slate-200 text-slate-600'}`}>Next ›</Link></div></div>;
+  return <div className="border-t border-slate-100 px-4 py-3"><p className="text-center text-[10px] text-slate-500">{start > 0 ? `Inbox page range: ${start}–${end} of ${count}` : 'No records on this page'}</p><div className="mt-2 flex items-center justify-center gap-1"><Link prefetch={false} aria-disabled={page <= 1} href={paramsHref(searchParams, { page: String(Math.max(1, page - 1)), review: undefined })} className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${page <= 1 ? 'pointer-events-none border-slate-100 text-slate-300' : 'border-slate-200 text-slate-600'}`}>‹ Prev</Link>{Array.from({ length: Math.min(5, totalPages) }, (_, index) => startPage + index).map((candidate) => <Link prefetch={false} key={candidate} href={paramsHref(searchParams, { page: String(candidate), review: undefined })} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-bold ${candidate === page ? 'bg-blue-600 text-white' : 'border border-slate-200 text-slate-600'}`}>{candidate}</Link>)}<Link prefetch={false} aria-disabled={page >= totalPages} href={paramsHref(searchParams, { page: String(Math.min(totalPages, page + 1)), review: undefined })} className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${page >= totalPages ? 'pointer-events-none border-slate-100 text-slate-300' : 'border-slate-200 text-slate-600'}`}>Next ›</Link></div></div>;
 }

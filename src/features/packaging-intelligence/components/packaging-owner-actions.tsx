@@ -2,14 +2,15 @@ import Link from 'next/link';
 import { cache } from 'react';
 import { Activity, CalendarDays, ChartColumn, GitBranch } from 'lucide-react';
 import { workspacePanelClass } from '@/components/ui/workspace-surfaces';
-import { readInboundWorkspace } from '@/features/integrations/interakt/inbound-workspace';
-import { ACTIVE_INBOUND_QUEUES, inboundActionQueueHref, projectInboundActionPage, type ActiveInboundQueue } from '@/features/integrations/interakt/inbound-action-page';
+import { readInboundActionCounts, readInboundWorkCounts } from '@/features/integrations/interakt/inbound-workspace';
+import { ACTIVE_INBOUND_QUEUES, inboundActionQueueHref, type ActiveInboundQueue } from '@/features/integrations/interakt/inbound-action-page';
 import type { loadPackagingReport } from '@/lib/reporting/packaging-kpi-source';
 
 type Report = NonNullable<Awaited<ReturnType<typeof loadPackagingReport>>>;
 const number = new Intl.NumberFormat('en-IN');
 const count = (value?: number | null) => typeof value === 'number' ? number.format(value) : 'Unavailable';
-const firstInboundPage = cache(() => readInboundWorkspace({ page: 1, pageSize: 15 }).catch(() => null));
+const inboundFollowUpCounts = cache(() => readInboundWorkCounts().catch(() => null));
+const inboundActionCounts = cache(() => readInboundActionCounts().catch(() => null));
 
 export async function PackagingOwnerActions({ report, reportParams }: { report: Report; reportParams: URLSearchParams }) {
   const path = (section: string) => {
@@ -17,10 +18,10 @@ export async function PackagingOwnerActions({ report, reportParams }: { report: 
     params.set('biSection', section);
     return '/reports?' + params.toString() + '#report-detail';
   };
-  const inbound = await firstInboundPage();
+  const inbound = await inboundFollowUpCounts();
   const actions = [
     { label: 'Meetings awaiting outcome', value: report.meetings?.all.queue.outcomeOverdue, href: '/leads/meetings?view=awaiting' },
-    { label: 'Overdue inbound follow-ups', value: inbound?.kpis.overdue, href: '/leads/inbound?status=overdue' },
+    { label: 'Overdue inbound follow-ups', value: inbound?.overdue, href: '/leads/inbound?status=overdue' },
     { label: 'Open quotations', value: report.commercial?.lifecycle.open, href: path('commercial') },
   ];
   const stages = report.pipeline?.snapshot?.openByStage ?? [];
@@ -59,17 +60,15 @@ export async function PackagingOwnerActions({ report, reportParams }: { report: 
   </section>;
 }
 
-/** Same source page, permission check, reasons and queue links as the Inbound Work Center. */
+/** Same permission check and full-queue source as the Inbound Work Center. */
 export async function PackagingInboundQueueSummary({ panel = false }: { panel?: boolean } = {}) {
-  const inbound = await firstInboundPage();
-  if (!inbound) return null;
-  const sample = projectInboundActionPage(inbound.rows, null);
+  const summary = await inboundActionCounts();
   return <div role="region" aria-label="Inbound workflow shortcuts" className={panel ? 'rounded-panel border border-line bg-surface p-4' : 'mt-3 border-t border-line pt-3'}>
-    <h3 className="text-small font-semibold">First page of the Inbound Work Center</h3>
-    <p className="text-small text-content-muted">Counts reflect {number.format(sample.sourceRows)} recent inquiries in this view, not the full inbox.</p>
+    <h3 className="text-small font-semibold">Inbound Work Center queues</h3>
+    <p className="text-small text-content-muted">{summary ? `Covers ${number.format(summary.total)} inquiries you can access.` : 'Queue counts are temporarily unavailable.'}</p>
     <ul className="flex flex-wrap gap-2 pt-2">{Object.entries(ACTIVE_INBOUND_QUEUES).map(([key, label]) => {
       const queue = key as ActiveInboundQueue;
-      return <li key={key}><Link prefetch={false} href={inboundActionQueueHref(queue)} className="text-small font-semibold text-brand-700">{label} ({sample.counts[queue]})</Link></li>;
+      return <li key={key}><Link prefetch={false} href={inboundActionQueueHref(queue)} className="text-small font-semibold text-brand-700">{label} ({count(summary?.counts[queue])})</Link></li>;
     })}</ul>
   </div>;
 }

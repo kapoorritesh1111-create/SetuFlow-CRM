@@ -1,4 +1,5 @@
 import { PACKAGING_COMPARISONS, PACKAGING_DATE_PRESETS, type PackagingComparison, type PackagingDatePreset } from './packaging-dates';
+import { INQUIRY_PROVIDERS, PACKAGING_INQUIRY_STATUSES, PACKAGING_QUOTE_STATUSES } from './packaging-filters';
 import { PACKAGING_KPI_KEYS, type PackagingKpiKey } from './packaging-kpis';
 
 /** Fixed titles prevent saved-view labels from becoming a second customer-data store. */
@@ -18,7 +19,7 @@ export type PackagingSavedViewVisibility = 'private' | 'organization';
 const routes = ['/dashboard', '/dashboard/analytics', '/reports', '/mobile/owner'] as const;
 const sections = ['commercial', 'pipeline', 'operations', 'evidence'] as const;
 const evidence = ['inquiries', 'leads', 'quotes'] as const;
-const queryKeys = ['biPeriod', 'biCompare', 'biStart', 'biEnd', 'biPriorStart', 'biPriorEnd', 'biMetric', 'biSection', 'biEvidence'] as const;
+const queryKeys = ['biPeriod', 'biCompare', 'biStart', 'biEnd', 'biPriorStart', 'biPriorEnd', 'biMetric', 'biSection', 'biEvidence', 'biProvider', 'biStage'] as const;
 type QueryKey = (typeof queryKeys)[number];
 
 export type PackagingSavedViewFilters = {
@@ -32,6 +33,8 @@ export type PackagingSavedViewFilters = {
   metric_key: PackagingKpiKey | null;
   section_key: (typeof sections)[number] | null;
   evidence_key: (typeof evidence)[number] | null;
+  provider_key?: (typeof INQUIRY_PROVIDERS)[number]['key'] | null;
+  report_status_key?: string | null;
 };
 export type PackagingSavedViewConfig = PackagingSavedViewFilters & {
   label_key: PackagingSavedViewLabel;
@@ -82,6 +85,11 @@ export function parsePackagingSavedViewHref(input: unknown): PackagingSavedViewF
   const metric_key = recognized(PACKAGING_KPI_KEYS, values.biMetric);
   const section_key = recognized(sections, values.biSection);
   const evidence_key = recognized(evidence, values.biEvidence);
+  const provider_key = recognized(INQUIRY_PROVIDERS.map(row=>row.key),values.biProvider);
+  const report_status_key = recognized([
+    ...PACKAGING_INQUIRY_STATUSES.map(value=>'inquiry:'+value), ...PACKAGING_QUOTE_STATUSES.map(value=>'quotation:'+value),
+  ], values.biStage);
+  if ((values.biProvider && !provider_key) || (values.biStage && !report_status_key)) return null;
   if (!period_key || !comparison_key || (values.biMetric && !metric_key) || (values.biSection && !section_key) ||
       (values.biEvidence && !evidence_key) || (evidence_key && section_key !== 'evidence') ||
       (section_key && (route === '/dashboard' || route === '/mobile/owner'))) return null;
@@ -95,6 +103,8 @@ export function parsePackagingSavedViewHref(input: unknown): PackagingSavedViewF
     route, period_key, comparison_key, metric_key, section_key, evidence_key,
     custom_start: custom?.start ?? null, custom_end: custom?.end ?? null,
     prior_start: prior?.start ?? null, prior_end: prior?.end ?? null,
+    ...(provider_key ? {provider_key} : {}),
+    ...(report_status_key ? {report_status_key} : {}),
   };
 }
 
@@ -111,6 +121,8 @@ export function packagingSavedViewHref(filters: PackagingSavedViewFilters): stri
   if (filters.metric_key) params.set('biMetric', filters.metric_key);
   if (filters.section_key) params.set('biSection', filters.section_key);
   if (filters.evidence_key) params.set('biEvidence', filters.evidence_key);
+  if (filters.provider_key) params.set('biProvider',filters.provider_key);
+  if (filters.report_status_key) params.set('biStage',filters.report_status_key);
   return filters.route + '?' + params.toString();
 }
 

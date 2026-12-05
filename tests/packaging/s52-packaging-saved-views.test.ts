@@ -79,3 +79,15 @@ test('migration enumerates all supported presets and never grants raw owner, UPD
   assert.match(sql, /owner_user_id = \(select auth\.uid\(\)\)/i);
   assert.match(sql, /visibility = 'organization' and owner_user_id is null/i);
 });
+
+test('shareable filters use only provider and known status enums', () => {
+  const view = parseNewPackagingSavedView({labelKey:'weekly_review',visibility:'organization',
+    href:'/reports?biProvider=indiamart&biStage=inquiry:qualified&biCustomer=not-persisted'});
+  assert.equal(view?.provider_key,'indiamart');
+  assert.equal(view?.report_status_key,'inquiry:qualified');
+  assert.match(packagingSavedViewHref(view!),/biProvider=indiamart&biStage=inquiry%3Aqualified$/);
+  assert.equal(parsePackagingSavedViewHref('/reports?biStage=crm:33333333-3333-4333-8333-333333333333'),null);
+  assert.equal(parsePackagingSavedViewHref('/reports?biProvider=invalid-provider'),null);
+  const sql = readFileSync('supabase/migrations/20261205144936_s52_packaging_saved_view_safe_filters.sql','utf8');
+  assert.doesNotMatch(sql,/grant\s+update|security definer|customer_id|employee_id/i);
+});

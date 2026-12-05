@@ -34,6 +34,8 @@ export function buildPackagingDetailExport(detail: PackagingExportDetail, data: 
       const status = products.status === 'partial' ? 'partial' : 'available';
       add(group.name + ' — quoted', group.quotedQuotes, status);
       add(group.name + ' — accepted', group.acceptedQuotes, status);
+      for (const quantity of group.quotedQuantityByUnit) add(group.name + ' — quoted quantity (' + quantity.unit + ')', quantity.amount, status);
+      for (const spec of group.recordedSpecifications ?? []) add(group.name + ' — ' + spec.label + ' (lines)', spec.lines, status);
     }
   } else if (detail === 'pipeline') {
     const { snapshot, period } = data.pipeline ?? {};
@@ -41,10 +43,12 @@ export function buildPackagingDetailExport(detail: PackagingExportDetail, data: 
     add('Stage unknown (current snapshot)', snapshot?.states.unknown ?? null);
     add('First wins in period', period?.firstWins ?? null);
     add('Distinct lost in period', period?.distinctLostLeads ?? null);
+    if (period?.lossReasons) for (const row of period.lossReasons) add('Loss reason: ' + row.category, row.count);
     if (snapshot) {
       for (const stage of snapshot.openByStage) add('Open stage: ' + stage.label, stage.count);
       for (const total of snapshot.openCurrencyTotals) add('Open pipeline value (' + total.currency + ')', String(total.amount));
       if (snapshot.unvaluedOpen) add('Open without eligible value', snapshot.unvaluedOpen);
+      for (const [label, value] of Object.entries(snapshot.openAgeSinceCreation)) add('Open age: ' + label, value);
     }
   } else {
     const dataOps = data.operations;

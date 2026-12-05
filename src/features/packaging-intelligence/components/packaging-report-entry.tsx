@@ -54,10 +54,17 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
   if (detail) resetParams.set('biSection', detail);
   if (detail === 'evidence' && report.evidence) resetParams.set('biEvidence', report.evidence.dimension);
   const clearFiltersHref = entryRoot + (resetParams.size ? '?' + resetParams.toString() : '');
-  const evidenceLink = (dimension: string, page = 1) => roots[surface] + '?biSection=evidence&biEvidence=' + dimension + '&biEvidencePage=' + page + (csvParams.size ? '&' + csvParams.toString() : '');
+  const evidenceLink = (dimension: string, page = 1, metric?: 'inboundQualified' | 'salesWon' | 'inboundSalesWon' | null) =>
+    roots[surface] + '?biSection=evidence&biEvidence=' + dimension + '&biEvidencePage=' + page
+      + (metric ? '&biMetric=' + metric : '') + (csvParams.size ? '&' + csvParams.toString() : '');
   const bookmarkParams = new URLSearchParams(dateParams);
   if (detail) bookmarkParams.set('biSection', detail);
   if (detail === 'evidence' && report.evidence) bookmarkParams.set('biEvidence', report.evidence.dimension);
+  const serverViewSupportsActiveFilters = filters.ok && !active.customer && !active.employee && !active.productFamily && active.stage?.kind !== 'crm';
+  if (serverViewSupportsActiveFilters) {
+    if (active.provider) bookmarkParams.set('biProvider',active.provider);
+    if (active.stage) bookmarkParams.set('biStage',active.stage.kind+':'+active.stage.value);
+  }
   const trendMetric = summary.trend?.metric;
   if (trendMetric) bookmarkParams.set('biMetric', trendMetric);
   const exportParams = new URLSearchParams(csvParams);
@@ -164,9 +171,10 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
       {canExport ? <div className="flex flex-wrap gap-3 text-small">
         <a className="font-semibold text-brand-700" href={csvUrl + (exportParams.size ? '&' : '?') + 'format=xlsx'}>Export Excel</a>
         <a className="font-semibold text-brand-700" href={csvUrl + (exportParams.size ? '&' : '?') + 'format=pdf'}>Export PDF</a>
-        <span className="text-content-muted">{exportDetail && !report.detailOmittedByFilters ? 'Includes the KPI summary and current report details.' : 'KPI summary only. Individual source records are not included.'}</span>
+        <span className="text-content-muted">{exportDetail && !report.detailOmittedByFilters ? 'Includes the KPI summary and matching report details.' : 'KPI summary only. Individual source records are not included.'}</span>
       </div> : null}
-      {surface === 'home' && !mobileOwner && !report.assignedOnly && !filters.active ? <PackagingOwnerActions report={report} reportParams={dateParams} /> : null}
+      {surface === 'home' && !report.assignedOnly && !filters.active
+        ? mobileOwner ? <PackagingInboundQueueSummary panel /> : <PackagingOwnerActions report={report} reportParams={dateParams} /> : null}
       {surface === 'reports' && !detail && !report.assignedOnly && !filters.active ? <PackagingInboundQueueSummary panel /> : null}
       {surface !== 'reports' && summary.trend?.points.length ? <PackagingTrend
         label={PACKAGING_KPI_LABELS[summary.trend.metric] + ' trend'} points={summary.trend.points}
@@ -177,10 +185,16 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
         <a className="text-small font-semibold text-brand-700" href={roots[surface] + '?biSection=pipeline' + (csvParams.size ? '&' + csvParams.toString() : '')}>CRM pipeline</a>
         {report.enabledOperations ? <a className="ml-4 text-small font-semibold text-brand-700" href={roots[surface] + '?biSection=operations' + (csvParams.size ? '&' + csvParams.toString() : '')}>Trade events and operations</a> : null}
         <a className="ml-4 text-small font-semibold text-brand-700" href={evidenceLink('inquiries')}>Review source records</a>
+        <a className="ml-4 text-small font-semibold text-brand-700" href={evidenceLink('leads',1,'inboundQualified') + '#source-records'}>Qualified Inbound records</a>
+        <a className="ml-4 text-small font-semibold text-brand-700" href={evidenceLink('leads',1,'salesWon') + '#source-records'}>First-win records</a>
       </nav> : null}
-      {surface !== 'home' && !detail && !filters.active ? <div id="team-report"><PackagingTeamInsights scorecard={summary.scorecard} inbound={summary.inboundScorecard} providers={summary.providers} /></div> : null}
+      {surface !== 'home' && !detail && !filters.active ? <div id="team-report"><PackagingTeamInsights scorecard={summary.scorecard} inbound={summary.inboundScorecard} workload={summary.inboundWorkload} providers={summary.providers} /></div> : null}
       {exportDetail ? <div id="report-detail" className="scroll-mt-24" /> : null}
-      {detail === 'commercial' && !report.detailOmittedByFilters ? <PackagingCommercialInsights data={report.commercial} /> : null}
+      {report.detailOmittedByFilters ? <p className="text-small text-content-muted">This detail report cannot use the selected filters. <a className="text-brand-700 underline" href={clearFiltersHref}>Clear record filters</a> to see the report.</p> : null}
+      {detail === 'commercial' && !report.detailOmittedByFilters ? <>
+        {active.productFamily ? <p className="text-small text-content-muted">Quotation totals cover quotes whose current frozen version contains the selected family. Values are whole quote totals, not family-only revenue.</p> : null}
+        <PackagingCommercialInsights data={report.commercial} />
+      </> : null}
       {detail === 'pipeline' && !report.detailOmittedByFilters ? <PackagingPipelineInsights data={report.pipeline} /> : null}
       {report.operations?.enabledTrade ? <section className="rounded-panel border border-line bg-surface p-5">
         <h2 className="text-section font-semibold">Trade events</h2>
@@ -196,7 +210,9 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
         <p className="mt-1 text-small text-content-muted">Audit records in the selected reporting period, sorted newest first.</p>
         <nav className="my-3 flex flex-wrap gap-3 text-small" aria-label="Source record kind">
           {([['inquiries','Inbound inquiries'],['leads','CRM opportunities'],['quotes','Quotations']] as const).map(([key, text]) =>
-            <a key={key} aria-current={report.evidence!.dimension === key ? 'page' : undefined} href={evidenceLink(key)} className="font-medium text-brand-700">{text}</a>)}
+            <a key={key} aria-current={report.evidence!.dimension === key && !report.evidence!.outcomeMetric ? 'page' : undefined} href={evidenceLink(key)} className="font-medium text-brand-700">{text}</a>)}
+          {([['inboundQualified','Inbound qualified'],['salesWon','First wins'],['inboundSalesWon','Inbound first wins']] as const).map(([key,label]) =>
+            <a key={key} aria-current={report.evidence!.outcomeMetric === key ? 'page' : undefined} href={evidenceLink('leads',1,key)} className="font-medium text-brand-700">{label}</a>)}
         </nav>
         {report.evidence.rows === null ? <p className="text-small">Source records unavailable.</p> : !report.evidence.rows.length ? <p className="text-small">No matching records on this page.</p> :
           <div className="overflow-x-auto"><table className="w-full text-small">
@@ -209,13 +225,13 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
             </tr>)}</tbody>
           </table></div>}
         <nav className="mt-3 flex gap-4 text-small" aria-label="Source record pages">
-          {report.evidence.page > 1 ? <a className="text-brand-700" href={evidenceLink(report.evidence.dimension, report.evidence.page - 1)}>Previous page</a> : null}
+          {report.evidence.page > 1 ? <a className="text-brand-700" href={evidenceLink(report.evidence.dimension, report.evidence.page - 1, report.evidence.outcomeMetric)}>Previous page</a> : null}
           <span>Page {report.evidence.page}</span>
-          {report.evidence.hasMore ? <a className="text-brand-700" href={evidenceLink(report.evidence.dimension, report.evidence.page + 1)}>Next page</a> : null}
+          {report.evidence.hasMore ? <a className="text-brand-700" href={evidenceLink(report.evidence.dimension, report.evidence.page + 1, report.evidence.outcomeMetric)}>Next page</a> : null}
         </nav>
       </section> : null}
-      {surface === 'reports' && filters.active && !report.assignedOnly ? <p className="text-small text-content-muted">Device-saved views currently store date settings, not these record filters.</p> : null}
-      {surface === 'reports' && !filters.active && !request.error ? <PackagingSavedViewsPanel
+      {surface === 'reports' && filters.ok && filters.active && !serverViewSupportsActiveFilters ? <p className="text-small text-content-muted">Clear customer, employee, product or CRM stage filters before saving this view.</p> : null}
+      {surface === 'reports' && serverViewSupportsActiveFilters && !request.error ? <PackagingSavedViewsPanel
         href={entryRoot + (bookmarkParams.size ? '?' + bookmarkParams.toString() : '')} /> : null}
       {surface === 'reports' && !filters.active && !request.error && !report.assignedOnly ? <PackagingViewBookmarks ownerKey={report.bookmarkOwnerKey}
         currentHref={entryRoot + (bookmarkParams.size ? '?' + bookmarkParams.toString() : '')} /> : null}

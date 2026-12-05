@@ -142,7 +142,7 @@ test('product groups dedupe each quote within each actual family and keep kg, m,
     quotes: [quote('one'),quote('two',{accepted_version_id:'v-two'})],
     versions:[version('one',{total_line_count:5}),version('two',{status:'accepted'})],
     versionLines:[
-      line('one',{id:'sku-1',packaging_family_id:'sup',quantity:100,quantity_unit:'pcs'}),
+      line('one',{id:'sku-1',packaging_family_id:'sup',quantity:100,quantity_unit:'pcs',specification:{width:'230',height:310,supplyForm:'standup_pouch',construction:'PET + PE',minimumRunM:'250'}}),
       line('one',{id:'sku-2',packaging_family_id:'sup',quantity:1,quantity_unit:'kg'}),
       line('one',{id:'sku-2',packaging_family_id:'sup',quantity:1,quantity_unit:'kg'}),
       line('one',{id:'sku-3',packaging_family_id:'cs',quantity:'250.5',quantity_unit:'M'}),
@@ -158,9 +158,9 @@ test('product groups dedupe each quote within each actual family and keep kg, m,
   assert.deepEqual(result.products.unmappedProductLines,{quoted:1,accepted:0});
   assert.deepEqual(result.products.rows, [
     {familyId:'sup',name:'Stand-up pouch',quotedQuotes:2,acceptedQuotes:1,
-      quotedQuantityByUnit:[{unit:'kg',amount:'1'},{unit:'pcs',amount:'100'}],missingQuantityLines:1},
+      quotedQuantityByUnit:[{unit:'kg',amount:'1'},{unit:'pcs',amount:'100'}],missingQuantityLines:1,recordedSpecifications:[{label:'Pouch · 230 × 310 mm · PET + PE · Minimum run 250 m',lines:1}]},
     {familyId:'cs',name:'Centre seal',quotedQuotes:1,acceptedQuotes:0,
-      quotedQuantityByUnit:[{unit:'m',amount:'250.5'}],missingQuantityLines:0},
+      quotedQuantityByUnit:[{unit:'m',amount:'250.5'}],missingQuantityLines:0,recordedSpecifications:[]},
   ]);
 });
 

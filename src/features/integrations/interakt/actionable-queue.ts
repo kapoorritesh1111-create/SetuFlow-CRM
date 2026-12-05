@@ -91,16 +91,26 @@ function date(value: unknown): number | null {
 }
 function iso(value: number | null) { return value === null ? null : new Date(value).toISOString(); }
 
-function hasSetuOperatorCallback(row: InboundActionMessage): boolean {
+function setuOperatorCallbackActor(row: InboundActionMessage): string | null {
   let value = row.callback_data;
   if (typeof value === 'string') {
-    if (value.length > 8192) return false;
-    try { value = JSON.parse(value); } catch { return false; }
+    if (value.length > 8192) return null;
+    try { value = JSON.parse(value); } catch { return null; }
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const callback = value as Record<string, unknown>;
   return ['setu_flow_inbound_sales', 'setu_flow_lead_detail'].includes(text(callback.source))
-    && text(callback.intake_id) === row.intake_id && Boolean(text(callback.actor_user_id));
+    && text(callback.intake_id) === row.intake_id ? (text(callback.actor_user_id) || null) : null;
+}
+
+/** Positive application callback evidence; never infer the sender from today's owner or provider status alone. */
+export function recordedInboundOperatorReply(row: InboundActionMessage): { userId: string; at: string; messageId: string } | null {
+  const userId = setuOperatorCallbackActor(row);
+  const at = date(row.sent_at);
+  const messageId = text(row.external_message_id);
+  if (!userId || at === null || !messageId || key(row.provider) !== 'interakt' || key(row.direction) !== 'outbound'
+    || key(row.actor_type) !== 'agent' || !OPERATOR_API_EVENTS.has(key(row.event_type)) || !CONFIRMED_SEND_STATUS.has(key(row.status))) return null;
+  return { userId, at: new Date(at).toISOString(), messageId };
 }
 
 type Fact = {
@@ -144,7 +154,7 @@ function fact(row: InboundActionMessage): Fact {
   }
   if (actor === 'agent' && provider === 'interakt' && event !== 'interakt_manual_outbound_gap'
     && CONFIRMED_SEND_STATUS.has(status) && Boolean(text(row.external_message_id))
-    && (row.verifiedKind === 'human_reply' || (OPERATOR_API_EVENTS.has(event) && hasSetuOperatorCallback(row)))) {
+    && (row.verifiedKind === 'human_reply' || (OPERATOR_API_EVENTS.has(event) && Boolean(setuOperatorCallbackActor(row))))) {
     return { kind: 'human_outbound', at, opensWhatsAppWindow: false };
   }
   return { kind: 'unknown_outbound', at, opensWhatsAppWindow: false };

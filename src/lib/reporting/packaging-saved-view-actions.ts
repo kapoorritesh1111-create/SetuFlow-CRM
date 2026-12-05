@@ -13,7 +13,7 @@ import {
 } from './packaging-saved-views';
 
 const table = 'packaging_report_saved_views' as const;
-const viewColumns = 'id,route,period_key,comparison_key,custom_start,custom_end,prior_start,prior_end,metric_key,section_key,evidence_key,label_key,visibility';
+const viewColumns = 'id,route,period_key,comparison_key,custom_start,custom_end,prior_start,prior_end,metric_key,section_key,evidence_key,label_key,visibility,provider_key,report_status_key';
 const maxVisibleRows = 2 * Object.keys(PACKAGING_SAVED_VIEW_LABELS).length;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Row = PackagingSavedViewRow & { organization_id: string; owner_user_id: string | null; created_at: string };

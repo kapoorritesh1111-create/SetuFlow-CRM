@@ -121,3 +121,15 @@ test('event duplication cannot credit a different tenant member or manufacture a
   assert.equal(result.rows.length, 1);
   assert.equal(result.rows[0]?.userId, 'person-a');
 });
+
+test('work and contact count once per actor and inquiry, without hiding a second operator', () => {
+  const repeated = [
+    event('note-1','person-a',{subjectId:'inquiry-1'}),
+    event('reply-1','person-a',{subjectId:'inquiry-1'}),
+    event('reply-2','person-b',{subjectId:'inquiry-1'}),
+  ];
+  const data = score({inquiryWorked:repeated,inquiryContacted:repeated},'inbound');
+  assert.equal(data.totals.inquiryWorked,2);
+  assert.equal(data.totals.inquiryContacted,2);
+  assert.deepEqual(data.rows.map(r=>r.counts.inquiryWorked),[1,1]);
+});

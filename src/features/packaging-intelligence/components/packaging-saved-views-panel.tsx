@@ -24,7 +24,7 @@ export function PackagingSavedViewsPanel({ href }: { href: string }) {
     if (event.currentTarget.open && !views && !busy) void perform(refresh);
   }}>
     <summary className="cursor-pointer text-body font-semibold">Saved reports</summary>
-    <p className="mt-2 text-small text-content-secondary">Save the current date range and report section. Record-specific filters are not stored in shared views.</p>
+    <p className="mt-2 text-small text-content-secondary">Save the date range, provider, recorded status and section. Customer, employee, product and CRM stage identifiers are not saved.</p>
     {!views?.ok ? <p className="mt-2 text-small text-content-muted">{busy ? 'Loading saved reports…' : views ? 'Workspace saved reports are not available here yet.' : ''}</p> : <>
       <form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={event => {
         event.preventDefault();

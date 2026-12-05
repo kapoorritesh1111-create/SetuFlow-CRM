@@ -61,7 +61,7 @@ type Fact = {
   subjectId: string | null;
 };
 
-const subjectMetrics = new Set<PackagingScorecardMetric>(['inquiryQualified', 'inquiryConverted', 'firstWin']);
+const subjectMetrics = new Set<PackagingScorecardMetric>(['inquiryQualified', 'inquiryConverted', 'firstWin', 'inquiryWorked', 'inquiryContacted']);
 const activeMetrics = new Set<PackagingScorecardMetric>(PACKAGING_SCORECARD_METRICS.filter(metric => metric !== 'inquiryAssigned'));
 
 function instant(value: string): number {
@@ -137,6 +137,17 @@ function earliestPerSubject(facts: readonly MergeableFact[]): MergeableFact[] {
   return [...bySubject.values()];
 }
 
+function onePerActorAndInquiry(facts: readonly MergeableFact[]) {
+  const chosen = new Map<string, MergeableFact>();
+  for (const fact of facts) {
+    if (!fact.subjectId) continue;
+    const key = JSON.stringify([fact.userId, fact.subjectId]);
+    const existing = chosen.get(key);
+    if (!existing || fact.at < existing.at) chosen.set(key, fact);
+  }
+  return [...chosen.values()];
+}
+
 function emptyCounts(events: PackagingScorecardInput['events']): PackagingScorecardCounts {
   return Object.fromEntries(PACKAGING_SCORECARD_METRICS.map(metric => [metric, events[metric] == null ? null : 0])) as PackagingScorecardCounts;
 }
@@ -175,7 +186,7 @@ export function summarizePackagingScorecard({ organizationId, period, population
       : facts.filter(inPeriod);
     const distinct = metric === 'inquiryQualified' || metric === 'inquiryConverted'
       ? earliestPerSubject(periodFacts)
-      : periodFacts;
+      : metric === 'inquiryWorked' || metric === 'inquiryContacted' ? onePerActorAndInquiry(periodFacts) : periodFacts;
     const selected = distinct.filter(fact => {
       if (fact.origin === null) increment(unknownOrigin, metric);
       return population === 'all' || fact.origin === 'inbound';
