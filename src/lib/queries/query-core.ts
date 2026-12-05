@@ -1,3 +1,4 @@
+import { readVisibleLeadRelatedPages } from './visible-lead-related-pages';
 import { createScopedIdBatchReader } from './scoped-id-batches';
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
 import { hasSupabaseEnv } from '@/lib/env';
@@ -2283,8 +2284,22 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
     requirementRulesResult,
   ] = await Promise.all([
     getOrganizationProfiles(memberUserIds, issues),
-    readRelated(leadIds, ids => supabase.from('lead_markets').select('lead_id, market_id').in('lead_id', ids)),
-    readRelated(leadIds, ids => supabase.from('lead_product_interests').select('lead_id, product_id').in('lead_id', ids)),
+    // Using one indexed tenant query per page avoids concurrent RLS-heavy ID batches.
+    // The inner parent also enforces the caller's lead-level RLS; do not use the admin client.
+    readVisibleLeadRelatedPages(leadIds, (after, size) => {
+      const query = supabase.from('lead_markets')
+        .select('id,lead_id,market_id,parent:leads!lead_markets_lead_id_fkey!inner(id)')
+        .eq('organization_id', organizationId).eq('parent.organization_id', organizationId)
+        .order('id', { ascending: true }).limit(size);
+      return after ? query.gt('id', after) : query;
+    }),
+    readVisibleLeadRelatedPages(leadIds, (after, size) => {
+      const query = supabase.from('lead_product_interests')
+        .select('id,lead_id,product_id,parent:leads!lead_product_interests_lead_id_fkey!inner(id)')
+        .eq('organization_id', organizationId).eq('parent.organization_id', organizationId)
+        .order('id', { ascending: true }).limit(size);
+      return after ? query.gt('id', after) : query;
+    }),
     readRelated(leadIds, ids => supabase
           .from('lead_follow_ups')
           .select('id, lead_id, scheduled_at, status, created_at, completed_at, notes')
