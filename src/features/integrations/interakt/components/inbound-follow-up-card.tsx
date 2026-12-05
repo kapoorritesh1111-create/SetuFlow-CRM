@@ -38,7 +38,6 @@ export function InboundFollowUpCard({
   const [localWhen, setLocalWhen] = useState(() => initialLocal(followUp));
   const [followUpType, setFollowUpType] = useState<'call'|'whatsapp'|'email'|'meeting'>('call');
   const [modalOpen, setModalOpen] = useState(false);
-  useEffect(() => { const open=()=>setModalOpen(true); window.addEventListener('stark:open-follow-up',open); return()=>window.removeEventListener('stark:open-follow-up',open); }, []);
   useEffect(() => {
     if (!modalOpen) return;
     const previous=document.body.style.overflow;
@@ -70,8 +69,10 @@ export function InboundFollowUpCard({
     setLocalWhen(localInputValue(date));
   };
 
-  if (!modalOpen || typeof document === 'undefined') return null;
-  return createPortal(<div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm" onMouseDown={(event)=>{if(event.target===event.currentTarget)setModalOpen(false)}}><section id="inbound-follow-up" className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-amber-200 bg-white p-5 shadow-2xl">
+  const trigger = <button type="button" aria-haspopup="dialog" aria-expanded={modalOpen}
+    onClick={() => { setLocalWhen(initialLocal(followUp)); setModalOpen(true); }}
+    className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">⏰ Follow-up</button>;
+  return <>{trigger}{modalOpen && typeof document !== 'undefined' ? createPortal(<div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm" onMouseDown={(event)=>{if(event.target===event.currentTarget)setModalOpen(false)}}><section id="inbound-follow-up" role="dialog" aria-modal="true" aria-label="Inbound follow-up" className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-amber-200 bg-white p-5 shadow-2xl">
     <div className="flex items-start justify-between gap-3">
       <div>
         <h3 className="text-[10px] font-black uppercase tracking-[0.12em] text-amber-800">⏰ Follow-up</h3>
@@ -113,5 +114,5 @@ export function InboundFollowUpCard({
       <p className="text-xs text-slate-600">Schedule the meeting or record its outcome in CRM. Opening CRM does not create a lead or send a message.</p>
       {canWork ? <Link prefetch={false} href={'/leads/meetings?inbound=' + encodeURIComponent(rowId)} className="inline-flex min-h-11 items-center rounded-xl bg-violet-700 px-3 text-xs font-bold text-white">Arrange meeting in CRM</Link> : null}
     </div>}
-  </section></div>, document.body);
+  </section></div>, document.body) : null}</>;
 }

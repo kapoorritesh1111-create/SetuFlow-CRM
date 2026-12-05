@@ -308,8 +308,24 @@ export async function readExactActiveInboundInquiry(rawId: string) {
   const assessment = assessInteraktContact(contactFromRow(row), new Date(), evidenceFromRow(row));
   const provider = providerLabel(row.source_provider);
   const assignee = clean(row.setu_assigned_name || row.setu_assigned_email) || 'Unassigned';
+  let followUpQuery = (db as any).from('inbound_follow_ups')
+    .select('id,scheduled_at,notes,status,assigned_user_id')
+    .eq('organization_id', workspace.organization.id)
+    .eq('inbound_staging_id', row.id)
+    .eq('status', 'scheduled');
+  if (assignedUserId) followUpQuery = followUpQuery.eq('assigned_user_id', assignedUserId);
+  const result = await followUpQuery.order('scheduled_at', { ascending: true })
+    .order('id', { ascending: true }).limit(1).maybeSingle();
+  const followUpUnavailable = Boolean(result.error);
+  const followUp = followUpUnavailable ? null : result.data;
   return {
     ...row,
+    follow_up_unavailable: followUpUnavailable,
+    follow_up_id: followUp?.id ?? null,
+    follow_up_scheduled_at: followUp?.scheduled_at ?? null,
+    follow_up_notes: followUp?.notes ?? null,
+    follow_up_status: followUp?.status ?? null,
+    follow_up_assigned_user_id: followUp?.assigned_user_id ?? null,
     computed_score: row.qualification_score ?? assessment.score,
     computed_band: assessment.bandLabel,
     computed_source: `${provider} · ${assessment.source.label} · Assigned to ${assignee}`,
