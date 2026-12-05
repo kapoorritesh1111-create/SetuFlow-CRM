@@ -204,6 +204,10 @@ export function classifyInboundAction(input: InboundActionInput): InboundActionR
   }
 
   if (!ACTIVE_INTAKE.has(intakeStatus)) return result('review', 'unknown_intake_state');
+  if (input.manualReview?.active) {
+    const reviewed = date(input.manualReview.markedAt);
+    return result('review', text(input.manualReview.reason) && reviewed !== null && reviewed <= now ? 'manual_review' : 'manual_review_evidence_missing');
+  }
   const { facts, conflicting } = latestFacts(input.messages, input.organizationId, intake.id);
   if (input.coverage !== 'complete') return result('review', 'conversation_evidence_incomplete');
   if (conflicting) return result('review', 'chronology_uncertain');
@@ -245,10 +249,6 @@ export function classifyInboundAction(input: InboundActionInput): InboundActionR
     }
   }
 
-  if (input.manualReview?.active) {
-    const reviewed = date(input.manualReview.markedAt);
-    return result('review', text(input.manualReview.reason) && reviewed !== null && reviewed <= now ? 'manual_review' : 'manual_review_evidence_missing');
-  }
   const followUpStatus = key(input.followUp?.status);
   const followUpAt = date(input.followUp?.scheduled_at);
   const followUpOpen = FOLLOW_UP_OPEN.has(followUpStatus);

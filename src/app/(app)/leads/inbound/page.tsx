@@ -21,6 +21,7 @@ import {
 } from '@/features/integrations/interakt/server';
 import { readSharedInboundConversation } from '@/features/integrations/interakt/shared-inbound-conversation';
 import { readExactActiveInboundInquiry, readLinkedInboundHistory } from '@/features/integrations/interakt/inbound-workspace';
+import { ACTIVE_INBOUND_QUEUES, projectInboundActionPage } from '@/features/integrations/interakt/inbound-action-page';
 import type { InboundActionResult } from '@/features/integrations/interakt/actionable-queue';
 import {
   addStarkInboundQuickNote,
@@ -28,7 +29,7 @@ import {
   evaluateStarkInteraktPage,
   readInboundWorkspaceV2,
 } from '@/features/integrations/interakt/workspace-v2';
-import { markStarkInboundBadInquiry } from '@/features/integrations/interakt/inbound-actions';
+import { clearStarkInboundReview, markStarkInboundBadInquiry, setStarkInboundReview } from '@/features/integrations/interakt/inbound-actions';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
@@ -61,6 +62,7 @@ const STARK_TIME_ZONE = 'Asia/Kolkata';
 
 type SearchParams = {
   review?: string;
+  queue?: string;
   page?: string;
   q?: string;
   status?: string;
@@ -236,10 +238,12 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const view = searchParams.view === 'list' ? 'list' : 'review';
   const page = Math.max(1, Number(searchParams.page ?? '1') || 1);
   const workspaceData = await readInboundWorkspaceV2({ page, pageSize: view === 'list' ? 30 : 15, q: searchParams.q, status: searchParams.status, guru: searchParams.guru, source: searchParams.source, provider: searchParams.provider, owner: searchParams.owner, sort: searchParams.sort });
-  const rows = workspaceData.rows as any[];
+  const actionPage = projectInboundActionPage(workspaceData.rows as any[], searchParams.queue);
+  const rows = actionPage.rows;
+  const actionTabs = <ActionQueueTabs page={actionPage} searchParams={searchParams} />;
 
   if (view === 'list') {
-    return <div className="space-y-3 pb-8"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} /><ListView rows={rows} workspaceData={workspaceData} searchParams={searchParams} canWorkInbound={canWorkInbound} /></div>;
+    return <div className="space-y-3 pb-8"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{actionTabs}<ListView rows={rows} workspaceData={workspaceData} searchParams={searchParams} canWorkInbound={canWorkInbound} /></div>;
   }
 
   const requestedId = String(searchParams.review ?? '').trim();
@@ -250,8 +254,9 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
     ? await readSharedInboundConversation(conversationId, { exactIntakeOnly: Boolean(linkedHistory || outsideQueue) })
     : { messages: [], answers: [], error: null };
   const messages = (conversation.messages ?? []) as ConversationMessage[];
-  const customerMessages = messages.filter((message) => message.event_type !== 'internal_note');
-  const activityMessages = messages.filter((message) => ['internal_note', 'call_logged', 'meeting_scheduled', 'meeting_completed'].includes(String(message.event_type ?? ''))).slice(-8).reverse();
+  const internalActivity = ['internal_note', 'inbound_manual_review', 'inbound_manual_review_cleared'];
+  const customerMessages = messages.filter((message) => !internalActivity.includes(String(message.event_type ?? '')));
+  const activityMessages = messages.filter((message) => [...internalActivity, 'call_logged', 'meeting_scheduled', 'meeting_completed'].includes(String(message.event_type ?? ''))).slice(-8).reverse();
   const compactAnswers = normalizeWorkflowAnswers((conversation.answers ?? []) as WorkflowAnswer[]);
   const latestEvidence = selected?.company_evidence?.latest as CompanyEvidenceEntry | undefined;
   const currentGuru = selected ? guruLabel(selected.guru_evaluation_status) : guruLabel(null);
@@ -268,7 +273,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
     </section>
   </div>;
 
-  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} /><WorkspaceState eyebrow="Leads · Inbound" title={requestedId ? "Requested inquiry is not available in this view" : "No matching inbound records"} description={requestedId ? "No other customer has been opened. Return to the queue and select the inquiry you want to review." : "Try changing the current filters or syncing the selected inbound provider."} primaryActionHref="/leads/inbound" primaryActionLabel={requestedId ? "Return to inbound queue" : "Clear filters"} /></div>;
+  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{actionTabs}{actionPage.queue ? <Pagination page={workspaceData.page} totalPages={workspaceData.totalPages} count={workspaceData.count} pageSize={workspaceData.pageSize} searchParams={searchParams} /> : null}<WorkspaceState eyebrow="Leads · Inbound" title={requestedId ? "Requested inquiry is not available in this view" : "No matching inbound records"} description={requestedId ? "No other customer has been opened. Return to the queue and select the inquiry you want to review." : "Try changing the current filters or syncing the selected inbound provider."} primaryActionHref="/leads/inbound" primaryActionLabel={requestedId ? "Return to inbound queue" : "Clear filters"} /></div>;
 
   const leadBlockers = (selected.lead_blockers ?? selected.missing_fields ?? []) as string[];
   const laterEnrichment = (selected.later_enrichment ?? []) as string[];
@@ -294,10 +299,11 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
     <Kpis kpis={workspaceData.kpis} searchParams={searchParams} />
     <StarkSalesWorkQueueTabs surface="inbound" />
     <FilterBar searchParams={searchParams} />
+    {actionTabs}
 
     <div className="grid items-start gap-3 xl:grid-cols-[300px_minmax(0,1fr)_310px]">
       <aside className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-100 px-4 py-3"><div className="flex items-center justify-between gap-2"><div><h2 className="text-sm font-bold text-slate-950">Inbound queue</h2><p className="mt-0.5 text-[11px] text-slate-500">{workspaceData.count.toLocaleString()} actionable records</p></div>{canWorkInbound && rows.length ? <form action={evaluateStarkInteraktPage}><input type="hidden" name="rowIds" value={rows.map((row) => row.id).join(',')} /><PendingSubmitButton idleLabel="✨ Evaluate page" pendingLabel="Evaluating…" pendingDetail={`Reviewing ${rows.length} inquiries on this page`} className="rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-[10px] font-bold text-violet-700" /></form> : null}</div></div>
+        <div className="border-b border-slate-100 px-4 py-3"><div className="flex items-center justify-between gap-2"><div><h2 className="text-sm font-bold text-slate-950">Inbound queue</h2><p className="mt-0.5 text-[11px] text-slate-500">{actionPage.queue ? rows.length.toLocaleString() + ' matching on this page' : rows.length.toLocaleString() + ' inquiries on this page'}</p></div>{canWorkInbound && rows.length ? <form action={evaluateStarkInteraktPage}><input type="hidden" name="rowIds" value={rows.map((row) => row.id).join(',')} /><PendingSubmitButton idleLabel="✨ Evaluate page" pendingLabel="Evaluating…" pendingDetail={`Reviewing ${rows.length} inquiries on this page`} className="rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-[10px] font-bold text-violet-700" /></form> : null}</div></div>
         <div className="divide-y divide-slate-100">
           {rows.map((row) => {
             const active = row.id === selected.id;
@@ -335,6 +341,18 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
               {activityMessages.length ? activityMessages.map((message) => <div key={message.id} className="rounded-lg border border-slate-200 bg-white px-3 py-2"><div className="flex items-center justify-between gap-3"><span className="text-[9px] font-black uppercase tracking-wide text-slate-500">{message.event_type === 'internal_note' ? 'Note' : message.event_type === 'call_logged' ? 'Call' : 'Meeting'}</span><span className="text-[9px] text-slate-400">{timeAgo(message.sent_at || message.received_at)}</span></div><p className="mt-1 text-xs font-semibold text-slate-800">{message.message_text || 'Activity logged'}</p><p className="mt-1 text-[9px] text-slate-400">{message.actor_name || 'Stark Packmate'}</p></div>) : <p className="rounded-lg border border-dashed border-slate-200 bg-white px-3 py-3 text-[10px] text-slate-400">No call activity or notes yet.</p>}
             </div>
           </section>
+          {canWorkInbound ? <details className="rounded-xl border border-line bg-surface p-4">
+            <summary className="cursor-pointer text-small font-semibold">{selected.action_review_at ? 'Marked for review' : 'Mark for review'}</summary>
+            {selected.action_review_at ? <div className="mt-3 space-y-2">
+              <p className="text-small">{selected.action_review_reason}</p>
+              <form action={clearStarkInboundReview}><input type="hidden" name="rowId" value={selected.id} /><PendingSubmitButton idleLabel="Clear review" pendingLabel="Clearing…" /></form>
+            </div> : <form action={setStarkInboundReview} className="mt-3 space-y-2">
+              <input type="hidden" name="rowId" value={selected.id} />
+              <label className="block text-small">Reason for review<textarea name="reason" required maxLength={400} rows={2} className="mt-1 block w-full rounded-ctl border border-line p-2" /></label>
+              <PendingSubmitButton idleLabel="Mark for review" pendingLabel="Saving…" />
+            </form>}
+            <p className="mt-2 text-small text-content-muted">Internal only. This does not message the customer or change the assigned owner.</p>
+          </details> : null}
           <section id="message-customer" className="grid gap-3 lg:grid-cols-2">
             <details className="rounded-xl border border-slate-200 bg-white p-4" open><summary className="cursor-pointer text-xs font-black text-slate-800">💬 Message customer</summary><div className="mt-4"><SalesMessageComposer rowId={selected.id} customerName={customerName} companyName={selected.company_name} packagingType={selected.packaging_type || indiaMartProduct} pouchType={selected.pouch_type} quantityText={selected.quantity_text} replyWindowOpen={whatsappReplyWindowOpen} canSend={canWorkInbound} /></div></details>
             <section id="inbound-call-done" className="scroll-mt-36 rounded-xl border border-slate-200 bg-white p-4"><h3 className="text-xs font-black text-slate-800">Log a call</h3><form action={logStarkInteraktCall} className="mt-4 space-y-3"><input type="hidden" name="rowId" value={selected.id} /><div className="grid grid-cols-2 gap-2"><select name="disposition" aria-label="Call outcome" required className="rounded-xl border border-slate-200 px-3 py-2 text-xs"><option value="">Choose the outcome</option><option>Connected</option><option>No answer</option><option>Call back requested</option><option>Wrong number</option></select><input name="duration" aria-label="Call duration" maxLength={80} placeholder="Duration, e.g. 4 min" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div><textarea name="notes" aria-label="Call notes" maxLength={2000} rows={4} placeholder="Call notes" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /><PendingSubmitButton disabled={!canWorkInbound} idleLabel="Log call" pendingLabel="Saving call…" className="w-full rounded-xl bg-slate-900 px-3 py-2 text-xs font-black text-white" /><p className="text-[10px] leading-4 text-slate-500">Call back requested? Log the call, then use <a href="#inbound-follow-up" className="font-black text-amber-700">Set follow-up</a> to choose the callback time.</p></form></section>
@@ -397,12 +415,24 @@ function Kpis({ kpis, searchParams }: { kpis: any; searchParams: SearchParams })
   return <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-7">{items.map((item) => <Link prefetch={false} key={item.label} href={paramsHref(searchParams, { ...item.patch, page: '1', review: undefined })} className={`group rounded-2xl border px-4 py-3 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${tones[item.tone]}`}><div className="flex items-center justify-between gap-2"><p className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-500">{item.label}</p><span className="text-sm opacity-70 transition group-hover:scale-110">{item.icon}</span></div><p className="mt-1 text-xl font-black text-slate-950">{String(item.value)}</p><p className="mt-1 truncate text-[9px] text-slate-400">{item.detail}</p></Link>)}</div>;
 }
 
+function ActionQueueTabs({ page, searchParams }: { page: ReturnType<typeof projectInboundActionPage>; searchParams: SearchParams }) {
+  return <nav aria-label="Inbound action queues" className="space-y-2 rounded-xl border border-line bg-surface p-3">
+    <p className="text-small text-content-muted">Action counts reflect the current page of inquiries, not the whole inbox.</p>
+    <div className="flex flex-wrap gap-2">
+      <Link prefetch={false} aria-current={!page.queue ? 'page' : undefined} href={paramsHref(searchParams, { queue: undefined, review: undefined })} className="rounded-ctl border border-line px-3 py-2 text-small">All on this page ({page.sourceRows})</Link>
+      {Object.entries(ACTIVE_INBOUND_QUEUES).map(([key, label]) =>
+        <Link prefetch={false} key={key} aria-current={page.queue === key ? 'page' : undefined} href={paramsHref(searchParams, { queue: key, review: undefined })} className="rounded-ctl border border-line px-3 py-2 text-small">{label} ({page.counts[key as keyof typeof page.counts]})</Link>)}
+    </div>
+  </nav>;
+}
+
 function FilterBar({ searchParams }: { searchParams: SearchParams }) {
   const channelFilterValue = ['ctwa', 'instagram', 'whatsapp'].includes(String(searchParams.source ?? '').toLowerCase()) ? String(searchParams.source) : 'all';
-  const clearHref = paramsHref(searchParams, { q: undefined, status: undefined, guru: undefined, source: undefined, owner: undefined, sort: undefined, page: undefined, review: undefined });
+  const clearHref = paramsHref(searchParams, { q: undefined, status: undefined, guru: undefined, source: undefined, owner: undefined, sort: undefined, queue: undefined, page: undefined, review: undefined });
   return <div className="flex flex-wrap items-end gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
     <form method="get" className="flex min-w-0 flex-1 flex-wrap items-end gap-2">
       <input type="hidden" name="view" value={searchParams.view || 'review'} />
+      {searchParams.queue ? <input type="hidden" name="queue" value={searchParams.queue} /> : null}
       {searchParams.provider ? <input type="hidden" name="provider" value={searchParams.provider} /> : null}
       {searchParams.columns ? <input type="hidden" name="columns" value={searchParams.columns} /> : null}
       <label className="min-w-[240px] flex-1 text-[9px] font-bold uppercase text-slate-500">Search<input name="q" defaultValue={searchParams.q || ''} placeholder="Search by name, company or phone" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs normal-case" /></label>
@@ -422,7 +452,7 @@ function Select({ name, label, value, options }: { name: string; label: string; 
   return <label className="text-[9px] font-bold uppercase text-slate-500">{label}<select name={name} defaultValue={value} className="mt-1 block rounded-xl border border-slate-200 px-3 py-2 text-xs normal-case">{options.map(([optionValue, text]) => <option key={optionValue} value={optionValue}>{text}</option>)}</select></label>;
 }
 
-function ListView({ rows, workspaceData, searchParams, canWorkInbound }: { rows: any[]; workspaceData: any; searchParams: SearchParams; canWorkInbound: boolean }) {
+function ListView({ rows, workspaceData, searchParams, canWorkInbound }: { rows: readonly any[]; workspaceData: any; searchParams: SearchParams; canWorkInbound: boolean }) {
   const columns = selectedColumns(searchParams.columns);
   const show = (id: string) => columns.has(id);
   return <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -442,8 +472,8 @@ function ListView({ rows, workspaceData, searchParams, canWorkInbound }: { rows:
 }
 
 function Pagination({ page, totalPages, count, pageSize, searchParams }: { page: number; totalPages: number; count: number; pageSize: number; searchParams: SearchParams }) {
-  const start = count === 0 ? 0 : (page - 1) * pageSize + 1;
+  const start = count === 0 || (page - 1) * pageSize >= count ? 0 : (page - 1) * pageSize + 1;
   const end = Math.min(page * pageSize, count);
   const startPage = totalPages <= 5 ? 1 : Math.min(Math.max(1, page - 2), Math.max(1, totalPages - 4));
-  return <div className="border-t border-slate-100 px-4 py-3"><p className="text-center text-[10px] text-slate-500">Showing {start}–{end} of {count}</p><div className="mt-2 flex items-center justify-center gap-1"><Link prefetch={false} aria-disabled={page <= 1} href={paramsHref(searchParams, { page: String(Math.max(1, page - 1)), review: undefined })} className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${page <= 1 ? 'pointer-events-none border-slate-100 text-slate-300' : 'border-slate-200 text-slate-600'}`}>‹ Prev</Link>{Array.from({ length: Math.min(5, totalPages) }, (_, index) => startPage + index).map((candidate) => <Link prefetch={false} key={candidate} href={paramsHref(searchParams, { page: String(candidate), review: undefined })} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-bold ${candidate === page ? 'bg-blue-600 text-white' : 'border border-slate-200 text-slate-600'}`}>{candidate}</Link>)}<Link prefetch={false} aria-disabled={page >= totalPages} href={paramsHref(searchParams, { page: String(Math.min(totalPages, page + 1)), review: undefined })} className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${page >= totalPages ? 'pointer-events-none border-slate-100 text-slate-300' : 'border-slate-200 text-slate-600'}`}>Next ›</Link></div></div>;
+  return <div className="border-t border-slate-100 px-4 py-3"><p className="text-center text-[10px] text-slate-500">{start > 0 ? `Inbox page range: ${start}–${end} of ${count} before action classification` : 'No records on this page'}</p><div className="mt-2 flex items-center justify-center gap-1"><Link prefetch={false} aria-disabled={page <= 1} href={paramsHref(searchParams, { page: String(Math.max(1, page - 1)), review: undefined })} className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${page <= 1 ? 'pointer-events-none border-slate-100 text-slate-300' : 'border-slate-200 text-slate-600'}`}>‹ Prev</Link>{Array.from({ length: Math.min(5, totalPages) }, (_, index) => startPage + index).map((candidate) => <Link prefetch={false} key={candidate} href={paramsHref(searchParams, { page: String(candidate), review: undefined })} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-bold ${candidate === page ? 'bg-blue-600 text-white' : 'border border-slate-200 text-slate-600'}`}>{candidate}</Link>)}<Link prefetch={false} aria-disabled={page >= totalPages} href={paramsHref(searchParams, { page: String(Math.min(totalPages, page + 1)), review: undefined })} className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${page >= totalPages ? 'pointer-events-none border-slate-100 text-slate-300' : 'border-slate-200 text-slate-600'}`}>Next ›</Link></div></div>;
 }

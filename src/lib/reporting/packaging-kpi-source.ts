@@ -231,9 +231,10 @@ async function loadScopedPackagingKpiSummary(scope: Scope, current: PackagingKpi
     if (providerTotals) providerTotals.set(provider.key, { label: provider.label, count: 1 + (providerTotals.get(provider.key)?.count ?? 0) });
   }
   // The all-activity team report must not appear to reflect a narrowed cohort.
-  const scorecard = trend && !filters.active ? await available(() => loadPackagingPeople(scope, current, { leads, quotes, qualified: qualifiedFacts, wins })) : null;
+  const people = trend && !filters.active ? await available(() => loadPackagingPeople(scope, current, { leads, quotes, qualified: qualifiedFacts, wins })) : null;
   return { facts, summary: {
-    scorecard,
+    scorecard: people?.all ?? null,
+    inboundScorecard: people?.inbound ?? null,
     providers: providerTotals ? [...providerTotals.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)) : null,
     current: countPackagingKpis(facts, current),
     comparison: comparison ? countPackagingKpis(facts, comparison) : null,
@@ -250,15 +251,17 @@ async function loadScopedPackagingKpiSummary(scope: Scope, current: PackagingKpi
 
 type PeopleSources = { leads: TimedRow[] | null; quotes: TimedRow[] | null; qualified: QualifiedRow[] | null; wins: Awaited<ReturnType<typeof recordedWins>> | null };
 type MemberRow = PackagingMemberIdentity & Id & { is_internal_support: boolean | null };
-type CallRow = Id & { sent_at: string; actor: string | null; disposition: string | null };
+type InboundActivityRow = Id & { sent_at: string; event_type: string; actor: string | null; disposition: string | null };
 
 async function loadPackagingPeople(scope: Scope, period: PackagingKpiWindow, { leads, quotes, qualified, wins }: PeopleSources) {
-  const [members, calls] = await Promise.all([
+  const [members, activities] = await Promise.all([
     readRows<MemberRow>(scope, 'organization_members', 'id,organization_id,user_id,display_name,is_active,is_internal_support'),
-    available(() => readRows<CallRow>(scope, 'lead_intake_messages', 'id,sent_at,actor:message_payload->>actor_user_id,disposition:message_payload->>disposition', {
-      window: { column: 'sent_at', period }, eq: { column: 'event_type', value: 'call_logged' },
+    available(() => readRows<InboundActivityRow>(scope, 'lead_intake_messages', 'id,sent_at,event_type,actor:message_payload->>actor_user_id,disposition:message_payload->>disposition', {
+      window: { column: 'sent_at', period }, in: { column: 'event_type', ids: ['call_logged','follow_up_completed'] },
     })),
   ]);
+  const calls = activities?.filter(row => row.event_type === 'call_logged');
+  const completedFollowUps = activities?.filter(row => row.event_type === 'follow_up_completed');
   const profiles: PackagingProfileIdentity[] = [];
   for (const ids of chunks(members.map(member => member.user_id).filter(Boolean))) {
     const { data, error } = await (scope.db as any).from('profiles').select('id,full_name').in('id', ids);
@@ -268,21 +271,27 @@ async function loadPackagingPeople(scope: Scope, period: PackagingKpiWindow, { l
     ({ organizationId: scope.organizationId, id, occurredAt, userId, origin, subjectId });
   const linked = wins?.inbound ? new Set(wins.inbound.map(fact => fact.id)) : null;
   const identity = createPackagingIdentityLookup(scope.organizationId, members, profiles);
-  const counts = summarizePackagingScorecard({
-    organizationId: scope.organizationId, period, population: 'all', resolveIdentity: identity,
-    supportUserIds: new Set(members.filter(member => member.is_internal_support).map(member => member.user_id)),
-    events: {
+  const supportUserIds = new Set(members.filter(member => member.is_internal_support).map(member => member.user_id));
+  const common = { organizationId: scope.organizationId, period, resolveIdentity: identity, supportUserIds };
+  const inboundEvents = {
+    inquiryQualified: qualified?.flatMap(row => row.qualified_at && row.qualified_lead_id
+      ? [observation(row.id, row.qualified_at, row.qualified_by, 'inbound', row.qualified_lead_id)] : []) ?? null,
+    callAttempted: calls?.map(row => observation(row.id, row.sent_at, row.actor, 'inbound')) ?? null,
+    callConnected: calls?.filter(row => row.disposition?.trim().toLowerCase() === 'connected').map(row => observation(row.id, row.sent_at, row.actor, 'inbound')) ?? null,
+    callUnanswered: calls?.filter(row => row.disposition?.trim().toLowerCase() === 'no answer').map(row => observation(row.id, row.sent_at, row.actor, 'inbound')) ?? null,
+    followUpCompleted: completedFollowUps?.map(row => observation(row.id, row.sent_at, row.actor, 'inbound')) ?? null,
+  };
+  const firstWin = wins?.evidence.map(row => observation(row.id, row.changed_at, row.changed_by, linked?.has(row.lead_id) ? 'inbound' : undefined, row.lead_id)) ?? null;
+  return {
+    all: summarizePackagingScorecard({ ...common, population: 'all', events: {
+      ...inboundEvents, firstWin,
       crmCreated: leads?.map(row => observation(row.id, row.created_at, row.created_by)) ?? null,
       quoteCreated: quotes?.map(row => observation(row.id, row.created_at, row.created_by)) ?? null,
-      inquiryQualified: qualified?.flatMap(row => row.qualified_at && row.qualified_lead_id
-        ? [observation(row.id, row.qualified_at, row.qualified_by, 'inbound', row.qualified_lead_id)] : []) ?? null,
-      firstWin: wins?.evidence.map(row => observation(row.id, row.changed_at, row.changed_by, linked?.has(row.lead_id) ? 'inbound' : undefined, row.lead_id)) ?? null,
-      callAttempted: calls?.map(row => observation(row.id, row.sent_at, row.actor, 'inbound')) ?? null,
-      callConnected: calls?.filter(row => row.disposition?.trim().toLowerCase() === 'connected').map(row => observation(row.id, row.sent_at, row.actor, 'inbound')) ?? null,
-      callUnanswered: calls?.filter(row => row.disposition?.trim().toLowerCase() === 'no answer').map(row => observation(row.id, row.sent_at, row.actor, 'inbound')) ?? null,
-    },
-  });
-  return counts;
+    } }),
+    inbound: scope.visibility.tier === 'corporate' ? summarizePackagingScorecard({
+      ...common, population: 'inbound', events: { ...inboundEvents, firstWin: linked ? firstWin : null },
+    }) : null,
+  };
 }
 
 async function loadPackagingPipelineReport(scope: Scope, period: PackagingKpiWindow, now: Date) {

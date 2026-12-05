@@ -1,21 +1,26 @@
 import Link from 'next/link';
+import { cache } from 'react';
 import { Activity, CalendarDays, ChartColumn, GitBranch } from 'lucide-react';
 import { workspacePanelClass } from '@/components/ui/workspace-surfaces';
+import { readInboundWorkspace } from '@/features/integrations/interakt/inbound-workspace';
+import { ACTIVE_INBOUND_QUEUES, inboundActionQueueHref, projectInboundActionPage, type ActiveInboundQueue } from '@/features/integrations/interakt/inbound-action-page';
 import type { loadPackagingReport } from '@/lib/reporting/packaging-kpi-source';
 
 type Report = NonNullable<Awaited<ReturnType<typeof loadPackagingReport>>>;
 const number = new Intl.NumberFormat('en-IN');
 const count = (value?: number | null) => typeof value === 'number' ? number.format(value) : 'Unavailable';
+const firstInboundPage = cache(() => readInboundWorkspace({ page: 1, pageSize: 15 }).catch(() => null));
 
-export function PackagingOwnerActions({ report, reportParams }: { report: Report; reportParams: URLSearchParams }) {
+export async function PackagingOwnerActions({ report, reportParams }: { report: Report; reportParams: URLSearchParams }) {
   const path = (section: string) => {
     const params = new URLSearchParams(reportParams);
     params.set('biSection', section);
     return '/reports?' + params.toString() + '#report-detail';
   };
+  const inbound = await firstInboundPage();
   const actions = [
     { label: 'Meetings awaiting outcome', value: report.meetings?.all.queue.outcomeOverdue, href: '/leads/meetings?view=awaiting' },
-    { label: 'Overdue inbound follow-ups', value: report.followups?.[1]?.overdueNow, href: '/leads/inbound?status=overdue' },
+    { label: 'Overdue inbound follow-ups', value: inbound?.kpis.overdue, href: '/leads/inbound?status=overdue' },
     { label: 'Open quotations', value: report.commercial?.lifecycle.open, href: path('commercial') },
   ];
   const stages = report.pipeline?.snapshot?.openByStage ?? [];
@@ -29,6 +34,7 @@ export function PackagingOwnerActions({ report, reportParams }: { report: Report
           <span>{item.label}</span><span>{count(item.value)}</span>
         </Link>
       </li>)}</ul>
+      <PackagingInboundQueueSummary />
       <Link className="mt-2 inline-flex min-h-11 items-center gap-2 text-small font-semibold text-brand-700" href="/leads/inbound">
         <CalendarDays aria-hidden="true" className="h-4 w-4" /> Open Inbound Work Center
       </Link>
@@ -51,4 +57,19 @@ export function PackagingOwnerActions({ report, reportParams }: { report: Report
       <Link className="mt-2 inline-flex min-h-11 items-center text-small font-semibold text-brand-700" href={path('commercial')}>View quotations and products</Link>
     </div>
   </section>;
+}
+
+/** Same source page, permission check, reasons and queue links as the Inbound Work Center. */
+export async function PackagingInboundQueueSummary({ panel = false }: { panel?: boolean } = {}) {
+  const inbound = await firstInboundPage();
+  if (!inbound) return null;
+  const sample = projectInboundActionPage(inbound.rows, null);
+  return <div role="region" aria-label="Inbound workflow shortcuts" className={panel ? 'rounded-panel border border-line bg-surface p-4' : 'mt-3 border-t border-line pt-3'}>
+    <h3 className="text-small font-semibold">First page of the Inbound Work Center</h3>
+    <p className="text-small text-content-muted">Counts reflect {number.format(sample.sourceRows)} recent inquiries in this view, not the full inbox.</p>
+    <ul className="flex flex-wrap gap-2 pt-2">{Object.entries(ACTIVE_INBOUND_QUEUES).map(([key, label]) => {
+      const queue = key as ActiveInboundQueue;
+      return <li key={key}><Link prefetch={false} href={inboundActionQueueHref(queue)} className="text-small font-semibold text-brand-700">{label} ({sample.counts[queue]})</Link></li>;
+    })}</ul>
+  </div>;
 }

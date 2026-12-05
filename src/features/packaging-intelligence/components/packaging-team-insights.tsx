@@ -6,29 +6,34 @@ const metrics: Array<[keyof PackagingScorecardCounts, string]> = [
   ['inquiryQualified', 'Inbound leads qualified'], ['crmCreated', 'CRM created'],
   ['quoteCreated', 'Quotes created'], ['firstWin', 'First wins'], ['callAttempted', 'Inbound calls logged'],
 ];
+const inboundMetrics: typeof metrics = [
+  ['callAttempted','Calls attempted'],['callConnected','Connected'],['callUnanswered','No answer'],
+  ['inquiryQualified','Inbound qualified'],['firstWin','Inbound-origin first wins'],['followUpCompleted','Follow-ups completed'],
+];
 const number = new Intl.NumberFormat('en-IN');
 
 function Count({ value }: { value: number | null }) {
   return value === null ? <span className="text-content-muted">Unavailable</span> : <>{number.format(value)}</>;
 }
-function ActivityTable({ rows, totals, caption }: { rows: Scorecard['rows']; totals?: PackagingScorecardCounts; caption: string }) {
+function ActivityTable({ rows, totals, caption, measures = metrics }: { rows: Scorecard['rows']; totals?: PackagingScorecardCounts; caption: string; measures?: typeof metrics }) {
   return <div className="mt-3 overflow-x-auto">
     <table className="w-full text-small">
       <caption className="sr-only">{caption}</caption>
       <thead><tr className="text-content-secondary"><th scope="col" className="py-2 text-left">Team member</th>
-        {metrics.map(([key, label]) => <th key={key} scope="col" className="px-2 py-2 text-right">{label}</th>)}</tr></thead>
+        {measures.map(([key, label]) => <th key={key} scope="col" className="px-2 py-2 text-right">{label}</th>)}</tr></thead>
       <tbody className="divide-y divide-line border-t border-line">
         {rows.map(row => <tr key={row.userId}><th scope="row" className="py-2 text-left font-medium">{row.label}</th>
-          {metrics.map(([key]) => <td key={key} className="px-2 py-2 text-right tabular-nums"><Count value={row.counts[key]} /></td>)}</tr>)}
+          {measures.map(([key]) => <td key={key} className="px-2 py-2 text-right tabular-nums"><Count value={row.counts[key]} /></td>)}</tr>)}
         {totals ? <tr><th scope="row" className="py-2 text-left font-medium">Actor not identified</th>
-          {metrics.map(([key]) => <td key={key} className="px-2 py-2 text-right tabular-nums"><Count value={totals[key]} /></td>)}</tr> : null}
+          {measures.map(([key]) => <td key={key} className="px-2 py-2 text-right tabular-nums"><Count value={totals[key]} /></td>)}</tr> : null}
       </tbody>
     </table>
   </div>;
 }
 
-export function PackagingTeamInsights({ scorecard, providers }: {
+export function PackagingTeamInsights({ scorecard, inbound, providers }: {
   scorecard: Scorecard | null;
+  inbound: Scorecard | null;
   providers: { label: string; count: number }[] | null;
 }) {
   return <section className="grid gap-4 xl:grid-cols-3" aria-label="Recorded reporting evidence">
@@ -43,6 +48,11 @@ export function PackagingTeamInsights({ scorecard, providers }: {
             <ActivityTable rows={scorecard.supportRows} caption="Internal support activity by recorded actor" /></details> : null}
         </>}
     </div>
+    {inbound ? <section className={`${workspacePanelClass} min-w-0 p-5 xl:col-span-3`} aria-label="Inbound-only employee scorecard">
+      <h2 className="text-section font-semibold text-content-primary">Inbound-only employee scorecard</h2>
+      <p className="mt-1 text-small text-content-muted">Based on the recorded actor and verified inbound evidence. Assignment history, response timing, pending workload and other incomplete measures are not shown as zero.</p>
+      <ActivityTable rows={inbound.rows} totals={inbound.unattributed} measures={inboundMetrics} caption="Inbound-only activity by recorded actor" />
+    </section> : null}
     <div className={`${workspacePanelClass} p-5`}>
       <h2 className="text-section font-semibold text-content-primary">Inquiry feed coverage</h2>
       <p className="mt-1 text-small text-content-muted">Recorded integration provider, not the marketing channel. Missing sync or historical records can affect these counts.</p>

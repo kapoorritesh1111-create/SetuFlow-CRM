@@ -11,7 +11,7 @@ import { readPackagingKpiPages } from '@/lib/reporting/packaging-kpis';
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const STARK_PACKMATE_SLUG = 'starkpackmate';
 const MANAGEMENT_ROLES = new Set(['owner', 'admin', 'manager']);
-const ACTIVE_EXCLUSIONS = '(qualified,duplicate,existing_customer,not_relevant,ignored)';
+const ACTIVE_EXCLUSIONS = '(qualified,converted,duplicate,existing_customer,not_relevant,ignored,archived,closed)';
 const SUPPORTED_PROVIDERS = ['interakt', 'indiamart'];
 const inboundId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
@@ -255,6 +255,7 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
         intake: row,
         messages: actionEvidence.get(String(row.id)) ?? [],
         coverage: actionCoverage,
+        manualReview: row.action_review_at ? { active: true, reason: row.action_review_reason, markedAt: row.action_review_at } : null,
         followUp: row.follow_up_id ? { status: row.follow_up_status, scheduled_at: row.follow_up_scheduled_at } : null,
       }),
     };
@@ -289,6 +290,7 @@ export async function readExactActiveInboundInquiry(rawId: string) {
     .in('source_provider', SUPPORTED_PROVIDERS)
     .eq('sales_queue_suppressed', false)
     .is('bad_inquiry_at', null)
+    .is('qualified_lead_id', null)
     .not('intake_status', 'in', ACTIVE_EXCLUSIONS);
   if (assignedUserId) query = query.eq('setu_assigned_user_id', assignedUserId);
   const { data, error } = await query.maybeSingle();
@@ -325,7 +327,7 @@ export async function readLinkedInboundHistory(rawId: string) {
   const db = await createClient();
   let query = db.from('lead_intake_staging').select('id,qualified_lead_id,person_name,contact_name')
     .eq('organization_id', workspace.organization.id).eq('id', id)
-    .in('source_provider', SUPPORTED_PROVIDERS).eq('intake_status', 'qualified').not('qualified_lead_id', 'is', null);
+    .in('source_provider', SUPPORTED_PROVIDERS).not('qualified_lead_id', 'is', null);
   if (assignedUserId) query = query.eq('setu_assigned_user_id', assignedUserId);
   const { data, error } = await query.maybeSingle();
   const row = data as { id: string; qualified_lead_id: string; person_name: string | null; contact_name: string | null } | null;

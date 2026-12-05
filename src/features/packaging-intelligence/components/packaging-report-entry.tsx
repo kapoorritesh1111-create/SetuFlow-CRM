@@ -5,7 +5,7 @@ import { PACKAGING_KPI_KEYS, PACKAGING_KPI_LABELS } from '@/lib/reporting/packag
 import { INQUIRY_PROVIDERS, PACKAGING_INQUIRY_STATUSES, PACKAGING_QUOTE_STATUSES, packagingFilterParams, packagingFilterSummary } from '@/lib/reporting/packaging-filters';
 import { PackagingViewBookmarks } from './packaging-view-bookmarks';
 import { PackagingSavedViewsPanel } from './packaging-saved-views-panel';
-import { PackagingOwnerActions } from './packaging-owner-actions';
+import { PackagingInboundQueueSummary, PackagingOwnerActions } from './packaging-owner-actions';
 import { PackagingPipelineInsights } from './packaging-pipeline-insights';
 import { PackagingMeetingInsights } from './packaging-meeting-insights';
 import { PackagingCommercialInsights } from './packaging-commercial-insights';
@@ -40,6 +40,7 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
   const report = await loadPackagingReport(searchParams, 'view', surface === 'home' && !mobileOwner ? 'dashboard' : detail);
   if (!report) return null;
   const { request, summary, filters, filterOptions } = report;
+  const canExport = surface !== 'home' && report.allowExports && filters.ok && !request.error;
   const active = filters.filters;
   const dateParams = new URLSearchParams();
   for (const key of PACKAGING_REPORT_QUERY_KEYS) {
@@ -88,9 +89,9 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
     </p> : null}
     <PackagingOverview surface={surface} current={summary.current} comparison={summary.comparison}
       periodLabel={labelFor(request.current)} comparisonLabel={request.comparison ? labelFor(request.comparison) : undefined}
-      organizationName={report.organizationName} reportingTimeZone={report.reportingTimeZone} reportLibrary={reportLibrary} meetings={report.meetings ? { upcoming: report.meetings.all.queue.upcoming, awaitingOutcome: report.meetings.all.queue.outcomeOverdue } : null} exportHref={surface !== 'home' && report.allowExports && filters.ok ? csvUrl : undefined}
+      organizationName={report.organizationName} reportingTimeZone={report.reportingTimeZone} reportLibrary={reportLibrary} meetings={report.meetings ? { upcoming: report.meetings.all.queue.upcoming, awaitingOutcome: report.meetings.all.queue.outcomeOverdue } : null} exportHref={canExport ? csvUrl : undefined}
       periodControls={<div className="space-y-2">
-        {request.error ? <p role="status" className="text-small text-warning-fg">{request.error}</p> : null}
+        {request.error ? <p role="alert" className="text-small text-warning-fg">{request.error} Apply a valid date range before exporting or saving this report.</p> : null}
         <form method="get" action={entryRoot} className="flex flex-wrap items-end gap-3" aria-label="Report dates and filters">
           {detail ? <input type="hidden" name="biSection" value={detail} /> : null}
           {detail === 'evidence' && report.evidence ? <input type="hidden" name="biEvidence" value={report.evidence.dimension} /> : null}
@@ -160,12 +161,13 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
           </details>
         </form>
       </div>} />
-      {surface !== 'home' && report.allowExports && filters.ok ? <div className="flex flex-wrap gap-3 text-small">
+      {canExport ? <div className="flex flex-wrap gap-3 text-small">
         <a className="font-semibold text-brand-700" href={csvUrl + (exportParams.size ? '&' : '?') + 'format=xlsx'}>Export Excel</a>
         <a className="font-semibold text-brand-700" href={csvUrl + (exportParams.size ? '&' : '?') + 'format=pdf'}>Export PDF</a>
         <span className="text-content-muted">{exportDetail && !report.detailOmittedByFilters ? 'Includes the KPI summary and current report details.' : 'KPI summary only. Individual source records are not included.'}</span>
       </div> : null}
       {surface === 'home' && !mobileOwner && !report.assignedOnly && !filters.active ? <PackagingOwnerActions report={report} reportParams={dateParams} /> : null}
+      {surface === 'reports' && !detail && !report.assignedOnly && !filters.active ? <PackagingInboundQueueSummary panel /> : null}
       {surface !== 'reports' && summary.trend?.points.length ? <PackagingTrend
         label={PACKAGING_KPI_LABELS[summary.trend.metric] + ' trend'} points={summary.trend.points}
         comparisonLabel={request.comparison ? labelFor(request.comparison) : undefined} /> : null}
@@ -176,7 +178,7 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
         {report.enabledOperations ? <a className="ml-4 text-small font-semibold text-brand-700" href={roots[surface] + '?biSection=operations' + (csvParams.size ? '&' + csvParams.toString() : '')}>Trade events and operations</a> : null}
         <a className="ml-4 text-small font-semibold text-brand-700" href={evidenceLink('inquiries')}>Review source records</a>
       </nav> : null}
-      {surface !== 'home' && !detail && !filters.active ? <div id="team-report"><PackagingTeamInsights scorecard={summary.scorecard} providers={summary.providers} /></div> : null}
+      {surface !== 'home' && !detail && !filters.active ? <div id="team-report"><PackagingTeamInsights scorecard={summary.scorecard} inbound={summary.inboundScorecard} providers={summary.providers} /></div> : null}
       {exportDetail ? <div id="report-detail" className="scroll-mt-24" /> : null}
       {detail === 'commercial' && !report.detailOmittedByFilters ? <PackagingCommercialInsights data={report.commercial} /> : null}
       {detail === 'pipeline' && !report.detailOmittedByFilters ? <PackagingPipelineInsights data={report.pipeline} /> : null}
@@ -213,9 +215,9 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
         </nav>
       </section> : null}
       {surface === 'reports' && filters.active && !report.assignedOnly ? <p className="text-small text-content-muted">Device-saved views currently store date settings, not these record filters.</p> : null}
-      {surface === 'reports' && !filters.active ? <PackagingSavedViewsPanel
+      {surface === 'reports' && !filters.active && !request.error ? <PackagingSavedViewsPanel
         href={entryRoot + (bookmarkParams.size ? '?' + bookmarkParams.toString() : '')} /> : null}
-      {surface === 'reports' && !filters.active && !report.assignedOnly ? <PackagingViewBookmarks ownerKey={report.bookmarkOwnerKey}
+      {surface === 'reports' && !filters.active && !request.error && !report.assignedOnly ? <PackagingViewBookmarks ownerKey={report.bookmarkOwnerKey}
         currentHref={entryRoot + (bookmarkParams.size ? '?' + bookmarkParams.toString() : '')} /> : null}
       {surface === 'reports' && !filters.active ? <div id="meeting-report" className="scroll-mt-24"><PackagingMeetingInsights meetings={report.meetings} followups={report.followups} /></div> : null}
     </div>

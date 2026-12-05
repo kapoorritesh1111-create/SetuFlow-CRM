@@ -37,8 +37,11 @@ test('chronological reply handling excludes bot prompts and stale events', () =>
   assert.match(sql, /v_at >= coalesce\(s\.last_inbound_at/);
   assert.match(sql, /new\.actor_type='agent'/);
   assert.match(sql, /interakt_manual_outbound_gap/);
-  assert.match(ui, /Awaiting sales action/);
-  assert.match(ui, /Replied/);
+  // Sprint 52 displays the chronology through the work-center action reasons.
+  // The focused S52 classifier tests exercise both orderings with dated fixtures.
+  assert.match(ui, /customer_waiting_open_window/);
+  assert.match(ui, /human_reply_already_sent/);
+  assert.match(ui, /<InboundNextAction action=\{row\.next_action\}/);
 });
 test('member activation cannot bulk replace existing manual or qualified ownership', () => {
   assert.match(sql, /s\.setu_assigned_user_id is null/);
