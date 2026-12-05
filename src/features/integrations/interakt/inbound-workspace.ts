@@ -111,8 +111,7 @@ function evidenceFromRow(row: any): InteraktInquiryEvidence {
   };
 }
 
-const readInboundRpcCached = unstable_cache(
-  async (
+async function readInboundRpc(
     rpcName: string,
     organizationId: string,
     scopedUserId: string | null,
@@ -127,7 +126,7 @@ const readInboundRpcCached = unstable_cache(
     offset: number,
     queue: ActiveInboundQueue | null = null,
     countOnly = false,
-  ) => {
+  ) {
     const db: any = createAdminSupabaseClient();
     if (!db) throw new Error('Database admin client unavailable.');
     const { data, error } = await db.rpc(rpcName, {
@@ -146,10 +145,13 @@ const readInboundRpcCached = unstable_cache(
     });
     if (error) throw new Error(String(error.message ?? 'unknown database error'));
     return data ?? {};
-  },
-  ['stark-inbound-workspace-read'],
-  { revalidate: 5 },
-);
+}
+
+const readInboundRpcCached = unstable_cache(readInboundRpc, ['stark-inbound-workspace-read'], { revalidate: 5 });
+// Dashboard, mobile, and Reports share organization-wide totals. Keeping this
+// read model longer avoids repeatedly classifying every inquiry during a QA
+// session or an active owner review; drills still fetch the narrower cohort.
+const readInboundSummaryCached = unstable_cache(readInboundRpc, ['stark-inbound-workspace-summary'], { revalidate: 60 });
 
 type WorkloadRow = { userId: string | null; assigned: number; pending: number };
 type ActionCounts = Record<ActiveInboundQueue, number>;
@@ -167,7 +169,7 @@ function actionCountSummary(stats?: { actionCounts?: Partial<ActionCounts>; acti
 
 export async function readInboundActionCounts() {
   const workspace = await requireStark();
-  const payload = await readInboundRpcCached('stark_inbound_workspace_action_page',
+  const payload = await readInboundSummaryCached('stark_inbound_workspace_action_page',
     workspace.organization.id, inboundAssignmentScope(workspace), null, 'all', 'all', 'all', 'all', null, 'recent', 1, 0, null, true);
   const summary = actionCountSummary(payload.stats);
   if (!summary) return null;

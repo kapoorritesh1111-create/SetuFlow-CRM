@@ -1,3 +1,5 @@
+import { describeUnavailableInteraktQuotes } from '../conversation-reconciliation';
+
 type ConversationMessage = {
   id: string;
   event_type: string | null;
@@ -32,6 +34,9 @@ type Props = {
   customerName: string;
   captured?: CapturedRequirement;
   evidenceAnswers?: EvidenceAnswer[];
+  unresolvedQuotes?: number;
+  customerQuotes?: number;
+  historyLimited?: boolean;
 };
 
 type GuruCapture = { label: string; value: string };
@@ -41,12 +46,6 @@ function formatDateTime(value: string | null | undefined) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
-}
-
-function messageTime(message: ConversationMessage) {
-  const value = message.received_at || message.sent_at;
-  const time = value ? new Date(value).getTime() : Number.NaN;
-  return Number.isFinite(time) ? time : null;
 }
 
 function cleanInteractiveText(message: ConversationMessage) {
@@ -79,33 +78,6 @@ function normalizedVisibleText(message: ConversationMessage) {
 
 function hasVisibleCustomerContent(message: ConversationMessage) {
   return message.direction === 'inbound' && (Boolean(cleanInteractiveText(message).trim()) || Boolean(message.media_url && /^https:\/\//i.test(message.media_url)));
-}
-
-function dedupeDisplayMessages(messages: ConversationMessage[]) {
-  const visible: ConversationMessage[] = [];
-  let collapsed = 0;
-  for (const message of messages) {
-    const previous = visible[visible.length - 1];
-    const currentText = normalizedVisibleText(message);
-    const previousText = previous ? normalizedVisibleText(previous) : '';
-    const currentAt = messageTime(message);
-    const previousAt = previous ? messageTime(previous) : null;
-    const repeatedQuickReply = Boolean(
-      previous
-      && currentText
-      && currentText === previousText
-      && message.direction === previous.direction
-      && currentAt != null
-      && previousAt != null
-      && Math.abs(currentAt - previousAt) <= 10_000
-    );
-    if (repeatedQuickReply) {
-      collapsed += 1;
-      continue;
-    }
-    visible.push(message);
-  }
-  return { messages: visible, collapsed };
 }
 
 function inferCustomerIntent(messages: ConversationMessage[]): GuruCapture | null {
@@ -168,11 +140,6 @@ function requirementCaptures(messages: ConversationMessage[], captured: Captured
 }
 
 function MessageBubble({ message, customerName, latest = false }: { message: ConversationMessage; customerName: string; latest?: boolean }) {
-  const isInteraktGap = message.event_type === 'interakt_manual_outbound_gap';
-  if (isInteraktGap) {
-    return <div className="flex justify-end"><div className="max-w-[82%] rounded-card border border-amber-200 bg-amber-50 px-3.5 py-3"><div className="flex items-center justify-between gap-4"><span className="text-caption font-bold uppercase text-amber-800">Interakt inbox · {message.actor_name || 'Agent'}</span><span className="text-caption text-amber-700/70">{formatDateTime(message.sent_at || message.received_at)}</span></div><p className="mt-1 text-small leading-5 text-amber-900">Outbound message detected from the Interakt conversation, but Interakt did not provide the message content to Setu Flow.</p></div></div>;
-  }
-
   const isCall = message.event_type === 'call_logged' || message.message_type === 'Call';
   if (isCall) {
     return <div className="mx-auto max-w-xl rounded-card border border-info-border bg-info-bg px-4 py-3"><div className="flex items-center justify-between gap-3"><span className="text-caption font-bold uppercase text-info-fg">☎ Call logged · {message.actor_name || 'Setu Flow user'}</span><span className="text-caption text-content-faint">{formatDateTime(message.sent_at || message.received_at)}</span></div><p className="mt-2 whitespace-pre-wrap text-small leading-5 text-content-secondary">{message.message_text}</p></div>;
@@ -188,20 +155,17 @@ function MessageBubble({ message, customerName, latest = false }: { message: Con
   return <div className={`flex ${inbound ? 'justify-start' : 'justify-end'}`}><div className={`${surface} rounded-card px-3.5 py-3`}><div className="flex items-center justify-between gap-4"><span className={`text-caption font-bold uppercase ${latest ? 'text-content-brand' : 'text-content-muted'}`}>{latest ? 'Latest reply' : inbound ? message.actor_name || customerName || 'Customer' : message.actor_name || 'Setu Flow'}</span><span className="text-caption text-content-faint">{formatDateTime(message.received_at || message.sent_at)}</span></div>{message.media_url && /^https:\/\//i.test(message.media_url) ? <div className="mt-2"><img src={message.media_url} alt="Customer supplied attachment" className="max-h-72 rounded-ctl border border-line object-contain" /><a href={message.media_url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-caption font-bold text-content-brand">Open image ↗</a></div> : null}{text ? <p className="mt-1 whitespace-pre-wrap text-small leading-5 text-content-primary">{text}</p> : null}{intelligence && (intelligence.companyName || intelligence.brandName) ? <div className="mt-2 rounded-ctl border border-info-border bg-info-bg px-3 py-2 text-caption leading-4 text-info-fg">✨ Setu Guru: {intelligence.companyName ? `Possible company ${intelligence.companyName}. ` : ''}{intelligence.brandName ? `Possible brand ${intelligence.brandName}. ` : ''}{typeof intelligence.confidence === 'number' ? `${Math.round(intelligence.confidence * 100)}% confidence.` : ''}{intelligence.evidence ? ` ${intelligence.evidence}` : ''}</div> : null}</div></div>;
 }
 
-export function InboundConversationPanel({ messages, customerName, captured = {}, evidenceAnswers = [] }: Props) {
-  if (messages.length === 0) {
-    return <section><div className="mb-2 flex items-center justify-between"><h3 className="text-caption font-bold uppercase text-content-muted">Conversation intelligence</h3><span className="text-caption text-content-faint">0 imported activities</span></div><div className="rounded-card border border-dashed border-line px-4 py-6 text-center text-small text-content-muted">No conversation has been imported for this contact yet.</div></section>;
-  }
-
-  const display = dedupeDisplayMessages(messages);
-  const latestCustomerMessage = [...display.messages].reverse().find(hasVisibleCustomerContent) ?? null;
-  const captures = requirementCaptures(display.messages, captured);
-  const interaktGapCount = display.messages.filter((message) => message.event_type === 'interakt_manual_outbound_gap').length;
+export function InboundConversationPanel({ messages, customerName, captured = {}, evidenceAnswers = [], unresolvedQuotes = 0, customerQuotes = 0, historyLimited = false }: Props) {
+  const latestCustomerMessage = [...messages].reverse().find(hasVisibleCustomerContent) ?? null;
+  const captures = requirementCaptures(messages, captured);
+  const missingQuotes = describeUnavailableInteraktQuotes(unresolvedQuotes, customerQuotes);
 
   return <section>
-    <div className="mb-2 flex items-center justify-between gap-3"><h3 className="text-caption font-bold uppercase text-content-muted">Conversation intelligence</h3><span className="text-caption text-content-faint">{messages.length} imported {messages.length === 1 ? 'activity' : 'activities'}</span></div>
+    <div className="mb-2 flex items-center justify-between gap-3"><h3 className="text-caption font-bold uppercase text-content-muted">Conversation intelligence</h3><span className="text-caption text-content-faint">{messages.length} {historyLimited ? 'recent ' : ''}loaded {messages.length === 1 ? 'activity' : 'activities'}</span></div>
     <div className="space-y-2">
-      {interaktGapCount ? <div className="rounded-card border border-amber-200 bg-amber-50 px-3 py-2.5 text-caption leading-5 text-amber-900"><strong>Interakt sync gap detected.</strong> {interaktGapCount} outbound {interaktGapCount === 1 ? 'message was' : 'messages were'} sent from the Interakt inbox without message content being included in Interakt’s webhook. The timeline keeps the correct position instead of silently hiding the activity. Reply from Setu Flow when possible so the full outbound text is preserved.</div> : null}
+      {missingQuotes ? <p className="rounded-card border border-amber-200 bg-amber-50 px-3 py-2 text-small text-amber-900"><strong>Quoted history incomplete.</strong> {missingQuotes}</p> : null}
+      {historyLimited ? <p className="text-small text-content-muted">Only recent imported history is shown. Older activity may still be available in Interakt.</p> : null}
+      {!messages.length ? <p className="rounded-card border border-dashed border-line px-4 py-4 text-small text-content-muted">No conversation content has been imported for this contact yet.</p> : null}
       <div className="rounded-card border border-info-border bg-info-bg px-3 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-caption font-bold uppercase text-info-fg">✨ Setu Guru understood</span>
@@ -213,8 +177,8 @@ export function InboundConversationPanel({ messages, customerName, captured = {}
       {latestCustomerMessage ? <MessageBubble message={latestCustomerMessage} customerName={customerName} latest /> : <div className="rounded-card border border-line bg-surface-2 px-3 py-2 text-caption text-content-muted">No customer response is available in the imported history yet.</div>}
 
       <details className="rounded-card border border-line bg-surface-1 px-3 py-2">
-        <summary className="cursor-pointer text-caption font-bold text-content-secondary">View full conversation · {display.messages.length} shown{display.collapsed ? ` · ${display.collapsed} repeated ${display.collapsed === 1 ? 'reply' : 'replies'} collapsed` : ''}</summary>
-        <div className="mt-3 space-y-3 border-t border-line pt-3">{display.messages.map((message) => <MessageBubble key={message.id} message={message} customerName={customerName} />)}</div>
+        <summary className="cursor-pointer text-caption font-bold text-content-secondary">View imported conversation · {messages.length} shown</summary>
+        <div className="mt-3 space-y-3 border-t border-line pt-3">{messages.map((message) => <MessageBubble key={message.id} message={message} customerName={customerName} />)}</div>
       </details>
     </div>
   </section>;

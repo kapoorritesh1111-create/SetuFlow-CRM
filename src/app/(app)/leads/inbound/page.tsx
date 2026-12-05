@@ -256,7 +256,8 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const conversationId = selected?.id ?? linkedHistory?.id;
   const conversation = conversationId
     ? await readSharedInboundConversation(conversationId, { exactIntakeOnly: Boolean(linkedHistory || outsideQueue) })
-    : { messages: [], answers: [], error: null };
+    : { messages: [], answers: [], unresolvedQuotes: 0, customerQuotes: 0, historyLimited: false, error: null };
+  const history = { unresolvedQuotes: conversation.unresolvedQuotes, customerQuotes: conversation.customerQuotes, historyLimited: conversation.historyLimited };
   const messages = (conversation.messages ?? []) as ConversationMessage[];
   const internalActivity = ['internal_note', 'inbound_manual_review', 'inbound_manual_review_cleared'];
   const customerMessages = messages.filter((message) => !internalActivity.includes(String(message.event_type ?? '')));
@@ -273,7 +274,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
       <p className="text-small text-content-secondary">This inquiry is no longer in the active queue. The conversation is shown here for reference.</p>
       {linkedHistory.leadId ? <Link prefetch={false} href={'/leads/' + encodeURIComponent(linkedHistory.leadId)} className="text-small font-semibold text-brand-700">Open linked CRM lead</Link> : null}
       {conversation.error ? <p className="text-small">This conversation history is temporarily unavailable.</p> :
-        <InboundConversationPanel messages={customerMessages} customerName={linkedHistory.customerName} />}
+        <InboundConversationPanel messages={customerMessages} {...history} customerName={linkedHistory.customerName} />}
     </section>
   </div>;
 
@@ -346,7 +347,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
         <div className="space-y-4 px-5 py-5">
           {!selected.first_inquiry_at && !selectedIsIndiaMart ? <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3"><p className="text-xs font-bold text-amber-900">Historical conversation is not backfilled yet</p><p className="mt-1 text-[11px] leading-5 text-amber-800">This contact may have rich history in Interakt. Setu Flow is not treating missing historical evidence as a negative qualification decision.</p></div> : null}
           {conversation.error ? <p className="rounded-xl bg-rose-50 p-3 text-xs text-rose-700">{conversation.error}</p> : null}
-          <InboundConversationPanel messages={customerMessages} customerName={customerName} captured={{ companyName: selected.company_name, brandName: selected.brand_name, packagingType: selected.packaging_type || indiaMartProduct, pouchType: selected.pouch_type, quantityText: selected.quantity_text, industry: selected.industry, dimensionsPrint: selected.dimensions_print, deliveryLocation: selected.delivery_location, buyingTimeline: selected.buying_timeline }} evidenceAnswers={compactAnswers.map((answer) => ({ label: answer.label, value: answer.answer_text || '—' }))} />
+          <InboundConversationPanel messages={customerMessages} {...history} customerName={customerName} captured={{ companyName: selected.company_name, brandName: selected.brand_name, packagingType: selected.packaging_type || indiaMartProduct, pouchType: selected.pouch_type, quantityText: selected.quantity_text, industry: selected.industry, dimensionsPrint: selected.dimensions_print, deliveryLocation: selected.delivery_location, buyingTimeline: selected.buying_timeline }} evidenceAnswers={compactAnswers.map((answer) => ({ label: answer.label, value: answer.answer_text || '—' }))} />
           <section className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><p className="text-[10px] font-black uppercase tracking-[0.12em] text-blue-600">Call activity & notes</p><p className="mt-1 text-xs text-slate-500">Internal sales context stays with this inbound inquiry and carries into the Lead notes when converted.</p></div>
@@ -436,8 +437,15 @@ function ActionQueueTabs({ summary, searchParams }: { summary: Awaited<ReturnTyp
 function FilterBar({ searchParams }: { searchParams: SearchParams }) {
   const channelFilterValue = ['ctwa', 'instagram', 'whatsapp'].includes(String(searchParams.source ?? '').toLowerCase()) ? String(searchParams.source) : 'all';
   const clearHref = paramsHref(searchParams, { q: undefined, status: undefined, guru: undefined, source: undefined, owner: undefined, sort: undefined, queue: undefined, page: undefined, review: undefined });
+  // With a Next client-side tab change the server filters can change while
+  // React preserves uncontrolled input state. Reinitialize on filter changes,
+  // not on pagination or when opening another inquiry.
+  const activeFilterKey = JSON.stringify([
+    searchParams.q ?? '', searchParams.status ?? 'all', searchParams.guru ?? 'all',
+    channelFilterValue, searchParams.owner ?? '', searchParams.sort ?? 'recent',
+  ]);
   return <div className="flex flex-wrap items-end gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-    <form method="get" className="flex min-w-0 flex-1 flex-wrap items-end gap-2">
+    <form key={activeFilterKey} method="get" className="flex min-w-0 flex-1 flex-wrap items-end gap-2">
       <input type="hidden" name="view" value={searchParams.view || 'review'} />
       {searchParams.queue ? <input type="hidden" name="queue" value={searchParams.queue} /> : null}
       {searchParams.provider ? <input type="hidden" name="provider" value={searchParams.provider} /> : null}

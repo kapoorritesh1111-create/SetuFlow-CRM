@@ -2,7 +2,7 @@ import { loadPackagingReport } from '@/lib/reporting/packaging-kpi-source';
 import { PACKAGING_COMPARISONS, PACKAGING_DATE_PRESETS } from '@/lib/reporting/packaging-dates';
 import { PACKAGING_REPORT_QUERY_KEYS, packagingExportDetail, type PackagingReportSearch } from '@/lib/reporting/packaging-request';
 import { PACKAGING_KPI_KEYS, PACKAGING_KPI_LABELS } from '@/lib/reporting/packaging-kpis';
-import { INQUIRY_PROVIDERS, PACKAGING_INQUIRY_STATUSES, PACKAGING_QUOTE_STATUSES, packagingFilterParams, packagingFilterSummary } from '@/lib/reporting/packaging-filters';
+import { INQUIRY_PROVIDERS, PACKAGING_INQUIRY_STATUSES, PACKAGING_QUOTE_STATUSES, packagingFilterParams } from '@/lib/reporting/packaging-filters';
 import { PackagingViewBookmarks } from './packaging-view-bookmarks';
 import { PackagingSavedViewsPanel } from './packaging-saved-views-panel';
 import { PackagingInboundQueueSummary, PackagingOwnerActions } from './packaging-owner-actions';
@@ -11,6 +11,7 @@ import { PackagingMeetingInsights } from './packaging-meeting-insights';
 import { PackagingCommercialInsights } from './packaging-commercial-insights';
 import { PackagingTeamInsights } from './packaging-team-insights';
 import { PackagingTrend } from './packaging-trend';
+import { PackagingFilterToolbar } from './packaging-filter-toolbar';
 import { PackagingOverview, type PackagingOverviewProps } from './packaging-overview';
 
 type Surface = PackagingOverviewProps['surface'];
@@ -28,8 +29,8 @@ const comparisonLabels: Record<(typeof PACKAGING_COMPARISONS)[number], string> =
   none: 'No comparison', previous: 'Previous equivalent period', wow: 'Week over week',
   mom: 'Month over month', qoq: 'Quarter over quarter', yoy: 'Year over year', custom: 'Custom comparison',
 };
-const control = 'min-h-11 rounded-ctl border border-line bg-surface px-3 py-2 text-content-primary focus-visible:shadow-focus-ring';
-const label = 'grid gap-1 text-small font-medium text-content-secondary';
+const control = 'min-h-11 w-full min-w-0 rounded-ctl border border-line bg-surface px-2.5 py-1.5 text-content-primary focus-visible:shadow-focus-ring';
+const label = 'grid min-w-0 gap-0.5 text-small font-medium text-content-secondary';
 const asDateField = (value: string | string[] | undefined) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
 
 /** A null result preserves the current dashboard and all non-participating workflows. */
@@ -53,6 +54,7 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
   const resetParams = new URLSearchParams(dateParams);
   if (detail) resetParams.set('biSection', detail);
   if (detail === 'evidence' && report.evidence) resetParams.set('biEvidence', report.evidence.dimension);
+  if (summary.trend) resetParams.set('biMetric', summary.trend.metric);
   const clearFiltersHref = entryRoot + (resetParams.size ? '?' + resetParams.toString() : '');
   const evidenceLink = (dimension: string, page = 1, metric?: 'inboundQualified' | 'salesWon' | 'inboundSalesWon' | null) =>
     roots[surface] + '?biSection=evidence&biEvidence=' + dimension + '&biEvidencePage=' + page
@@ -87,40 +89,45 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
   const labelFor = (value: typeof request.current) => value.isPartial ? `${value.label} (partial)` : value.label;
   const stageLabel = (status: string) => status.charAt(0).toUpperCase() + status.slice(1).replaceAll('_', ' ');
   const activeStage = active.stage ? active.stage.kind + ':' + active.stage.value : '';
+  const activeLabels = [
+    active.provider && 'Provider: ' + (INQUIRY_PROVIDERS.find(option => option.key === active.provider)?.label ?? 'Selected'),
+    active.employee && 'Employee: ' + (filterOptions.employees?.find(option => option.value === active.employee)?.label ?? 'Selected'),
+    active.productFamily && 'Product: ' + (filterOptions.productFamilies?.find(option => option.value === active.productFamily)?.label ?? 'Selected'),
+    active.customer && 'Customer record selected',
+    active.stage && 'Status: ' + (active.stage.kind === 'crm' ? filterOptions.crmStages?.find(option => option.value === active.stage?.value)?.label ?? 'Selected' : stageLabel(active.stage.value)),
+  ].filter((value): value is string => Boolean(value));
   return (
     <div className="min-w-0 space-y-5">
     {report.assignedOnly ? <p role="status" className="rounded-card border border-line bg-surface p-3 text-small text-content-secondary">Assigned records only. Organization-wide reports and exports are unavailable for this role.</p> : null}
-    {filters.active ? <p role="status" className="rounded-card border border-line bg-surface p-3 text-small text-content-secondary">
-      {!filters.ok ? filters.error : <>Applied: {packagingFilterSummary(active).join(' · ')}. Counts and trends without matching source fields display as unavailable. Meetings, follow-ups, team and detailed pipeline/commercial/operations reports use date-only scope; clear these filters to see them.</>}
-      {' '}<a href={clearFiltersHref} className="font-semibold text-brand-700 underline">Clear filters</a>
-    </p> : null}
     <PackagingOverview surface={surface} current={summary.current} comparison={summary.comparison}
       periodLabel={labelFor(request.current)} comparisonLabel={request.comparison ? labelFor(request.comparison) : undefined}
       organizationName={report.organizationName} reportingTimeZone={report.reportingTimeZone} reportLibrary={reportLibrary} meetings={report.meetings ? { upcoming: report.meetings.all.queue.upcoming, awaitingOutcome: report.meetings.all.queue.outcomeOverdue } : null} exportHref={canExport ? csvUrl : undefined}
-      periodControls={<div className="space-y-2">
-        {request.error ? <p role="alert" className="text-small text-warning-fg">{request.error} Apply a valid date range before exporting or saving this report.</p> : null}
-        <form method="get" action={entryRoot} className="flex flex-wrap items-end gap-3" aria-label="Report dates and filters">
+      periodControls={<PackagingFilterToolbar key={csvParams.toString() + ':' + (trendMetric ?? '') + ':' + section}
+        action={entryRoot} preset={request.preset} comparison={request.comparisonKey}
+        dateError={request.error} filterError={filters.ok ? null : filters.error}
+        clearHref={clearFiltersHref} activeLabels={filters.ok ? activeLabels : []}
+        contextFields={<>
           {detail ? <input type="hidden" name="biSection" value={detail} /> : null}
           {detail === 'evidence' && report.evidence ? <input type="hidden" name="biEvidence" value={report.evidence.dimension} /> : null}
-          <label className={label}>Report period
-            <select name="biPeriod" defaultValue={request.preset} className={control}>
-              {PACKAGING_DATE_PRESETS.map(preset => <option value={preset} key={preset}>{dateLabels[preset]}</option>)}
-            </select>
-          </label>
-          <label className={label}>Compare with
-            <select name="biCompare" defaultValue={request.comparisonKey} className={control}>
-              {PACKAGING_COMPARISONS.map(comparison => <option value={comparison} key={comparison}>{comparisonLabels[comparison]}</option>)}
-            </select>
-          </label>
-          {surface !== 'reports' && summary.trend ? <label className={label}>Trend measure
-            <select name="biMetric" defaultValue={summary.trend.metric} className={control}>
-              {PACKAGING_KPI_KEYS.map(metric => <option value={metric} key={metric}>{PACKAGING_KPI_LABELS[metric]}</option>)}
-            </select>
-          </label> : null}
-          <button type="submit" className="min-h-11 rounded-ctl bg-brand-700 px-4 py-2 text-small font-semibold text-white focus-visible:shadow-focus-ring">Apply filters</button>
-          <details className="basis-full" open={filters.active || undefined}>
-            <summary className="cursor-pointer text-small text-content-secondary">Report filters</summary>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        </>}
+        periodOptions={PACKAGING_DATE_PRESETS.map(preset => <option value={preset} key={preset}>{dateLabels[preset]}</option>)}
+        comparisonOptions={PACKAGING_COMPARISONS.map(comparison => <option value={comparison} key={comparison}>{comparisonLabels[comparison]}</option>)}
+        trend={surface !== 'reports' && summary.trend ? <label className={label}>Trend measure
+          <select name="biMetric" defaultValue={summary.trend.metric} className={control}>
+            {PACKAGING_KPI_KEYS.map(metric => <option value={metric} key={metric}>{PACKAGING_KPI_LABELS[metric]}</option>)}
+          </select>
+        </label> : null}
+        reportDates={<>
+          <legend className="sr-only">Custom report dates</legend>
+          <label className={label}>Report start<input className={control} type="date" name="biStart" defaultValue={asDateField(searchParams?.biStart)} /></label>
+          <label className={label}>Report end<input className={control} type="date" name="biEnd" defaultValue={asDateField(searchParams?.biEnd)} /></label>
+        </>}
+        comparisonDates={<>
+          <legend className="sr-only">Custom comparison dates</legend>
+          <label className={label}>Comparison start<input className={control} type="date" name="biPriorStart" defaultValue={asDateField(searchParams?.biPriorStart)} /></label>
+          <label className={label}>Comparison end<input className={control} type="date" name="biPriorEnd" defaultValue={asDateField(searchParams?.biPriorEnd)} /></label>
+        </>}>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               <label className={label}>Inbound provider
                 <select name="biProvider" className={control} defaultValue={active.provider ?? ''}>
                   <option value="">All recorded providers</option>
@@ -156,18 +163,8 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
               </datalist> : null}
             </div>
             <p className="mt-2 text-small text-content-muted">Employee filters use the recorded event actor, not the current assignee. Product uses the current frozen quote version. Customer filters match one linked CRM opportunity; suggestions are recent records. Team-level and directory-wide customer filters are not available.</p>
-          </details>
-          <details className="basis-full">
-            <summary className="cursor-pointer text-small text-content-secondary">Custom date inputs</summary>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-              <label className={label}>Report start<input className={control} type="date" name="biStart" defaultValue={asDateField(searchParams?.biStart)} /></label>
-              <label className={label}>Report end<input className={control} type="date" name="biEnd" defaultValue={asDateField(searchParams?.biEnd)} /></label>
-              <label className={label}>Comparison start<input className={control} type="date" name="biPriorStart" defaultValue={asDateField(searchParams?.biPriorStart)} /></label>
-              <label className={label}>Comparison end<input className={control} type="date" name="biPriorEnd" defaultValue={asDateField(searchParams?.biPriorEnd)} /></label>
-            </div>
-          </details>
-        </form>
-      </div>} />
+        <p className="mt-1 text-small text-content-muted">Metrics without matching source fields show as unavailable. Meetings, follow-ups, team and detailed pipeline, commercial and operations reports use date-only scope.</p>
+      </PackagingFilterToolbar>} />
       {canExport ? <div className="flex flex-wrap gap-3 text-small">
         <a className="font-semibold text-brand-700" href={csvUrl + (exportParams.size ? '&' : '?') + 'format=xlsx'}>Export Excel</a>
         <a className="font-semibold text-brand-700" href={csvUrl + (exportParams.size ? '&' : '?') + 'format=pdf'}>Export PDF</a>

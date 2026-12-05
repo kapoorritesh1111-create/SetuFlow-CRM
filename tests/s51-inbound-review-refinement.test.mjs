@@ -6,6 +6,7 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf
 
 const page = read('src/app/(app)/leads/inbound/page.tsx');
 const conversation = read('src/features/integrations/interakt/components/inbound-conversation-panel.tsx');
+const reconciliation = read('src/features/integrations/interakt/conversation-reconciliation.ts');
 const composer = read('src/features/integrations/interakt/components/sales-message-composer.tsx');
 const intelligence = read('src/features/integrations/interakt/intelligence.ts');
 const webhook = read('src/features/integrations/interakt/webhook.ts');
@@ -24,7 +25,7 @@ test('S51-LEADS-014 presents one coherent conversation intelligence section', ()
   assert.match(conversation, /Conversation intelligence/);
   assert.match(conversation, /Setu Guru understood/);
   assert.match(conversation, /Latest reply/);
-  assert.match(conversation, /View full conversation/);
+  assert.match(conversation, /View imported conversation/);
 });
 
 test('S51-LEADS-014 keeps useful Guru understanding visible without contradicting captured fields', () => {
@@ -39,11 +40,11 @@ test('S51-LEADS-014 keeps useful Guru understanding visible without contradictin
   assert.doesNotMatch(conversation, /No structured buyer detail has been extracted/);
 });
 
-test('S51-LEADS-014 collapses only rapid exact repeat replies in the visual thread', () => {
-  assert.match(conversation, /function dedupeDisplayMessages/);
-  assert.match(conversation, /currentText === previousText/);
-  assert.match(conversation, /Math\.abs\(currentAt - previousAt\) <= 10_000/);
-  assert.match(conversation, /repeated .*collapsed/);
+test('S51-LEADS-014 preserves repeated replies with different provider IDs and excludes unresolved references from sent activity', () => {
+  assert.match(reconciliation, /JSON\.stringify\(\[row\.intake_id, row\.provider, external\]\)/);
+  assert.match(reconciliation, /if \(row\.event_type === INTERAKT_CONTEXT_GAP\) continue/);
+  assert.doesNotMatch(conversation, /dedupeDisplayMessages|repeated .*collapsed/);
+  assert.match(conversation, /Quoted history incomplete/);
 });
 
 test('S51-LEADS-015 normalizes company identity without losing the raw workflow answer', () => {

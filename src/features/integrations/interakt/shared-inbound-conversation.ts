@@ -2,6 +2,7 @@ import 'server-only';
 
 import { createClient } from '@/lib/supabase/server';
 import { requireWorkspace } from '@/lib/workspace/auth';
+import { reconcileInteraktConversation } from './conversation-reconciliation';
 
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const STARK_PACKMATE_SLUG = 'starkpackmate';
@@ -49,7 +50,7 @@ export async function readSharedInboundConversation(intakeId: string, options?: 
     .maybeSingle();
 
   if (selectedError || !selected?.id) {
-    return { messages: [], answers: [], error: selectedError?.message ?? 'Inbound inquiry not found.' };
+    return { messages: [], answers: [], unresolvedQuotes: 0, customerQuotes: 0, historyLimited: false, error: selectedError?.message ?? 'Inbound inquiry not found.' };
   }
 
   const selectedPhone = normalizedPhone(selected);
@@ -67,11 +68,12 @@ export async function readSharedInboundConversation(intakeId: string, options?: 
 
   const intakeIds = [...new Set(relatedRows.map((row: any) => String(row.id)).filter(Boolean))];
   const [messagesResult, answersResult] = await Promise.all([
-    db.from('lead_intake_messages').select('*').eq('organization_id', organization.id).in('intake_id', intakeIds).order('created_at', { ascending: true }).limit(500),
+    db.from('lead_intake_messages').select('*').eq('organization_id', organization.id).in('intake_id', intakeIds).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(501),
     db.from('lead_intake_workflow_answers').select('*').eq('organization_id', organization.id).in('intake_id', intakeIds).order('answered_at', { ascending: true }).limit(500),
   ]);
 
-  const messages = [...(messagesResult.data ?? [])];
+  const receivedRows = messagesResult.data ?? [];
+  const messages = receivedRows.slice(0, 500);
 
   // Interakt workflow webhooks historically stored the customer answer but not the bot prompt.
   // Reconstruct those prompts so the sales view shows the actual back-and-forth conversation.
@@ -138,8 +140,10 @@ export async function readSharedInboundConversation(intakeId: string, options?: 
   }
 
   messages.sort((a: any, b: any) => messageTimestamp(a) - messageTimestamp(b));
+  const phones = new Map<string, string>(relatedRows.map(row => [String(row.id), normalizedPhone(row)]));
   return {
-    messages,
+    ...reconcileInteraktConversation(messages, phones),
+    historyLimited: receivedRows.length > 500,
     answers: answersResult.data ?? [],
     error: messagesResult.error?.message ?? answersResult.error?.message ?? null,
   };

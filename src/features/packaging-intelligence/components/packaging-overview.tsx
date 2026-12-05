@@ -253,25 +253,25 @@ export function PackagingOverview({
 
   return (
     <section aria-label={title} className="min-w-0 space-y-5">
-      <header className={`${workspaceHeroClass} flex flex-wrap items-start justify-between gap-4 p-5 sm:p-6`}>
+      <header className={`${workspaceHeroClass} grid min-w-0 gap-2.5 p-3.5 sm:px-5 sm:py-4`}>
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 text-caption font-semibold uppercase text-brand-700"><ScreenIcon className="h-4 w-4" aria-hidden="true" />{eyebrow}</p>
-          <h1 className="mt-1 text-display font-semibold text-content-primary">{title}</h1>
-          <p className="mt-1 text-body text-content-secondary">{organizationName ? `${organizationName} · ${subtitle}` : subtitle}</p>
+          <h1 className="mt-0.5 text-title font-semibold text-content-primary">{title}</h1>
+          <p className="mt-0.5 text-small text-content-secondary">{organizationName ? `${organizationName} · ${subtitle}` : subtitle}</p>
         </div>
-        <div className="min-w-0 space-y-2">
-          <div className="flex flex-wrap items-start gap-2">
-            {periodControls}
+        <div className="min-w-0 space-y-1.5">
+          {periodControls}
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <p className="flex min-w-0 items-start gap-1.5 text-small font-medium text-content-secondary">
+              <CalendarDays className="mt-0.5 h-4 w-4 shrink-0 text-brand-700" aria-hidden="true" />
+              <span>{periodLabel}{comparison && comparisonLabel ? ` vs. ${comparisonLabel}` : ''}{reportingTimeZone ? ` · ${reportingTimeZone}` : ''}</span>
+            </p>
             {surface !== 'home' && exportHref && (
               <a href={exportHref} className={`${workspaceSecondaryButtonClass} inline-flex min-h-11 items-center gap-2 rounded-ctl px-3 text-small font-semibold`}>
                 <Download className="h-4 w-4" aria-hidden="true" /> Export CSV
               </a>
             )}
           </div>
-          <p className="flex items-start gap-1.5 text-small font-medium text-content-secondary">
-            <CalendarDays className="mt-0.5 h-4 w-4 shrink-0 text-brand-700" aria-hidden="true" />
-            <span>{periodLabel}{comparison && comparisonLabel ? ` vs. ${comparisonLabel}` : ''}{reportingTimeZone ? ` · ${reportingTimeZone}` : ''}</span>
-          </p>
         </div>
       </header>
 

@@ -65,7 +65,7 @@ export async function PackagingInboundQueueSummary({ panel = false }: { panel?: 
   const summary = await inboundActionCounts();
   return <div role="region" aria-label="Inbound workflow shortcuts" className={panel ? 'rounded-panel border border-line bg-surface p-4' : 'mt-3 border-t border-line pt-3'}>
     <h3 className="text-small font-semibold">Inbound Work Center queues</h3>
-    <p className="text-small text-content-muted">{summary ? `Covers ${number.format(summary.total)} inquiries you can access.` : 'Queue counts are temporarily unavailable.'}</p>
+    <p className="text-small text-content-muted">{summary ? `Covers ${number.format(summary.total)} inquiries you can access. Totals can lag briefly as records change.` : 'Queue counts are temporarily unavailable.'}</p>
     <ul className="flex flex-wrap gap-2 pt-2">{Object.entries(ACTIVE_INBOUND_QUEUES).map(([key, label]) => {
       const queue = key as ActiveInboundQueue;
       return <li key={key}><Link prefetch={false} href={inboundActionQueueHref(queue)} className="text-small font-semibold text-brand-700">{label} ({count(summary?.counts[queue])})</Link></li>;

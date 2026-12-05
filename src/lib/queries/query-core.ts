@@ -1,3 +1,4 @@
+import { createScopedIdBatchReader } from './scoped-id-batches';
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
 import { hasSupabaseEnv } from '@/lib/env';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -2266,6 +2267,7 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
   addIssue(issues, 'countries', countriesResult.error);
 
   const leadIds = (rows(leadsResult.data) as LeadsPageData['leads']).map((lead) => lead.id);
+  const readRelated = createScopedIdBatchReader();
   const [
     profiles,
     leadMarketsRows,
@@ -2281,71 +2283,53 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
     requirementRulesResult,
   ] = await Promise.all([
     getOrganizationProfiles(memberUserIds, issues),
-    leadIds.length
-      ? supabase.from('lead_markets').select('lead_id, market_id').in('lead_id', leadIds)
-      : Promise.resolve({ data: [], error: null }),
-    leadIds.length
-      ? supabase.from('lead_product_interests').select('lead_id, product_id').in('lead_id', leadIds)
-      : Promise.resolve({ data: [], error: null }),
-    leadIds.length
-      ? supabase
+    readRelated(leadIds, ids => supabase.from('lead_markets').select('lead_id, market_id').in('lead_id', ids)),
+    readRelated(leadIds, ids => supabase.from('lead_product_interests').select('lead_id, product_id').in('lead_id', ids)),
+    readRelated(leadIds, ids => supabase
           .from('lead_follow_ups')
           .select('id, lead_id, scheduled_at, status, created_at, completed_at, notes')
           .eq('organization_id', organizationId)
-          .in('lead_id', leadIds)
-          .order('scheduled_at', { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
-    leadIds.length
-      ? supabase
+          .in('lead_id', ids)
+          .order('scheduled_at', { ascending: false }), 'scheduled_at'),
+    readRelated(leadIds, ids => supabase
           .from('lead_activities')
           .select('id, lead_id, kind, message, occurred_at')
           .eq('organization_id', organizationId)
-          .in('lead_id', leadIds)
-          .order('occurred_at', { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
-    leadIds.length
-      ? supabase
+          .in('lead_id', ids)
+          .order('occurred_at', { ascending: false }), 'occurred_at'),
+    readRelated(leadIds, ids => supabase
           .from('lead_stage_history')
           .select('id, lead_id, from_stage_id, to_stage_id, changed_at, note')
           .eq('organization_id', organizationId)
-          .in('lead_id', leadIds)
-          .order('changed_at', { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
-    leadIds.length
-      ? supabase
+          .in('lead_id', ids)
+          .order('changed_at', { ascending: false }), 'changed_at'),
+    readRelated(leadIds, ids => supabase
           .from('rfqs')
           .select('id, lead_id, status, currency, validity_date, created_at, updated_at, notes')
           .eq('organization_id', organizationId)
-          .in('lead_id', leadIds)
-          .order('created_at', { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
-    leadIds.length
-      ? supabase
+          .in('lead_id', ids)
+          .order('created_at', { ascending: false }), 'created_at'),
+    readRelated(leadIds, ids => supabase
           .from('quotes')
           .select('id, lead_id, rfq_id, status, currency, created_at, updated_at, notes, notes_internal, quote_number, current_version_id, sent_version_id, accepted_version_id, approval_required, approved_at, approved_by')
           .eq('organization_id', organizationId)
-          .in('lead_id', leadIds)
-          .order('created_at', { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
-    leadIds.length
-      ? supabase
+          .in('lead_id', ids)
+          .order('created_at', { ascending: false }), 'created_at'),
+    readRelated(leadIds, ids => supabase
           .from('lead_compliance_items')
           .select(
             'id, lead_id, compliance_item_id, document_id, status, created_at, submitted_at, approved_at, due_at, severity, reviewed_at'
           )
-          .in('lead_id', leadIds)
-          .order('created_at', { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
+          .in('lead_id', ids)
+          .order('created_at', { ascending: false }), 'created_at'),
     supabase.from('compliance_checklist_items').select('id, code, description').order('created_at', { ascending: false }),
-    leadIds.length
-      ? supabase
+    readRelated(leadIds, ids => supabase
           .from('documents')
           .select('id, related_entity, related_id, requirement_code, status, expires_at, uploaded_at, doc_type, file_name')
           .eq('organization_id', organizationId)
           .eq('related_entity', 'lead')
-          .in('related_id', leadIds)
-          .order('uploaded_at', { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
+          .in('related_id', ids)
+          .order('uploaded_at', { ascending: false }), 'uploaded_at'),
     supabase
       .from('document_requirement_rules')
       .select(
@@ -2375,43 +2359,33 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
   const currentVersionIds = quotes.map((item: any) => item.current_version_id).filter(Boolean);
 
   const [rfqLineItemsResult, quoteLineItemsResult, versionLineItemsResult, quoteDocumentsResult, quoteVersionsResult] = await Promise.all([
-    rfqIds.length
-      ? supabase
+    readRelated(rfqIds, ids => supabase
           .from('rfq_line_items')
           .select(
             'id, rfq_id, product_id, product_variant_id, catalog_price_id, catalog_price_amount, catalog_price_currency, quantity, unit_price, currency, is_price_overridden, override_reason, overridden_by, overridden_at, notes'
           )
-          .in('rfq_id', rfqIds)
-      : Promise.resolve({ data: [], error: null }),
-    quoteIds.length
-      ? supabase
+          .in('rfq_id', ids)),
+    readRelated(quoteIds, ids => supabase
           .from('quote_line_items')
           .select(
             'id, quote_id, product_id, product_variant_id, catalog_price_id, catalog_price_amount, catalog_price_currency, quantity, unit_price, currency, is_price_overridden, override_reason, overridden_by, overridden_at, notes, line_type, packaging_family_id, packaging_size_profile_v5_id, input_snapshot_json, calculation_version'
           )
-          .in('quote_id', quoteIds)
-      : Promise.resolve({ data: [], error: null }),
-    currentVersionIds.length
-      ? supabase
+          .in('quote_id', ids)),
+    readRelated(currentVersionIds, ids => supabase
           .from('quote_version_line_items')
           .select('id, quote_version_id, product_id, product_variant_id, moq, final_unit_price, display_currency, is_overridden, override_reason, overridden_by, overridden_at, line_notes')
-          .in('quote_version_id', currentVersionIds)
-      : Promise.resolve({ data: [], error: null }),
-    quoteIds.length
-      ? supabase
+          .in('quote_version_id', ids)),
+    readRelated(quoteIds, ids => supabase
           .from('documents')
           .select('id, related_entity, related_id, requirement_code, status, expires_at, uploaded_at, doc_type, file_name, uploaded_by, reviewer_user_id, review_notes')
           .eq('organization_id', organizationId)
           .eq('related_entity', 'quote')
-          .in('related_id', quoteIds)
-          .order('uploaded_at', { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
-    currentVersionIds.length
-      ? supabase
+          .in('related_id', ids)
+          .order('uploaded_at', { ascending: false }), 'uploaded_at'),
+    readRelated(currentVersionIds, ids => supabase
           .from('quote_versions')
           .select('id, quote_id, version_no, status, created_at, approved_at, sent_at, pdf_document_id')
-          .in('id', currentVersionIds)
-      : Promise.resolve({ data: [], error: null }),
+          .in('id', ids)),
   ]);
 
   addIssue(issues, 'lead rfq line items', rfqLineItemsResult.error);

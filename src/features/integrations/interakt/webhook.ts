@@ -7,6 +7,7 @@ import { dispatchLeadNotification } from '@/lib/notifications/lead-notification-
 import { analyzeInteraktCustomerImage, extractExplicitCompanyFromText, normalizeWorkflowCompanyAnswer } from '@/features/integrations/interakt/intelligence';
 import type { InteraktCompanyIntelligence } from '@/features/integrations/interakt/intelligence';
 import type { InteraktWebhookPayload } from '@/features/integrations/interakt/types';
+import { INTERAKT_CONTEXT_GAP, interaktReferenceIsFromCustomer, readInteraktReplyReference } from './conversation-reconciliation';
 
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const SOURCE_PROVIDER = 'interakt';
@@ -278,6 +279,8 @@ async function processWorkflowResponse(db: any, payload: InteraktWebhookPayload)
         .delete()
         .eq('organization_id', STARK_PACKMATE_ORG_ID)
         .eq('provider', SOURCE_PROVIDER)
+        .eq('intake_id', intake.id)
+        .eq('event_type', INTERAKT_CONTEXT_GAP)
         .eq('external_message_id', `interakt-context-gap:${questionId}`), 'workflow gap cleanup');
     }
     if (answerText) {
@@ -324,29 +327,19 @@ function messageText(message: Record<string, unknown>) { if (typeof message.mess
 function messageMediaUrl(message: Record<string, unknown>) { const url = recursiveFindString(message, ['media_url', 'mediaUrl']); return url && /^https:\/\//i.test(url) ? url : null; }
 function isImageMessage(message: Record<string, unknown>, mediaUrl: string | null) { if (!mediaUrl) return false; const type = clean(message.message_content_type ?? message.chat_message_type)?.toLowerCase() ?? ''; return type.includes('image') || /\.(?:png|jpe?g|webp|gif)(?:\?|$)/i.test(mediaUrl); }
 
-async function preserveUnknownInteraktReplyContext(db: any, input: { intakeId: string; message: Record<string, unknown>; receivedAt: string | null; assignee: string | null }) {
-  const context = safeObject(input.message.message_context);
-  const contextId = clean(context.id);
-  if (!contextId) return;
+async function preserveUnknownInteraktReplyContext(db: any, input: { intakeId: string; message: Record<string, unknown>; receivedAt: string | null; customerPhone: string | null }) {
+  const { id: contextId, from } = readInteraktReplyReference(input.message);
+  // The provider can quote an earlier customer message. Never store that reference as outbound evidence.
+  if (!contextId || interaktReferenceIsFromCustomer(from, input.customerPhone)) return;
 
-  const [{ data: knownMessage }, { data: knownWorkflow }] = await Promise.all([
-    db.from('lead_intake_messages')
-      .select('id')
-      .eq('organization_id', STARK_PACKMATE_ORG_ID)
-      .eq('provider', SOURCE_PROVIDER)
-      .or(`external_message_id.eq.${contextId},external_message_id.eq.workflow-question:${contextId}`)
-      .limit(1)
-      .maybeSingle(),
-    db.from('lead_intake_workflow_answers')
-      .select('id')
-      .eq('organization_id', STARK_PACKMATE_ORG_ID)
-      .eq('provider', SOURCE_PROVIDER)
-      .eq('intake_id', input.intakeId)
-      .or(`question_id.eq.${contextId},raw_payload->question->>id.eq.${contextId}`)
-      .limit(1)
-      .maybeSingle(),
+  const scope = (table: string) => db.from(table).select('id')
+    .eq('organization_id', STARK_PACKMATE_ORG_ID).eq('provider', SOURCE_PROVIDER).eq('intake_id', input.intakeId);
+  const lookups = await Promise.all([
+    scope('lead_intake_messages').in('external_message_id', [contextId, `workflow-question:${contextId}`]).limit(1),
+    scope('lead_intake_workflow_answers').eq('question_id', contextId).limit(1),
+    scope('lead_intake_workflow_answers').eq('raw_payload->question->>id', contextId).limit(1),
   ]);
-  if (knownMessage?.id || knownWorkflow?.id) return;
+  if (lookups.some(result => result.error || result.data?.length)) return;
 
   const base = input.receivedAt ? new Date(input.receivedAt).getTime() : Date.now();
   const sentAt = new Date(Math.max(0, base - 1)).toISOString();
@@ -355,12 +348,12 @@ async function preserveUnknownInteraktReplyContext(db: any, input: { intakeId: s
     intake_id: input.intakeId,
     provider: SOURCE_PROVIDER,
     external_message_id: `interakt-context-gap:${contextId}`,
-    event_type: 'interakt_manual_outbound_gap',
+    event_type: INTERAKT_CONTEXT_GAP,
     direction: 'outbound',
     actor_type: 'agent',
-    actor_name: input.assignee || 'Interakt agent',
+    actor_name: null,
     message_type: 'InteraktInbox',
-    message_text: 'An outbound message exists in Interakt, but Interakt did not include its content in the webhook sent to Setu Flow.',
+    message_text: null,
     message_payload: { context_id: contextId, source: 'reply_context_reconciliation' },
     sent_at: sentAt,
     status: 'sent',
@@ -407,7 +400,7 @@ async function processMessageEvent(db: any, payload: InteraktWebhookPayload) {
   const status = incoming ? 'received' : eventType.endsWith('_read') ? 'read' : eventType.endsWith('_delivered') ? 'delivered' : eventType.endsWith('_failed') ? 'failed' : 'sent';
   const callbackData = recursiveFindString(message.meta_data, ['callback_data']); const text = messageText(message); const visibleText = visibleMessageText(text); const mediaUrl = messageMediaUrl(message); const now = new Date().toISOString();
   const assignee = assigneeFromTraits(traits) || intake.interakt_assignee_name || null;
-  if (incoming) await preserveUnknownInteraktReplyContext(db, { intakeId: intake.id, message, receivedAt, assignee });
+  if (incoming) await preserveUnknownInteraktReplyContext(db, { intakeId: intake.id, message, receivedAt, customerPhone: phone ?? intake.full_phone_number ?? null });
   const textIntelligence = incoming ? extractExplicitCompanyFromText(visibleText) : null; const imageIntelligence = incoming && isImageMessage(message, mediaUrl) ? await analyzeInteraktCustomerImage(mediaUrl, visibleText) : null; const intelligence = textIntelligence ?? imageIntelligence;
   await requiredWrite(db.from('lead_intake_messages').upsert({ organization_id: STARK_PACKMATE_ORG_ID, intake_id: intake.id, provider: SOURCE_PROVIDER, external_message_id: messageId, event_type: eventType, direction: incoming ? 'inbound' : 'outbound', actor_type: incoming ? 'customer' : 'agent', actor_name: incoming ? name : null, message_type: clean(message.message_content_type ?? message.chat_message_type), message_text: text || (mediaUrl ? '[Customer media]' : ''), message_payload: message, media_url: mediaUrl, intelligence: intelligence ?? {}, received_at: incoming ? receivedAt : null, sent_at: incoming ? null : receivedAt, delivered_at: deliveredAt, read_at: readAt, failed_at: status === 'failed' ? now : null, status, callback_data: callbackData, updated_at: now }, { onConflict: 'organization_id,provider,external_message_id' }), 'message');
 
