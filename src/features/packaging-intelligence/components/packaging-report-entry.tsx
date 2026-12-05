@@ -99,7 +99,7 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
   return (
     <div className="min-w-0 space-y-5">
     {report.assignedOnly ? <p role="status" className="rounded-card border border-line bg-surface p-3 text-small text-content-secondary">Assigned records only. Organization-wide reports and exports are unavailable for this role.</p> : null}
-    <PackagingOverview surface={surface} current={summary.current} comparison={summary.comparison}
+    <PackagingOverview surface={surface} compact={mobileOwner} current={summary.current} comparison={summary.comparison}
       periodLabel={labelFor(request.current)} comparisonLabel={request.comparison ? labelFor(request.comparison) : undefined}
       organizationName={report.organizationName} reportingTimeZone={report.reportingTimeZone} reportLibrary={reportLibrary} meetings={report.meetings ? { upcoming: report.meetings.all.queue.upcoming, awaitingOutcome: report.meetings.all.queue.outcomeOverdue } : null} exportHref={canExport ? csvUrl : undefined}
       periodControls={<PackagingFilterToolbar key={csvParams.toString() + ':' + (trendMetric ?? '') + ':' + section}

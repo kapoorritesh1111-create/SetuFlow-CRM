@@ -24,6 +24,8 @@ type WorkspaceLink = { title: string; icon: typeof Inbox; href: string; descript
 
 export type PackagingOverviewProps = {
   surface: 'home' | 'analytics' | 'reports';
+  /** The mobile shell is width-constrained even on tablet or desktop viewports. */
+  compact?: boolean;
   current: Metrics;
   comparison?: Metrics | null;
   periodLabel: string;
@@ -85,12 +87,13 @@ function ComparisonBadge({ current, previous }: { current: number | null; previo
 }
 
 function MetricTile({
-  metric, value, previous, comparisonLabel,
+  metric, value, previous, comparisonLabel, compact = false,
 }: {
   metric: PackagingKpiKey;
   value: PackagingKpiValue;
   previous?: PackagingKpiValue;
   comparisonLabel?: string;
+  compact?: boolean;
 }) {
   const Icon = metricIcons[metric];
   const currentCount = asCount(value);
@@ -98,9 +101,9 @@ function MetricTile({
   const showComparison = previous !== undefined;
   return (
     <article className={`${workspaceMetricClass} min-w-0 space-y-3 p-4`}>
-      <div className="flex min-w-0 items-center gap-2.5">
+      <div className={compact ? "flex min-w-0 flex-col items-start gap-2" : "flex min-w-0 items-center gap-2.5"}>
         <span className="shrink-0 rounded-ctl bg-info-bg p-2.5 text-info-fg"><Icon className="h-4 w-4" aria-hidden="true" /></span>
-        <h3 className="text-small font-semibold text-content-secondary">{PACKAGING_KPI_LABELS[metric]}</h3>
+        <h3 className="min-w-0 break-words text-small font-semibold text-content-secondary">{PACKAGING_KPI_LABELS[metric]}</h3>
       </div>
       <p className="text-display font-semibold tabular-nums text-content-primary"><Count value={currentCount} /></p>
       {showComparison && (
@@ -211,11 +214,11 @@ function PeriodComparison({
   );
 }
 
-function WorkflowLinks({ heading, links = reportLinks }: { heading: string; links?: readonly WorkspaceLink[] }) {
+function WorkflowLinks({ heading, links = reportLinks, compact = false }: { heading: string; links?: readonly WorkspaceLink[]; compact?: boolean }) {
   return (
     <div className={`${workspacePanelClass} p-5`}>
       <SectionHeading title={heading} icon={ChartColumn} />
-      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className={`mt-3 grid grid-cols-1 gap-3 ${compact ? "" : "sm:grid-cols-2"}`}>
         {links.map(link => <OperationalLink key={link.href} {...link} />)}
       </div>
     </div>
@@ -245,7 +248,7 @@ function MeetingSummary({ meetings }: Pick<PackagingOverviewProps, 'meetings'>) 
 
 /** Presentation only. The existing workspace routes own membership, entitlements, dates and data. */
 export function PackagingOverview({
-  surface, current, comparison, periodLabel, comparisonLabel, organizationName, periodControls, exportHref, meetings, reportingTimeZone, reportLibrary,
+  surface, compact = false, current, comparison, periodLabel, comparisonLabel, organizationName, periodControls, exportHref, meetings, reportingTimeZone, reportLibrary,
 }: PackagingOverviewProps) {
   const { eyebrow, title, subtitle, icon: ScreenIcon } = screenContent[surface];
   const primaryMetrics = surface === 'reports' ? [...inboundMetrics, 'quotesCreated' as const] : headlineMetrics;
@@ -278,16 +281,16 @@ export function PackagingOverview({
       {someUnavailable && <p role="status" className={`${workspaceInsetClass} px-4 py-3 text-small text-content-secondary`}>Some source records are unavailable. Those counts are not shown as zero.</p>}
 
       {surface !== 'reports' && (
-        <section aria-label="Key business measures" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <section aria-label="Key business measures" className={`grid gap-3 ${compact ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-4"}`}>
           {headlineMetrics.map(metric => (
-            <MetricTile key={metric} metric={metric} value={current[metric]} previous={comparison?.[metric]} comparisonLabel={comparisonLabel} />
+            <MetricTile key={metric} compact={compact} metric={metric} value={current[metric]} previous={comparison?.[metric]} comparisonLabel={comparisonLabel} />
           ))}
         </section>
       )}
 
       {surface === 'home' ? (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-          <div className="xl:col-span-2"><WorkflowLinks heading="Sales workspaces" /></div>
+        <div className={`grid grid-cols-1 gap-4 ${compact ? "" : "xl:grid-cols-3"}`}>
+          <div className={compact ? "min-w-0" : "min-w-0 xl:col-span-2"}><WorkflowLinks heading="Sales workspaces" compact={compact} /></div>
           <MeetingSummary meetings={meetings} />
         </div>
       ) : surface === 'analytics' ? (

@@ -74,3 +74,16 @@ test('Export CSV requires a server-supplied link and only appears on Analytics a
   }
   assert.doesNotMatch(render('home', false, href), /Export CSV/);
 });
+
+test('Mobile owner keeps readable two-column metric tiles in the narrow shell at any viewport', () => {
+  const compact = renderToStaticMarkup(createElement(PackagingOverview, {
+    surface: 'home', current: fixture, periodLabel: 'June 1–7', compact: true,
+    meetings: { upcoming: 1, awaitingOutcome: 2 },
+  }));
+  assert.match(compact, /aria-label="Key business measures" class="grid gap-3 grid-cols-2"/);
+  assert.equal(compact.match(/flex min-w-0 flex-col items-start gap-2/g)?.length, 4);
+  assert.doesNotMatch(compact, /xl:grid-cols-4|xl:grid-cols-3|sm:grid-cols-2/);
+  assert.match(compact, /CRM opportunities created/);
+  assert.match(compact, /Awaiting outcome/);
+  assert.match(render('home'), /aria-label="Key business measures" class="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4"/);
+});
