@@ -1,3 +1,4 @@
+import { renderPackagingReportEntry } from '@/features/packaging-intelligence/components/packaging-report-entry';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -33,7 +34,7 @@ import PackagingAnalyticsDashboard from '@/features/packaging/components/packagi
 type Tone = 'blue' | 'green' | 'orange' | 'purple' | 'teal' | 'red';
 type RangeKey = '30d' | '60d' | '90d';
 type FunnelFocus = 'all' | 'rfq' | 'quote' | 'orders';
-type SearchParams = { mode?: string | string[]; range?: string | string[]; market?: string | string[]; funnel?: string | string[] };
+type SearchParams = Record<string, string | string[] | undefined>;
 type MovementRow = { label: string; value: number; tone: Tone };
 type MarketRow = { name: string; value: number; pct: number; growth: number; code: string };
 type ProductRow = { name: string; value: number; pct: number; quotes: number; Icon: LucideIcon; tone: Tone; imageUrl: string | null; topMarket: string | null };
@@ -163,6 +164,10 @@ export default async function AnalyticsPage({ searchParams }: { searchParams?: S
   if (!workspace.user || !workspace.organization) redirect('/login');
 
   const mode = parseWorkspaceMode(searchParams?.mode);
+  if (!first(searchParams?.mode)) {
+    const packaging = await renderPackagingReportEntry('analytics', searchParams);
+    if (packaging) return packaging;
+  }
   const range = parseRange(first(searchParams?.range));
   const market = first(searchParams?.market) ?? 'all';
   const funnel = parseFunnel(first(searchParams?.funnel));

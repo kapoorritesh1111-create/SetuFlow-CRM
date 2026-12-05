@@ -1,3 +1,4 @@
+import { renderPackagingReportEntry } from '@/features/packaging-intelligence/components/packaging-report-entry';
 import { redirect } from 'next/navigation';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { QueryIssuesAlert } from '@/components/ui/query-issues-alert';
@@ -11,7 +12,7 @@ function readSearchParam(value?: string | string[]) {
   return Array.isArray(value) ? value[0] ?? '' : value ?? '';
 }
 
-export default async function ReportsPage({ searchParams }: { searchParams?: { mode?: string | string[] } }) {
+export default async function ReportsPage({ searchParams }: { searchParams?: Record<string, string | string[] | undefined> }) {
   if (readSearchParam(searchParams?.mode).trim().toLowerCase() === 'suppliers') {
     redirect('/reports/suppliers?mode=suppliers');
   }
@@ -27,6 +28,11 @@ export default async function ReportsPage({ searchParams }: { searchParams?: { m
         primaryActionLabel="Go to dashboard"
       />
     );
+  }
+
+  if (!readSearchParam(searchParams?.mode)) {
+    const packaging = await renderPackagingReportEntry('reports', searchParams);
+    if (packaging) return packaging;
   }
 
   const currentRoles = workspace.currentRoles;

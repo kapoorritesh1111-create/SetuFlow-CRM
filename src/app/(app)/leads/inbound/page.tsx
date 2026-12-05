@@ -1,3 +1,4 @@
+import { selectVisibleInboundInquiry } from '@/lib/reporting/packaging-inbound-selection';
 import Link from 'next/link';
 
 import { WorkspaceState } from '@/components/ui/workspace-state';
@@ -219,7 +220,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   }
 
   const requestedId = String(searchParams.review ?? '').trim();
-  const selected = rows.find((row) => row.id === requestedId) ?? rows[0] ?? null;
+  const selected = selectVisibleInboundInquiry(rows, requestedId);
   const conversation = selected ? await readSharedInboundConversation(selected.id) : { messages: [], answers: [], error: null };
   const messages = (conversation.messages ?? []) as ConversationMessage[];
   const customerMessages = messages.filter((message) => message.event_type !== 'internal_note');
@@ -228,7 +229,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const latestEvidence = selected?.company_evidence?.latest as CompanyEvidenceEntry | undefined;
   const currentGuru = selected ? guruLabel(selected.guru_evaluation_status) : guruLabel(null);
 
-  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} /><WorkspaceState eyebrow="Leads · Inbound" title="No matching inbound records" description="Try changing the current filters or syncing the selected inbound provider." primaryActionHref="/leads/inbound" primaryActionLabel="Clear filters" /></div>;
+  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} /><WorkspaceState eyebrow="Leads · Inbound" title={requestedId ? "Requested inquiry is not available in this view" : "No matching inbound records"} description={requestedId ? "No other customer has been opened. Return to the queue and select the inquiry you want to review." : "Try changing the current filters or syncing the selected inbound provider."} primaryActionHref="/leads/inbound" primaryActionLabel={requestedId ? "Return to inbound queue" : "Clear filters"} /></div>;
 
   const leadBlockers = (selected.lead_blockers ?? selected.missing_fields ?? []) as string[];
   const laterEnrichment = (selected.later_enrichment ?? []) as string[];
