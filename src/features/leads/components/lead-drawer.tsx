@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { parseWorkspaceMode, workspaceModeToLeadJourney } from '@/features/workspace/mode';
 import type { LeadDrawerLead, LeadDrawerProps, LeadDrawerSavePayload } from '@/features/leads/types/workspace';
@@ -47,15 +48,16 @@ export function LeadDrawer(props: LeadDrawerProps) {
   const quickNewLead = (props.mode ?? 'quick') === 'quick' && !props.lead?.id;
   const modeLeadType = workspaceModeToLeadJourney(parseWorkspaceMode(searchParams.get('mode') ?? undefined));
   const seedLeadType: 'buyer' | 'supplier' = props.prefill?.leadType ?? (modeLeadType === 'supplier' ? 'supplier' : 'buyer');
-  const eventSeedLead = quickNewLead && props.prefill?.tradeEventId
+  const { tradeEventId, sourceType, sourceLabel } = props.prefill ?? {};
+  const eventSeedLead = useMemo(() => quickNewLead && tradeEventId
     ? {
         ...buildModeSeedLead(seedLeadType),
-        trade_event_id: props.prefill.tradeEventId,
-        source_type: props.prefill.sourceType ?? 'trade_show',
-        source_label: props.prefill.sourceLabel ?? null,
+        trade_event_id: tradeEventId,
+        source_type: sourceType ?? 'trade_show',
+        source_label: sourceLabel ?? null,
       }
-    : undefined;
-  const modeSeedLead = quickNewLead && modeLeadType ? buildModeSeedLead(modeLeadType) : undefined;
+    : undefined, [quickNewLead, seedLeadType, tradeEventId, sourceType, sourceLabel]);
+  const modeSeedLead = useMemo(() => quickNewLead && modeLeadType ? buildModeSeedLead(modeLeadType) : undefined, [quickNewLead, modeLeadType]);
 
   return (
     <LeadDrawerImplementation

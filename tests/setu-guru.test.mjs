@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { require as loadTs } from 'tsx/cjs/api';
 import { existsSync, readFileSync } from 'node:fs';
 
 const shell = readFileSync('src/components/layout/app-shell.tsx', 'utf8');
@@ -20,6 +21,8 @@ const policy = readFileSync('src/lib/setu-guru/guru-response-policy.ts', 'utf8')
 const helpRegistry = readFileSync('src/lib/setu-guru/help-registry.ts', 'utf8');
 const setuGuruHelp = readFileSync('docs/help/setu-guru.md', 'utf8');
 const ordersHelp = readFileSync('docs/help/orders.md', 'utf8');
+const { getBestSetuGuruHelpTopic, getRouteHelpSummary, getSetuGuruActionHref, SETU_GURU_DISPATCH_CHECKLIST } =
+  loadTs('../src/lib/setu-guru/help-registry.ts', import.meta.url);
 
 test('Setu Guru widget is embedded in the authenticated shell', () => { assert.match(shell, /SetuGuruWidget/); assert.match(shell, /routeTitle=\{routeMeta\.title\}/); assert.match(widget, /SetuGuruFab/); assert.match(widget, /RightDrawer/); });
 test('Setu Guru docs and runtime assets are present', () => { ['public/setu-guru/guru-avatar-128.png', 'public/setu-guru/setu-guru-avatar.svg', 'public/setu-guru/navigation-map.svg', 'public/setu-guru/pricing-hierarchy.svg', 'public/setu-guru/roles-permissions.svg', 'public/setu-guru/knowledge-manifest.json', 'docs/setu-guru/SETU_GURU_GPT_BUILD_PROMPT.md', 'docs/setu-guru/SETU_GURU_LEARNING_LOOP.md', 'docs/setu-guru/SETU_GURU_REPO_REVIEW.md', 'docs/setu-guru/SETUFLOW_ONBOARDING_GUIDE.md', 'docs/setu-guru/SETUFLOW_TROUBLESHOOTING.md', 'docs/setu-guru/SETUFLOW_WORKFLOWS.md', 'docs/setu-guru/SETUFLOW_KNOWLEDGE_BASE.md', 'docs/help/dashboard.md', 'docs/help/leads.md', 'docs/help/products.md', 'docs/help/quotes.md', 'docs/help/orders.md', 'docs/help/compliance.md', 'docs/help/trade-events.md', 'docs/help/admin-organization.md', 'docs/help/pricing-calculator.md', 'docs/help/setu-guru.md', 'src/lib/setu-guru/page-context.ts', 'src/lib/setu-guru/help-registry.ts', 'src/lib/setu-guru/guru-response-policy.ts', 'src/lib/setu-guru/live-research.ts', 'src/lib/setu-guru/brain-layer.ts', 'src/lib/setu-guru/source-search.ts', 'src/features/setu-guru/setu-guru-fab.tsx', 'src/app/api/setu-guru/apply-hsn/route.ts', 'src/app/api/setu-guru/brain/route.ts', 'src/app/api/setu-guru/source-search/route.ts'].forEach((path) => assert.equal(existsSync(path), true, `${path} should exist`)); });
@@ -32,7 +35,31 @@ test('Setu Guru help registry covers the main route help docs', () => { ['docs/h
 test('Setu Guru widget uses the route help registry and page context collector', () => { assert.match(widget, /collectSetuGuruPageContext/); assert.match(widget, /getBestSetuGuruHelpTopic/); assert.match(widget, /getRouteHelpSummary/); assert.match(widget, /getSetuGuruRouteTopics/); assert.match(widget, /isSetuGuruOrgSearchQuestion/); assert.match(widget, /page_help/); assert.doesNotMatch(widget, /const TOPICS/); });
 test('Setu Guru widget renders source research rows as source cards', () => { assert.match(widget, /isSourceRow/); assert.match(widget, /setu-guru-source-row/); assert.match(widget, /Open source/); assert.match(widget, /citation/); });
 test('Setu Guru action buttons have non-dead handlers and action href maps', () => { assert.match(widget, /handleAction/); assert.match(widget, /approve catalog hsn update/); assert.match(widget, /applyHsnUpdate/); assert.match(widget, /actionHrefs/); assert.match(widget, /actionHrefFor/); assert.match(widget, /review sources/); assert.match(widget, /ask live research/); assert.match(widget, /check blocker/); assert.match(widget, /getSetuGuruActionHref/); assert.match(widget, /I queued/); });
-test('Setu Guru order actions are guidance-only and not write-back', () => { assert.match(helpRegistry, /Check order blockers/); assert.match(helpRegistry, /Draft dispatch evidence checklist/); assert.match(helpRegistry, /Review order approval boundary/); assert.match(widget, /dispatch evidence checklist/); assert.match(widget, /order approval boundary/); assert.match(widget, /Do not advance order state/); assert.match(widget, /It must not advance order state/); assert.match(ordersHelp, /guidance and routing only/); assert.match(ordersHelp, /must not advance order states/); assert.doesNotMatch(widget, /fetch\('\/api\/orders/); });
+test('Setu Guru order actions are guidance-only and not write-back', () => {
+  const route = '/orders/test-order';
+  const topic = getBestSetuGuruHelpTopic('What is blocking dispatch for this order?', route);
+  assert.equal(topic.id, 'orders');
+  for (const action of ['Check order blockers', 'Draft dispatch evidence checklist', 'Review order approval boundary']) {
+    assert.ok(topic.actions.includes(action), `Missing action: ${action}`);
+  }
+  assert.ok(getRouteHelpSummary(route).liveSearchModes.includes('workflow_status'));
+  assert.equal(getSetuGuruActionHref('Open Orders'), '/orders');
+  assert.match(topic.approvalRules.join(' '), /must not advance order states/);
+  assert.match(widget, /runOrgSearch\('Check this order[^']+', 'workflow_status'\)/);
+  const dispatchHandler = widget.indexOf("key.includes('dispatch evidence checklist')");
+  const genericHandler = widget.indexOf("key.includes('evidence checklist')");
+  assert.ok(dispatchHandler >= 0 && dispatchHandler < genericHandler, 'Dispatch checklist must use its order-specific handler');
+  assert.match(widget, /appendAssistant\(SETU_GURU_DISPATCH_CHECKLIST,/);
+  for (const item of ['payment', 'trade and compliance', 'packing', 'QC', 'delivery note', 'final invoice', 'shipment']) {
+    assert.match(SETU_GURU_DISPATCH_CHECKLIST, new RegExp(item, 'i'));
+  }
+  assert.match(SETU_GURU_DISPATCH_CHECKLIST, /No approval, document send, or order-state change was made/);
+  assert.match(widget, /order approval boundary/);
+  assert.match(widget, /It must not advance order state/);
+  assert.match(ordersHelp, /guidance and routing only/);
+  assert.match(ordersHelp, /must not advance order states/);
+  assert.doesNotMatch(widget, /fetch\('\/api\/orders/);
+});
 test('Setu Guru approval-safe HSN API prefers product id and requires approval/capability', () => { assert.match(applyHsnRoute, /productId/); assert.match(applyHsnRoute, /resolveProduct/); assert.match(applyHsnRoute, /approved/); assert.match(applyHsnRoute, /Human approval is required/); assert.match(applyHsnRoute, /catalog\.manage/); assert.match(applyHsnRoute, /writeAuditLog/); assert.match(applyHsnRoute, /product_variants/); assert.match(applyHsnRoute, /source: 'setu_guru_hsn_approval'/); });
 test('Setu Guru org search supports page help before live database lookup', () => { assert.match(orgSearchRoute, /buildPageHelpAnswer/); assert.match(orgSearchRoute, /mode === 'page_help'/); assert.match(orgSearchRoute, /getBestSetuGuruHelpTopic/); assert.match(orgSearchRoute, /getRouteHelpSummary/); assert.match(orgSearchRoute, /classifySetuGuruResponse/); assert.match(orgSearchRoute, /Ask “what can you do on this page\?” for route help/); });
 test('Setu Guru HSN code questions route to live org search and catalog review', () => { assert.match(policy, /what is hsn/); assert.match(policy, /hsn code for/); assert.match(policy, /shouldUseLiveResearch\(question\)/); assert.match(orgSearchRoute, /resolveHsnCatalogReview/); assert.match(orgSearchRoute, /productId: asText\(match\.id\)/); assert.match(orgSearchRoute, /suggestedHsnForProduct/); assert.match(orgSearchRoute, /20089999/); assert.match(liveResearch, /SetuGuruHsnCatalogReview/); assert.match(liveResearch, /productId/); assert.match(liveResearch, /Draft HSN candidate/); assert.match(liveResearch, /Human approval required: should I apply/); });
@@ -46,3 +73,9 @@ test('Setu Guru brain layer uses repo-backed retrieval with source labels and ap
 test('Setu Guru brain API is authenticated, validated, and routed through the brain layer', () => { assert.match(brainRoute, /z\.object/); assert.match(brainRoute, /getWorkspaceAccess/); assert.match(brainRoute, /workspace\.user/); assert.match(brainRoute, /workspace\.organization/); assert.match(brainRoute, /buildSetuGuruBrainAnswer/); assert.match(brainRoute, /pageText/); assert.match(brainRoute, /status: 401/); });
 test('Setu Guru trusted source search uses whitelisted sources, fetch previews, stale fallback, and no write-back', () => { assert.match(sourceSearch, /TRUSTED_SOURCES/); assert.match(sourceSearch, /FETCH_TIMEOUT_MS/); assert.match(sourceSearch, /AbortController/); assert.match(sourceSearch, /fetchSource/); assert.match(sourceSearch, /fetchStatus: 'unavailable'/); assert.match(sourceSearch, /fetchedAt/); assert.match(sourceSearch, /Source preview could not be fetched in time/); assert.match(sourceSearch, /Human approval is required/); assert.doesNotMatch(sourceSearch, /from\('products'\)\.update/); assert.doesNotMatch(sourceSearch, /\.insert\(/); });
 test('Setu Guru trusted source-search API is authenticated, validated, mode-limited, and draft-only', () => { assert.match(sourceSearchRoute, /z\.enum\(\['hsn_enrichment', 'document_requirements', 'margin_benchmark'\]\)/); assert.match(sourceSearchRoute, /getWorkspaceAccess/); assert.match(sourceSearchRoute, /workspace\.user/); assert.match(sourceSearchRoute, /workspace\.organization/); assert.match(sourceSearchRoute, /runSetuGuruSourceSearch/); assert.match(sourceSearchRoute, /No CRM values were saved/); assert.match(sourceSearchRoute, /status: 401/); });
+
+test('Setu Guru only shows freight quotes from the current order', () => {
+  assert.match(orgSearchRoute, /from\('freight_rate_requests'\)[^\n]+\.eq\('organization_id', organizationId\)\.eq\('order_id', orderId\)/);
+  assert.match(orgSearchRoute, /const freightRequestIds = compactList\(freightRequests\.map\(\(request\) => request\.id\)\)/);
+  assert.match(orgSearchRoute, /freightRequestIds\.length\s*\? rowList\(\(await db\.from\('freight_rate_quotes'\)[\s\S]+?\.eq\('organization_id', organizationId\)\s*\.in\('request_id', freightRequestIds\)[\s\S]+?: \[\]/);
+});

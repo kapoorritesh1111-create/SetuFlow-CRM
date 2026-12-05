@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { consumeQuickLeadLaunch, getQuickLeadCaptureContext } from '../src/features/leads/lib/quick-lead-capture-context.ts';
+import { buildTradeEventQuickLeadHref } from '../src/lib/trade-events/quick-lead-route.ts';
 
 const page = readFileSync('src/app/(app)/trade-events/page.tsx', 'utf8');
 const capturePage = readFileSync('src/app/(app)/trade-events/capture/page.tsx', 'utf8');
 const offlineCapturePage = readFileSync('src/app/(app)/trade-events/offline-capture/page.tsx', 'utf8');
 const offlineCaptureRoute = readFileSync('src/app/api/trade-events/offline-capture/route.ts', 'utf8');
 const leadsPage = readFileSync('src/app/(app)/leads/page.tsx', 'utf8');
+const leadWorkspace = readFileSync('src/features/leads/components/workspace/leads-workspace-implementation.tsx', 'utf8');
 const leadDrawer = readFileSync('src/features/leads/components/lead-drawer.tsx', 'utf8');
 const leadDrawerSingleton = readFileSync('src/features/leads/lib/lead-drawer-singleton.ts', 'utf8');
 const leadsMobileSurface = readFileSync('src/features/leads/components/leads-mobile-surface.tsx', 'utf8');
@@ -98,18 +101,50 @@ test('full CRM Capture Lead reuses one canonical Quick Lead drawer while trial c
   assert.match(capturePage, /TrialCapturePanel/);
   assert.doesNotMatch(capturePage, /EventQuickCapturePanel/);
   assert.match(leadsPage, /title: 'Quick lead'/);
-  assert.match(leadsPage, /initialFastField=\{false\}/);
+  assert.match(leadsPage, /initialQuickCapture=\{initialQuickCapture\}/);
+  assert.match(leadsPage, /initialFastField=\{Boolean\(eventId\)\}/);
+  assert.equal((leadWorkspace.match(/<LeadDrawer\b/g) ?? []).length, 1);
+  assert.match(leadWorkspace, /getQuickLeadCaptureContext\(quickCapturePrefill, drawerState, initialLeadType\)/);
+  assert.match(leadWorkspace, /fastFieldMode=\{quickLeadCapture\.fastFieldMode\}/);
+  assert.match(leadWorkspace, /key=\{quickLeadCapture\.drawerKey\}/);
+  assert.match(leadWorkspace, /if \(quickLeadCapture\.fastFieldMode\)\s*\{/);
+  assert.match(leadWorkspace, /const closeDrawer = \(\) => \{\s*setQuickCapturePrefill\(null\)/);
+  assert.match(leadWorkspace, /if \(!initialFastField\) router\.replace\(/);
+  const eventCapture = new URL(buildTradeEventQuickLeadHref({ eventId: 'event-1', eventName: 'Trade & Pack', mode: 'buyers' }), 'https://example.invalid');
+  assert.equal(eventCapture.pathname, '/leads');
+  assert.equal(consumeQuickLeadLaunch(eventCapture.search), 'mode=buyers');
+  assert.equal(consumeQuickLeadLaunch('?mode=buyers&page=2'), null);
+  assert.deepEqual(Object.fromEntries(eventCapture.searchParams), {
+    quickLead: '1', sourceType: 'trade_show', sourceLabel: 'Trade & Pack', eventId: 'event-1', mode: 'buyers',
+  });
   assert.match(leadsMobileSurface, /RoleAwareLeadList/);
   assert.doesNotMatch(leadsMobileSurface, /MobileBusinessCardScanner/);
   assert.doesNotMatch(leadDrawerSingleton, /releaseListeners\.forEach/);
 });
 
+test('the one-shot event URL can disappear without remounting or declassifying an active capture', () => {
+  const savedCapture = { tradeEventId: 'event-1', sourceType: 'trade_show', sourceLabel: 'QA Event', leadType: 'supplier' };
+  const drawer = { mode: 'quick', leadId: null };
+  const beforeCleanup = getQuickLeadCaptureContext(savedCapture, drawer, 'supplier');
+  const afterCleanup = getQuickLeadCaptureContext(savedCapture, drawer, '');
+  assert.equal(afterCleanup.drawerKey, beforeCleanup.drawerKey);
+  assert.equal(afterCleanup.fastFieldMode, true);
+  assert.strictEqual(afterCleanup.prefill, savedCapture);
+  assert.equal(getQuickLeadCaptureContext(savedCapture, { ...drawer, leadId: 'saved-lead' }, '').prefill, null);
+  assert.equal(getQuickLeadCaptureContext(savedCapture, { ...drawer, mode: 'full' }, '').fastFieldMode, false);
+
+  const ordinaryQuickLead = getQuickLeadCaptureContext(null, drawer, '');
+  assert.equal(ordinaryQuickLead.prefill, null);
+  assert.equal(ordinaryQuickLead.fastFieldMode, false);
+  assert.notEqual(ordinaryQuickLead.drawerKey, afterCleanup.drawerKey);
+});
+
 test('canonical Quick Lead keeps the initiating event id, name and buyer-supplier shortcut without changing its UI', () => {
   assert.match(leadsPage, /tradeEventId: eventId/);
   assert.match(leadsPage, /leadType: quickLeadType/);
-  assert.match(leadDrawer, /props\.prefill\?\.tradeEventId/);
-  assert.match(leadDrawer, /trade_event_id: props\.prefill\.tradeEventId/);
-  assert.match(leadDrawer, /source_label: props\.prefill\.sourceLabel/);
+  assert.match(leadDrawer, /const \{ tradeEventId, sourceType, sourceLabel \} = props\.prefill/);
+  assert.match(leadDrawer, /trade_event_id: tradeEventId/);
+  assert.match(leadDrawer, /source_label: sourceLabel/);
   assert.match(leadDrawer, /props\.prefill\?\.leadType/);
 });
 

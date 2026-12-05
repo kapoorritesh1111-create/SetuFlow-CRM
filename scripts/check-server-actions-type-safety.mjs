@@ -4,7 +4,7 @@ const files = [
   'src/features/leads/server/actions.ts',
   'src/features/leads/server/actions/legacy-actions.ts',
   'src/features/quotes/server/actions.ts',
-  'src/features/orders/server/actions.ts',
+  'src/features/orders/server/_lifecycle/actions.ts',
 ];
 
 const unsafePattern = [' as', 'any'].join(' ');

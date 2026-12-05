@@ -19,6 +19,7 @@ type DispatchInput = {
   entityRef: string;
   actionUrl: string;
   priority?: 'normal' | 'high' | 'critical';
+  inAppOnly?: boolean;
 };
 
 const SETU_MAIL_PUSH_ICON = '/icons/setu-mail-192.png';
@@ -61,7 +62,7 @@ export async function dispatchCommunicationNotification(db: DeliveryClient, inpu
     if (await alreadyDelivered(db, input, userId)) continue;
     const [inApp, push] = await Promise.all([
       enabled(db, input, userId, 'in_app'),
-      enabled(db, input, userId, 'push'),
+      input.inAppOnly ? Promise.resolve(false) : enabled(db, input, userId, 'push'),
     ]);
 
     if (inApp) {

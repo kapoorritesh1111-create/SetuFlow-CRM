@@ -22,7 +22,11 @@ test('S51-LEADS-013 clears row-scoped draft state when the selected inquiry chan
 test('S51-LEADS-013 never submits a free-text or template send under a stale customer context', () => {
   const hiddenContextFields = composer.match(/name="draftRowId" value=\{draftRowId\}/g) ?? [];
   assert.ok(hiddenContextFields.length >= 2, 'both send forms must carry their draft context id');
-  assert.match(composer, /disabled=\{!canSend \|\| !message\.trim\(\) \|\| isSending \|\| contextChanged\}/);
+  assert.match(composer, /if \(contextChanged\) return .*Preparing reply for/);
+  for (const handler of ['submitMessage', 'submitFollowUp']) {
+    assert.match(composer, new RegExp(`function ${handler}\\([^\n]+\n[^\n]+if \\(contextChanged\\).*return;`));
+  }
+  assert.match(composer, /disabled=\{!canSend \|\| \(!message\.trim\(\) && !attachment && !brochureId\) \|\| isSending \|\| uploading \|\| contextChanged\}/);
   assert.match(composer, /disabled=\{!canSend \|\| isFollowingUp \|\| contextChanged\}/);
   assert.match(actions, /function assertDraftContext\(formData: FormData, rowId: string\)/);
   assert.match(actions, /draftRowId !== rowId/);

@@ -59,8 +59,8 @@ test('Sprint 40 reports remains an owner-facing business report center', () => {
   assert.doesNotMatch(reportsPage, /ReportsControlsPanel/);
 
   for (const expected of [
-    'Export clean business reports for owners, sales teams, and trade follow-ups.',
-    'Reports Generated',
+    'Clean business reports for owners, sales teams, and trade follow-ups.',
+    'Report Types',
     'Open Quotes',
     'Overdue Follow-ups',
     'Markets Active',
@@ -73,17 +73,20 @@ test('Sprint 40 reports remains an owner-facing business report center', () => {
     'Trade Event ROI Report',
     'Price / Margin Report',
     'Buyer Account Report',
-    'Recently Generated Reports',
+    'Suggested Reports',
     'Need help with reports?',
   ]) {
     assert.match(reportsWorkspace, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
 
-  for (const iconName of ['FileText', 'FileSpreadsheet', 'Clock3', 'Globe2', 'Filter', 'BarChart3', 'Truck', 'CalendarDays', 'Tag', 'Building2', 'Share2']) {
+  for (const iconName of ['FileText', 'FileSpreadsheet', 'Clock3', 'Globe2', 'Filter', 'BarChart3', 'Truck', 'CalendarDays', 'Tag', 'Building2']) {
     assert.match(reportsWorkspace, new RegExp(`\\b${iconName}\\b`));
   }
 
-  for (const banned of ['Consistency check', 'Audit expansion', 'Missing metric context', 'governed workflow surface', 'Dashboard and reports totals stay aligned']) {
+  assert.match(reportsWorkspace, /'30d': 'Last 30 Days'/);
+  assert.match(reportsWorkspace, /label="Report Types" value=\{fmt\(cards\.length\)\}/);
+  assert.match(reportsWorkspace, /downloadCsv\(visibleRows, `setu-flow-\$\{type\}\.csv`\)/);
+  for (const banned of ['Reports Generated', 'Recently Generated Reports', 'pdf-ready.csv', 'Consistency check', 'Audit expansion', 'Missing metric context', 'governed workflow surface', 'Dashboard and reports totals stay aligned']) {
     assert.doesNotMatch(reportsWorkspace, new RegExp(banned.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
 });

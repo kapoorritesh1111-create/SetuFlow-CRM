@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { test } from 'node:test';
+import { resolveOrderHandoff } from '../src/features/orders/lib/order-handoff.ts';
+import { buildOrderDocumentPdf, getOrderDocumentQuantity } from '../src/lib/orders/order-document-pdf.ts';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
 test('8.2A Quick Lead keeps new buyer on coverage path before quote creation', () => {
-  const leadWorkspace = read('src/features/leads/components/leads-workspace.tsx');
+  const leadFacade = read('src/features/leads/components/leads-workspace.tsx');
+  assert.match(leadFacade, /leads-workspace-implementation/);
+  const leadWorkspace = read('src/features/leads/components/workspace/leads-workspace-implementation.tsx');
   assert.match(leadWorkspace, /needsCoverageAfterQuickLead/);
   assert.match(leadWorkspace, /initialStepId: 'coverage'/);
   assert.match(leadWorkspace, /Open coverage manager/);
@@ -13,24 +17,58 @@ test('8.2A Quick Lead keeps new buyer on coverage path before quote creation', (
   assert.match(leadWorkspace, /Select at least one product before pricing/);
 });
 
-test('8.2A quote-to-order handoff never passes quote id as openOrderId', () => {
+test('8.2A quote-to-order handoff uses the returned order ID or an explicit source quote', () => {
   const quotesPage = read('src/app/(app)/quotes/page.tsx');
   const quoteActions = read('src/features/quotes/server/actions.ts');
-  const legacyOrdersPage = read('src/app/(app)/orders/page.tsx');
-  assert.doesNotMatch(quotesPage, /openOrderId:selected\.id/);
+  assert.doesNotMatch(quotesPage, /openOrderId\s*:\s*selected\.id/);
   assert.doesNotMatch(quotesPage, /openOrderId=\$\{quoteId\}/);
-  assert.match(quotesPage, /sourceQuoteId:selected\.id/);
-  assert.match(quotesPage, /result\.record\?\.orderId/);
+  assert.match(quotesPage, /sourceQuoteId\s*:\s*selected\.id/);
+  assert.match(quotesPage, /const orderId = String\(result\.record\?\.orderId/);
+  assert.match(quotesPage, /params\.set\('openOrderId', orderId\);\s*else params\.set\('sourceQuoteId', quoteId\);/);
   assert.match(quoteActions, /record: \{ quoteId, orderId:/);
-  assert.match(legacyOrdersPage, /sourceQuoteId=\$\{order\.quoteId\}/);
+
+  const ordersLayout = read('src/app/(app)/orders/layout.tsx');
+  assert.match(ordersLayout, /<OrdersProductionWorkspace8S orders=\{orders\}/);
+  assert.match(ordersLayout, /<MobileOrdersWorkspace orders=\{orders\}/);
+  assert.match(read('src/features/orders/components/OrdersProductionWorkspace81DRepair3.tsx'), /resolveOrderHandoff\(filteredOrders, searchParams\)/);
+  assert.match(read('src/features/orders/components/mobile-orders-workspace.tsx'), /resolveOrderHandoff\(orders, searchParams\)/);
+
+  const requested = { orderId: 'order-123', quoteId: 'quote-123' };
+  const unrelated = { orderId: 'quote-123', quoteId: 'other-quote' };
+  const rows = [unrelated, requested];
+  assert.strictEqual(resolveOrderHandoff(rows, new URLSearchParams({ openOrderId: 'order-123', quoteId: 'other-quote' })), requested);
+  assert.strictEqual(resolveOrderHandoff(rows, new URLSearchParams({ sourceQuoteId: 'quote-123' })), requested);
+  assert.strictEqual(resolveOrderHandoff(rows, new URLSearchParams({ quoteId: 'quote-123' })), requested);
+  assert.strictEqual(resolveOrderHandoff(rows, new URLSearchParams({ openOrderId: 'no-order', quoteId: 'quote-123' })), undefined);
+  assert.strictEqual(resolveOrderHandoff(rows, new URLSearchParams({ sourceQuoteId: 'order-123' })), undefined);
 });
 
-test('8.2A Proforma and Order Confirmation preview use ordered quantity snapshot', () => {
+test('8.2A Proforma and Order Confirmation preview render ordered quantity and corresponding totals', () => {
   const previewPage = read('src/app/order-documents/preview/[token]/page.tsx');
-  assert.match(previewPage, /function documentQuantity\(line: AnyRow, documentType: string\)/);
-  assert.match(previewPage, /\['proforma_invoice', 'order_confirmation'\]\.includes\(documentType\)[\s\S]*ordered_quantity \?\? line\.quoted_quantity/);
-  assert.match(previewPage, /lineTotal\(line, documentType\)/);
-  assert.doesNotMatch(previewPage, /function quantity\(line: AnyRow\)[\s\S]*dispatched_quantity \?\? line\.approved_quantity/);
+  const previewPdf = read('src/app/order-documents/preview/[token]/pdf/route.ts');
+  assert.match(previewPage, /\/order-documents\/preview\/.*encodeURIComponent\(token\).*\/pdf/);
+  assert.match(previewPdf, /quantity: getOrderDocumentQuantity\(line, documentType\)/);
+  assert.match(previewPdf, /buildOrderDocumentPdf\(\{/);
+
+  const line = { ordered_quantity: 75, quoted_quantity: 100, approved_quantity: 70, packed_quantity: 66, dispatched_quantity: 50, loaded_quantity: 55 };
+  for (const kind of ['proforma_invoice', 'order_confirmation']) {
+    const quantity = getOrderDocumentQuantity(line, kind);
+    assert.equal(quantity, 75, kind);
+    assert.equal(getOrderDocumentQuantity({ ...line, ordered_quantity: null }, kind), 100, kind);
+    assert.equal(getOrderDocumentQuantity({ ...line, ordered_quantity: 0 }, kind), 0, kind);
+
+    const pdf = buildOrderDocumentPdf({
+      documentType: 'order-confirmation', documentNo: kind, companyName: 'QA Buyer', quoteId: 'qa-quote',
+      contractId: 'qa-contract', quoteCurrency: 'USD', createdAt: '2026-12-05',
+      lines: [{ productName: 'QA packaging', quantity, unitPrice: 3.25 }],
+    }).toString('latin1');
+    assert.match(pdf, /^%PDF-/);
+    assert.match(pdf, /\(75\) Tj/, kind);
+    assert.match(pdf, /\(Subtotal: USD 243\.75\) Tj/, kind);
+  }
+  assert.equal(getOrderDocumentQuantity(line, 'packing_list'), 66);
+  assert.equal(getOrderDocumentQuantity(line, 'delivery_note'), 50);
+  assert.equal(getOrderDocumentQuantity({ ...line, dispatched_quantity: null }, 'dispatch_invoice'), 55);
 });
 
 test('8.2A preview-only document flow cannot create approved documents', () => {
@@ -45,8 +83,10 @@ test('8.2A preview-only document flow cannot create approved documents', () => {
 
 test('8.2A order workspace exposes actual line discounts, gates, locks, and closeout', () => {
   const workspace = read('src/features/orders/components/OrdersProductionWorkspace81DRepair3.tsx');
-  assert.match(workspace, /stageAllowed/);
-  assert.match(workspace, /LockedStage/);
+  assert.match(workspace, /const blocker = stageBlocker\(order, stageKey\);\s*if \(blocker\)/);
+  assert.match(workspace, /Approval gate required/);
+  assert.match(workspace, /key === 'paid_closed' && !state\.finalInvoiceApproved/);
+  assert.match(workspace, /const locked = !state\.finalInvoiceApproved \|\| isBlocked\(order\)/);
   assert.match(workspace, /saveOrderDiscountAction/);
   assert.match(workspace, /line_discount_type/);
   assert.match(workspace, /savePackingOverridesAction/);

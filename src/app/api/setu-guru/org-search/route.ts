@@ -306,7 +306,7 @@ async function buildWorkflowStatusResponse(db: SupabaseReader, organizationId: s
   const { order, customerName } = result;
   const orderId = asText(order.id);
   const quoteId = asText(order.source_quote_id);
-  const [quoteResult, versionsResult, gatesResult, stagesResult, docsResult, requirementsResult, packingResult, freightRequestsResult, freightQuotesResult, shipmentsResult, financeResult, checksResult] = await Promise.all([
+  const [quoteResult, versionsResult, gatesResult, stagesResult, docsResult, requirementsResult, packingResult, freightRequestsResult, shipmentsResult, financeResult, checksResult] = await Promise.all([
     quoteId ? db.from('quotes').select('id, quote_number, status, accepted_version_id, current_version_id, sent_version_id').eq('organization_id', organizationId).eq('id', quoteId).maybeSingle() : Promise.resolve({ data: null }),
     quoteId ? db.from('quote_versions').select('id, quote_id, version_no, status, sent_at, approved_at, parent_version_id').eq('quote_id', quoteId).order('version_no', { ascending: false }).limit(8) : Promise.resolve({ data: [] }),
     db.from('order_approval_gates').select('id, stage_key, gate_type, status, previewed_at, approved_at, sent_at, completed_at, reason, notes').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(12),
@@ -315,14 +315,23 @@ async function buildWorkflowStatusResponse(db: SupabaseReader, organizationId: s
     db.from('trade_requirements').select('id, title, requirement_code, stage_key, status, severity, due_at').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(12),
     db.from('packing_plans').select('id, plan_type, status, total_units, total_gross_weight_kg, total_cbm, approved_at').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(4),
     db.from('freight_rate_requests').select('id, status, shipment_mode, incoterm, sent_at, selected_quote_id').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(6),
-    db.from('freight_rate_quotes').select('id, request_id, provider_name, provider_type, quoted_amount, currency, status, selected_at').eq('organization_id', organizationId).order('updated_at', { ascending: false }).limit(10),
     db.from('shipments').select('id, status, shipment_mode, carrier_name, forwarder_name, tracking_number, booking_reference, dispatched_at, delivered_at').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(6),
     db.from('finance_sync_records').select('id, finance_document_type, external_system, sync_status, synced_at, error_message').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(6),
     db.from('order_processing_checks').select('id, order_line_id, picked, packed, qc_checked, processing_note, checked_at').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(8),
   ]);
-  const built = buildConversationalWorkflowStatusAnswer({ organizationName, order, customerName, quote: quoteResult.data, quoteVersions: rowList(versionsResult.data), gates: rowList(gatesResult.data), stageEvents: rowList(stagesResult.data), orderDocuments: rowList(docsResult.data), tradeRequirements: rowList(requirementsResult.data), packingPlans: rowList(packingResult.data), freightRequests: rowList(freightRequestsResult.data), freightQuotes: rowList(freightQuotesResult.data), shipments: rowList(shipmentsResult.data), financeSync: rowList(financeResult.data), processingChecks: rowList(checksResult.data) });
-  const rows = workflowRows({ approval_gate: rowList(gatesResult.data), stage_event: rowList(stagesResult.data), order_document: rowList(docsResult.data), trade_requirement: rowList(requirementsResult.data), freight_request: rowList(freightRequestsResult.data), freight_quote: rowList(freightQuotesResult.data), shipment: rowList(shipmentsResult.data), finance_sync: rowList(financeResult.data) }).slice(0, 12);
-  return NextResponse.json({ answer: built.answer, confidence: 'high', mode, rows, metrics: { blockers: built.blockers.length, orderStages: rowList(stagesResult.data).length, orderDocuments: rowList(docsResult.data).length, freightRequests: rowList(freightRequestsResult.data).length, financeSyncRecords: rowList(financeResult.data).length }, actions: ['Open order workspace', 'Review order approval boundary', 'Draft dispatch evidence checklist'], actionHref: `/orders/${orderId}`, actionHrefs: { 'Open order workspace': `/orders/${orderId}`, 'Review order approval boundary': `/orders/${orderId}?tab=approvals`, 'Draft dispatch evidence checklist': `/orders/${orderId}?tab=documents` } });
+  const freightRequests = rowList(freightRequestsResult.data);
+  const freightRequestIds = compactList(freightRequests.map((request) => request.id));
+  const freightQuotes = freightRequestIds.length
+    ? rowList((await db.from('freight_rate_quotes')
+      .select('id, request_id, provider_name, provider_type, quoted_amount, currency, status, selected_at')
+      .eq('organization_id', organizationId)
+      .in('request_id', freightRequestIds)
+      .order('updated_at', { ascending: false })
+      .limit(10)).data)
+    : [];
+  const built = buildConversationalWorkflowStatusAnswer({ organizationName, order, customerName, quote: quoteResult.data, quoteVersions: rowList(versionsResult.data), gates: rowList(gatesResult.data), stageEvents: rowList(stagesResult.data), orderDocuments: rowList(docsResult.data), tradeRequirements: rowList(requirementsResult.data), packingPlans: rowList(packingResult.data), freightRequests, freightQuotes, shipments: rowList(shipmentsResult.data), financeSync: rowList(financeResult.data), processingChecks: rowList(checksResult.data) });
+  const rows = workflowRows({ approval_gate: rowList(gatesResult.data), stage_event: rowList(stagesResult.data), order_document: rowList(docsResult.data), trade_requirement: rowList(requirementsResult.data), freight_request: freightRequests, freight_quote: freightQuotes, shipment: rowList(shipmentsResult.data), finance_sync: rowList(financeResult.data) }).slice(0, 12);
+  return NextResponse.json({ answer: built.answer, confidence: 'high', mode, rows, metrics: { blockers: built.blockers.length, orderStages: rowList(stagesResult.data).length, orderDocuments: rowList(docsResult.data).length, freightRequests: freightRequests.length, financeSyncRecords: rowList(financeResult.data).length }, actions: ['Open order workspace', 'Review order approval boundary', 'Draft dispatch evidence checklist'], actionHref: `/orders/${orderId}`, actionHrefs: { 'Open order workspace': `/orders/${orderId}`, 'Review order approval boundary': `/orders/${orderId}?tab=approvals`, 'Draft dispatch evidence checklist': `/orders/${orderId}?tab=documents` } });
 }
 
 

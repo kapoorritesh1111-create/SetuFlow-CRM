@@ -216,6 +216,8 @@ export async function GET(req: NextRequest) {
       continue;
     }
     if (event.status === 'cancelled') continue;
+    if (event.meeting_metadata?.sales_meeting === true &&
+      ['completed', 'no_show', 'cancelled'].includes(event.meeting_metadata.meeting_status)) continue;
     const recurringRoot = isSeriesRoot(event);
     if (!recurringRoot && reminder.sent_at) continue;
 

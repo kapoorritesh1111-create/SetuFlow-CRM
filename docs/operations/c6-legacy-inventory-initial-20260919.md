@@ -162,3 +162,20 @@ Held:
 - public/vendor/investor_demo_v5.html — no repo consumers, but may be an externally shared direct URL.
 
 These held files require traffic/external-link evidence before retirement.
+
+
+## HTML review surface follow-up
+
+- Keep existing Academy guide addresses and the linked Packaging Pricing Setup
+  and archived Documentation Hub updates.
+- Keep the existing pricing review entry and premium review until the current
+  owner review flow and any previously shared links can be retired together.
+  The premium review also has a browser test.
+- Hold the three client-specific review/test URLs, the KLD gallery, the older
+  pricing approval review and the mobile UX preview pending confirmation of
+  externally shared links. Repository search alone cannot establish that
+  removing a direct URL is safe.
+- The pricing visual-lock comparison is a CI fixture, not a review page. Its
+  old comparison shell is archived under `tests/fixtures/pricing/`, outside
+  `public/`. The lock verifies the compatibility page and the active premium
+  markup and stylesheet. The retained review HTML and stylesheet did not change.

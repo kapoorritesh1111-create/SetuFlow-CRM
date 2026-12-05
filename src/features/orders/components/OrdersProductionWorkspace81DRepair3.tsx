@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { DiscussionButton } from '@/components/chat/discussion-button';
+import { resolveOrderHandoff } from '../lib/order-handoff';
 import {
   addManualActualOrderLineAction,
   approveActualOrderLinesGateAction,
@@ -772,10 +773,8 @@ export function OrdersProductionWorkspace8S({ orders, catalogOptions = [], organ
   const [drawer, setDrawer] = useState<DrawerState>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState<string | null>(null);
-  const requestedOpenOrderId = searchParams.get('openOrderId');
   // SF-18-044: slide-in detail panel state
   const [panelOrderKey, setPanelOrderKey] = useState<string | null>(null);
-  const requestedSourceQuoteId = searchParams.get('sourceQuoteId') ?? searchParams.get('quoteId');
   const notice = searchParams.get('notice');
 
   const markets = useMemo(() => {
@@ -817,9 +816,7 @@ export function OrdersProductionWorkspace8S({ orders, catalogOptions = [], organ
   }, [orders, search, typeFilter, stageFilter, readinessFilter, marketFilter, kpiFilter]);
   const panelOrder = panelOrderKey ? filteredOrders.find((o) => orderKey(o) === panelOrderKey) ?? null : null;
 
-  const requested = useMemo(() => {
-    return filteredOrders.find((candidate) => (requestedOpenOrderId && candidate.orderId === requestedOpenOrderId) || (requestedSourceQuoteId && candidate.quoteId === requestedSourceQuoteId));
-  }, [filteredOrders, requestedOpenOrderId, requestedSourceQuoteId]);
+  const requested = useMemo(() => resolveOrderHandoff(filteredOrders, searchParams), [filteredOrders, searchParams]);
 
   useEffect(() => {
     if (requested) {

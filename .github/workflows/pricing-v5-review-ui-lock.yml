@@ -4,13 +4,15 @@ on:
   pull_request:
     paths:
       - 'public/pricing-v5-review.html'
-      - 'public/pricing-v5-review.visual-lock.html'
+      - 'public/pricing-v5-review-premium.html'
+      - 'public/pricing-v5-review-premium.css'
       - 'scripts/verify-pricing-v5-review-ui-lock.mjs'
   push:
     branches: [main]
     paths:
       - 'public/pricing-v5-review.html'
-      - 'public/pricing-v5-review.visual-lock.html'
+      - 'public/pricing-v5-review-premium.html'
+      - 'public/pricing-v5-review-premium.css'
       - 'scripts/verify-pricing-v5-review-ui-lock.mjs'
 
 jobs:

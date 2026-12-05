@@ -7,7 +7,7 @@ import { FaIcon } from '@/components/ui/fa-icon';
 import { cn } from '@/lib/utils';
 import { collectSetuGuruPageContext } from '@/lib/setu-guru/page-context';
 import { useTrialTour } from '@/features/trial/tour-provider';
-import { getBestSetuGuruHelpTopic, getRouteHelpSummary, getSetuGuruActionHref, getSetuGuruRouteTopics, type SetuGuruHelpTopic } from '@/lib/setu-guru/help-registry';
+import { getBestSetuGuruHelpTopic, getRouteHelpSummary, getSetuGuruActionHref, getSetuGuruRouteTopics, SETU_GURU_DISPATCH_CHECKLIST, type SetuGuruHelpTopic } from '@/lib/setu-guru/help-registry';
 import { isSetuGuruComplianceQuestion, isSetuGuruOrgSearchQuestion, isSetuGuruPricingDefaultQuestion } from '@/lib/setu-guru/guru-response-policy';
 import { SetuGuruFab } from '@/features/setu-guru/setu-guru-fab';
 
@@ -359,10 +359,13 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
     if (key.includes('check the live preview')) { appendAssistant('Use “Test your price” on the right. Enter the same dimensions, material, colors and quantity as a known manual quote, then tick each priced finish/add-on. The preview uses the same engine as Quote Builder.'); return; }
     if (key.includes('review template blockers')) { appendAssistant('Use Template check above the preview. Fix the listed items before activation: material rates, quantity tiers, setup/pre-press handling, rush pricing and standard lead time as applicable.'); return; }
     if (key.includes('approve catalog hsn update')) { void applyHsnUpdate(message); return; }
+    if (key.includes('dispatch evidence checklist')) {
+      appendAssistant(SETU_GURU_DISPATCH_CHECKLIST, 'normal', { actions: ['Check order blockers', 'Review order approval boundary'] });
+      return;
+    }
     if (key.includes('ask ai') || key.includes('evidence checklist')) { setInputValue('what evidence or documents are needed to fix this compliance blocker?'); appendAssistant('I queued an evidence-checklist question. Send it when ready; I will draft guidance only and will not clear or waive compliance.', 'success'); requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true })); return; }
-    if (key.includes('dispatch evidence checklist')) { setInputValue('Draft a dispatch evidence checklist for this order. Separate commercial, document, compliance, and dispatch blockers. Do not advance order state.'); appendAssistant('I queued a dispatch evidence checklist. This is guidance only; humans approve release, dispatch sends, waivers, and order state changes.', 'success'); requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true })); return; }
-    if (key.includes('order approval boundary')) { appendAssistant('Order approval boundary: Setu Guru can explain blockers, draft evidence checklists, and route to Orders, Compliance, or Documents. It must not advance order state, approve release, waive compliance, send dispatch documents, delete evidence, or change accepted terms without explicit human approval.', 'normal', { actions: ['Open Orders', 'Draft dispatch evidence checklist'] }); return; }
-    if (key.includes('check order blockers')) { void runOrgSearch('Check this order for commercial, document, compliance, and dispatch blockers. Do not advance order state.'); return; }
+    if (key.includes('order approval boundary')) { appendAssistant('Order approval boundary: Setu Guru can explain blockers, draft evidence checklists, and route to Orders, Compliance, or Documents. It must not advance order state, approve release, waive compliance, send dispatch documents, delete evidence, or change accepted terms. An authorized person takes those actions in the order workspace.', 'normal', { actions: ['Open Orders', 'Draft dispatch evidence checklist'] }); return; }
+    if (key.includes('check order blockers')) { void runOrgSearch('Check this order for commercial, document, compliance, and dispatch blockers. Do not advance order state.', 'workflow_status'); return; }
     if (key.includes('ask live research') || key.includes('research follow up')) { setInputValue('Research this with sources and check the catalog before any write-back.'); appendAssistant('I queued a source-backed research follow-up. Send it when ready; no CRM value will be saved without approval.', 'success'); requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true })); return; }
     if (key.includes('review sources')) { appendAssistant('Review the source cards above first. I can use them for draft guidance, but a human must approve any HSN, duty, margin, compliance, or catalog write-back.', 'normal', { actions: ['Ask live research follow-up'] }); return; }
     if (key.includes('check blocker')) { void runOrgSearch('Check this page for live blockers and tell me what needs human approval.'); return; }

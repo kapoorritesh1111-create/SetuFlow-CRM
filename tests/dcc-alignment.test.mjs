@@ -5,7 +5,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 const removedReferencePaths = [
   'public/internal-dcc',
   'public/reference-html',
-  'public/setuflow-architecture.html'
+  'public/setuflow-architecture.html',
+  'public/pricing-v5-review.visual-lock.html', // CI fixture; not a served page
 ];
 
 // Static HTML pages the product intentionally ships (docs hub, roadmap, demo
@@ -26,7 +27,22 @@ const knownStaticHtmlPages = [
   'marketing/setuflow-bg-video.html',
   'marketing/setuflow-showcase.html',
   'setuflow-trade-show-trial.html',
-  'vendor/investor_demo_v5.html'
+  'vendor/investor_demo_v5.html',
+  // Published Academy guide, the compatibility address, and linked product docs.
+  'guides/setu_flow_packaging_workspace_guide.html',
+  'internal/Packaging_Pricing_Setup.html',
+  'internal/setuflow-docs-current-updates.html',
+  'marketing/guides/setu_flow_packaging_workspace_guide.html',
+  // Existing direct review links held until traffic and externally shared links
+  // can be checked. Do not add handoff files here; see the C6 legacy inventory.
+  'clients/stark-packmate-pricing-review.html',
+  'clients/stark-packmate-sup-pricing-test.html',
+  'clients/stark-v4-body.html',
+  'preview/mobile-ux/index.html',
+  'pricing-v5-kld-samples.html',
+  'pricing-v5-review-premium.html',
+  'pricing-v5-review-v2.html',
+  'pricing-v5-review.html'
 ];
 
 test('reference HTML handoff artifacts are paused and removed from active package', () => {

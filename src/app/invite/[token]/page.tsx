@@ -1,4 +1,5 @@
 export const dynamic = 'force-dynamic';
+export const metadata = { robots: { index: false, follow: false }, referrer: 'no-referrer' as const };
 
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -7,6 +8,7 @@ import { acceptInvitationByToken, registerAndAcceptInvitation } from '@/features
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { hashInvitationToken } from '@/lib/invitationTokens';
+import { isInvitationToken, isOpenInvitation } from '@/lib/invitation-route';
 
 function normalizeEmail(value?: string | null) {
   return String(value ?? '').trim().toLowerCase();
@@ -31,8 +33,8 @@ function Field({ label, name, type = 'text', placeholder, required = false, defa
 }
 
 export default async function InviteTokenPage({ params, searchParams }: { params: { token: string }; searchParams?: { notice?: string } }) {
-  const token = decodeURIComponent(params.token ?? '');
-  if (!token) return notFound();
+  const token = params.token ?? '';
+  if (!isInvitationToken(token)) return notFound();
 
   const admin = createAdminSupabaseClient();
   if (!admin) {
@@ -40,7 +42,7 @@ export default async function InviteTokenPage({ params, searchParams }: { params
       <div className="mx-auto flex min-h-screen max-w-3xl items-center px-4 py-8 sm:px-6">
         <div className="w-full rounded-hero border border-slate-200 bg-white p-6 shadow-soft sm:p-8">
           <h1 className="text-2xl font-semibold text-slate-900">Invitation links are not configured</h1>
-          <p className="mt-2 text-sm text-slate-600">A service role key is required to validate invitation links securely.</p>
+          <p className="mt-2 text-sm text-slate-600">Contact your workspace administrator for help.</p>
         </div>
       </div>
     );
@@ -55,13 +57,27 @@ export default async function InviteTokenPage({ params, searchParams }: { params
 
   if (!invite) return notFound();
 
+  if (!isOpenInvitation(invite)) {
+    const accepted = invite.status === 'accepted' || Boolean(invite.accepted_at);
+    return (
+      <main className="mx-auto max-w-2xl px-4 py-10">
+        <StateMessage
+          title={accepted ? 'This invitation has already been accepted' : 'This invitation is no longer available'}
+          description={accepted ? 'Sign in to continue to your workspace.' : 'Ask your workspace administrator to send a new invitation.'}
+          tone={accepted ? 'success' : 'warning'}
+        />
+        <Link href="/client-login" className="mt-4 inline-block font-semibold text-brand-700">Sign in to Setu Flow</Link>
+      </main>
+    );
+  }
+
   const inviteEmail = normalizeEmail(invite.email);
   const { data: profileRows } = await (admin as any)
     .from('profiles')
-    .select('full_name, username, email')
+    .select('email')
     .ilike('email', inviteEmail)
-    .limit(1);
-  const existingProfile = Array.isArray(profileRows) ? profileRows[0] : null;
+    .limit(10);
+  const existingProfile = (profileRows as { email: string | null }[] | null)?.some((profile) => normalizeEmail(profile.email) === inviteEmail);
 
   const { data: industryProfile } = await (admin as any)
     .from('organization_industry_profiles')
@@ -70,13 +86,13 @@ export default async function InviteTokenPage({ params, searchParams }: { params
     .maybeSingle();
 
   const expiresAt = invite.expires_at ? new Date(invite.expires_at) : null;
-  const isExpired = expiresAt ? expiresAt.getTime() < Date.now() : false;
   const supabase = await createClient();
   const { data: auth } = await supabase.auth.getUser();
   const user = auth.user;
   const signedInEmail = normalizeEmail(user?.email);
   const emailMatches = Boolean(signedInEmail && inviteEmail && signedInEmail === inviteEmail);
-  const inviteBlocked = invite.status === 'accepted' || Boolean(invite.accepted_at) || invite.status === 'revoked' || Boolean(invite.revoked_at) || isExpired;
+  const signInRequired = Boolean(existingProfile) || searchParams?.notice === 'existing-account';
+  const loginHref = `/client-login?next=${encodeURIComponent(`/invite/${token}`)}`;
   const inviteMetadata = invite.metadata && typeof invite.metadata === 'object' && !Array.isArray(invite.metadata) ? invite.metadata as Record<string, any> : {};
   const invitedFullName = typeof inviteMetadata.invitee?.full_name === 'string' ? inviteMetadata.invitee.full_name : '';
   const invitedUsername = typeof inviteMetadata.invitee?.username === 'string' ? inviteMetadata.invitee.username : '';
@@ -84,8 +100,7 @@ export default async function InviteTokenPage({ params, searchParams }: { params
   const organizationName = organization?.name ?? 'your workspace';
   const organizationSlug = organization?.slug ?? 'workspace';
   const roleName = Array.isArray(invite.roles) ? invite.roles[0]?.name : invite.roles?.name;
-  const fullNameDefault = invitedFullName || existingProfile?.full_name || '';
-  const usernameDefault = invitedUsername || existingProfile?.username || deriveUsername(inviteEmail);
+  const usernameDefault = invitedUsername || deriveUsername(inviteEmail);
   const packLabel = industryProfile?.provisioning_pack === 'apparel_industry_pack' ? 'Apparel Industry Pack' : titleCasePack(industryProfile?.provisioning_pack);
   const industryLabel = industryProfile?.industry_key === 'apparel_textiles' ? 'Apparel & Textiles' : titleCasePack(industryProfile?.industry_key);
 
@@ -104,7 +119,7 @@ export default async function InviteTokenPage({ params, searchParams }: { params
               </div>
             </div>
             <h1 className="mt-7 text-3xl font-bold tracking-tight text-white">Join {organizationName}</h1>
-            <p className="mt-3 max-w-md text-sm leading-6 text-slate-100">Create your password and accept access for this workspace. Your invited email and organization context are already attached to this secure link.</p>
+            <p className="mt-3 max-w-md text-sm leading-6 text-slate-100">Accept access to this workspace using the email on your invitation.</p>
 
             <div className="mt-5 flex flex-wrap gap-2 text-xs font-bold uppercase tracking-[0.14em]">
               <span className="rounded-full border border-cyan-200 bg-cyan-300 px-3 py-1.5 text-slate-950 shadow-sm">{industryLabel}</span>
@@ -118,7 +133,7 @@ export default async function InviteTokenPage({ params, searchParams }: { params
               </div>
               <div>
                 <p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-100">Invited name</p>
-                <p className="mt-1 text-lg font-bold text-white">{fullNameDefault || 'Complete on setup'}</p>
+                <p className="mt-1 text-lg font-bold text-white">{invitedFullName || 'Complete on setup'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold uppercase tracking-[0.16em] text-cyan-100">Role on accept</p>
@@ -134,12 +149,15 @@ export default async function InviteTokenPage({ params, searchParams }: { params
 
         <section className="rounded-hero border border-slate-200 bg-white p-6 shadow-soft sm:p-8">
           <p className="text-sm font-semibold uppercase tracking-[0.18em] text-brand-700">{organizationName} access setup</p>
-          <h2 className="mt-2 text-2xl font-semibold text-slate-900">Create password and accept invitation</h2>
-          <p className="mt-2 text-sm text-slate-600">This link is tied to {invite.email}. Complete the missing account details below, then enter the {organizationName} workspace as {roleName || 'your assigned role'}.</p>
+          <h2 className="mt-2 text-2xl font-semibold text-slate-900">{!user && !signInRequired ? 'Create password and accept invitation' : 'Accept invitation'}</h2>
+          <p className="mt-2 text-sm text-slate-600">This link is tied to {invite.email}. Accept the invitation to enter the {organizationName} workspace as {roleName || 'your assigned role'}.</p>
 
           <div className="mt-5 space-y-3" aria-live="polite">
             {searchParams?.notice === 'weak-password' ? (
               <StateMessage title="Choose a stronger password" description="Your password was rejected because it is too weak or easy to guess. Your account has not been set up. Try a unique password or passphrase of at least 16 characters, preferably generated by a password manager, and submit again." tone="danger" />
+            ) : null}
+            {searchParams?.notice === 'existing-account' ? (
+              <StateMessage title="Sign in to your existing account" description="Use your current password or reset it through client login. Then return to this invitation to accept access." tone="info" />
             ) : null}
             {searchParams?.notice === 'account-create-failed' ? (
               <StateMessage title="Account setup failed" description="Your account was not created successfully. Try again or contact your workspace administrator if the problem continues." tone="danger" />
@@ -148,7 +166,7 @@ export default async function InviteTokenPage({ params, searchParams }: { params
               <StateMessage title="Username is already taken" description="Choose another username and try again." tone="warning" />
             ) : null}
             {searchParams?.notice === 'accept-failed' ? (
-              <StateMessage title="Invitation activation failed" description="Your workspace access could not be activated. Please contact your workspace administrator or retry the invitation." tone="danger" />
+              <StateMessage title="Invitation activation failed" description="Your workspace access could not be activated. If you just created your password, sign in and accept this invitation again. Contact your administrator if the error continues." tone="danger" />
             ) : null}
             {searchParams?.notice === 'signin-after-accept-failed' ? (
               <StateMessage title="Invitation accepted, but sign-in failed" description="Use the sign-in link below with your invited email, or reset your password." tone="warning" />
@@ -156,21 +174,15 @@ export default async function InviteTokenPage({ params, searchParams }: { params
             {searchParams?.notice === 'missing-required' ? (
               <StateMessage title="Complete the required fields" description="Enter your username and password and submit again." tone="warning" />
             ) : null}
-            {invite.status === 'accepted' || invite.accepted_at ? (
-              <StateMessage title="This invitation has already been accepted" description="Sign in to the workspace with the invited email, or ask your workspace admin to resend the invitation if access is still missing." tone="success" />
-            ) : null}
-            {invite.status === 'revoked' || invite.revoked_at ? (
-              <StateMessage title="This invitation has been revoked" description="Ask your workspace admin to create a new invitation link." tone="danger" />
-            ) : null}
-            {isExpired ? (
-              <StateMessage title="This invitation has expired" description="Ask your admin to resend it so you can join with a fresh secure link." tone="warning" />
-            ) : null}
           </div>
 
           {!user ? (
             <div className="mt-6 space-y-5">
-              {!inviteBlocked ? (
-                <form action={registerAndAcceptInvitation} className="space-y-4 rounded-hero border border-brand-100 bg-brand-50/40 p-5">
+              {signInRequired ? (
+                  <div className="rounded-panel border border-slate-200 bg-white p-4 text-sm text-slate-700">
+                    This invitation is ready. Sign in with the invited email to accept it.
+                  </div>
+                ) : <form action={registerAndAcceptInvitation} className="space-y-4 rounded-hero border border-brand-100 bg-brand-50/40 p-5">
                   <div>
                     <h3 className="text-sm font-semibold text-slate-900">Account setup</h3>
                     <p className="mt-1 text-sm text-slate-600">Email is locked to the invite. Review the name and username, create a password, and accept your assigned access.</p>
@@ -178,7 +190,7 @@ export default async function InviteTokenPage({ params, searchParams }: { params
                   <input type="hidden" name="token" value={token} />
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field label="Invited email" name="email_display" defaultValue={invite.email} readOnly />
-                    <Field label="Full name" name="full_name" defaultValue={fullNameDefault} placeholder="Full name" required />
+                    <Field label="Full name" name="full_name" defaultValue={invitedFullName} placeholder="Full name" required />
                     <Field label="Username" name="username" defaultValue={usernameDefault} placeholder="Choose a username" required />
                     <Field label="Password" name="password" type="password" placeholder="Create a password" required />
                   </div>
@@ -186,28 +198,27 @@ export default async function InviteTokenPage({ params, searchParams }: { params
                   <button type="submit" className="inline-flex min-h-11 rounded-2xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800">
                     Create password and enter workspace
                   </button>
-                </form>
-              ) : null}
+                </form>}
 
               <div className="rounded-panel border border-slate-200 bg-white p-4 text-sm text-slate-600">
                 Already created this account?{' '}
-                <Link href={`/client-login?next=${encodeURIComponent(`/invite/${token}`)}&email=${encodeURIComponent(inviteEmail)}&workspace=${encodeURIComponent(organizationSlug)}`} className="font-semibold text-brand-700 hover:text-brand-800">
+                <Link href={loginHref} className="font-semibold text-brand-700 hover:text-brand-800">
                   Sign in to accept the {organizationName} invitation.
                 </Link>
               </div>
             </div>
           ) : null}
 
-          {user && !emailMatches && !inviteBlocked ? (
+          {user && !emailMatches ? (
             <div className="mt-6 space-y-4">
               <StateMessage title="You are signed in with a different email" description={`You are signed in as ${user.email}, but this ${organizationName} invitation is for ${invite.email}. Sign in with the invited email to continue.`} tone="warning" />
-              <Link href={`/client-login?next=${encodeURIComponent(`/invite/${token}`)}&email=${encodeURIComponent(inviteEmail)}&workspace=${encodeURIComponent(organizationSlug)}`} className="inline-flex min-h-11 items-center rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 hover:bg-slate-100">
+              <Link href={loginHref} className="inline-flex min-h-11 items-center rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 hover:bg-slate-100">
                 Switch account
               </Link>
             </div>
           ) : null}
 
-          {user && emailMatches && !inviteBlocked ? (
+          {user && emailMatches ? (
             <form action={acceptInvitationByToken} className="mt-6 space-y-4">
               <StateMessage title={`Ready to accept ${organizationName}`} description="You are signed in as the invited user. Accepting this invitation will activate your membership in this workspace and apply the invited role." tone="neutral" />
               <input type="hidden" name="token" value={token} />

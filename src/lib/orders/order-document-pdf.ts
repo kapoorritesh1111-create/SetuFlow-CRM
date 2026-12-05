@@ -68,6 +68,17 @@ function compactAddress(org?: OrderPdfOrganization | null) { return [org?.regist
 function splitTerms(text: string, maxLines = 3) { const source = s(text, 'Commercial terms follow the accepted quote, signed contract, and agreed Incoterms.'); const sentences = source.split(/(?<=[.!?])\s+/).filter(Boolean); return (sentences.length ? sentences : [source]).slice(0, maxLines).map((line) => short(line, 110)); }
 function lineTotal(line: OrderPdfLine) { return n(line.quantity, 0) * n(line.unitPrice, 0); }
 
+export function getOrderDocumentQuantity(line: Record<string, unknown>, documentType: string): number {
+  const ordered = line.ordered_quantity ?? line.quoted_quantity;
+  if (documentType === 'packing_sheet' || documentType === 'packing_list') {
+    return n(line.packed_quantity ?? ordered);
+  }
+  if (documentType === 'delivery_note' || documentType === 'dispatch_invoice') {
+    return n(line.dispatched_quantity ?? line.loaded_quantity ?? line.packed_quantity ?? ordered);
+  }
+  return n(ordered);
+}
+
 export function buildOrderDocumentPdf(data: OrderPdfData): Buffer {
   const currency = String(data.quoteCurrency ?? data.lines[0]?.currency ?? 'USD').toUpperCase();
   const title = data.documentType === 'invoice' ? 'INVOICE' : 'ORDER CONFIRMATION';

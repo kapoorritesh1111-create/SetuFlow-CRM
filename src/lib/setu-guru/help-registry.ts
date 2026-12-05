@@ -1,7 +1,7 @@
 import { SETU_GURU_PAGE_CONTEXTS, getSetuGuruPageContext, routeMatchesSetuGuruPath, type SetuGuruPageContext, type SetuGuruRouteKey } from './page-context';
 
 export const SETU_GURU_ROUTE_HELP_DOCS = [
-  'docs/help/dashboard.md','docs/help/leads.md','docs/help/products.md','docs/help/quotes.md','docs/help/orders.md','docs/help/compliance.md','docs/help/trade-events.md','docs/help/admin-organization.md','docs/help/pricing-calculator.md','docs/help/setu-guru.md','docs/help/growth-agent.md','docs/setu-guru/SETU_GURU_PACKAGING_INTELLIGENCE.md','docs/packaging/SPRINT_50_PACKAGING_INTELLIGENCE.md',
+  'docs/help/dashboard.md','docs/help/leads.md','docs/help/products.md','docs/help/quotes.md','docs/help/orders.md','docs/help/trial.md','docs/help/compliance.md','docs/help/trade-events.md','docs/help/admin-organization.md','docs/help/pricing-calculator.md','docs/help/setu-guru.md','docs/help/growth-agent.md','docs/setu-guru/SETU_GURU_PACKAGING_INTELLIGENCE.md','docs/packaging/SPRINT_50_PACKAGING_INTELLIGENCE.md',
 ] as const;
 
 export type SetuGuruHelpTopic = {
@@ -17,6 +17,16 @@ function topicFromContext(routeKey: SetuGuruRouteKey, seed: TopicSeed): SetuGuru
 
 const PACKAGING_APPROVAL = ['Humans approve pricing/template changes, quote send, artwork/proof approval, compliance decisions, production-stage movement, packing, and dispatch. Setu Guru remains advisory.'];
 const PACKAGING_DOC = 'docs/setu-guru/SETU_GURU_PACKAGING_INTELLIGENCE.md';
+
+export const SETU_GURU_DISPATCH_CHECKLIST = [
+  'Draft dispatch evidence checklist. Confirm what applies to this order before release.',
+  '1. Commercial: Confirm the accepted quote version, quantities, and payment or release terms.',
+  '2. Trade and compliance: Check required declarations, certificates, and open approval gates.',
+  '3. Fulfillment: Confirm packing, processing, and QC evidence against the ordered quantities.',
+  '4. Dispatch documents: Verify the delivery note, final invoice, and shipment or carrier evidence.',
+  '5. Closeout: Reconcile payment and confirm the authorized operator has recorded dispatch.',
+  'Guidance only. No approval, document send, or order-state change was made.',
+].join('\n\n');
 
 export const SETU_GURU_HELP_TOPICS: SetuGuruHelpTopic[] = [
   topicFromContext('packaging-templates',{id:'packaging-templates',slug:'packaging-templates',title:'How Packaging pricing is calculated',helpFile:PACKAGING_DOC,tags:['packaging','pricing','material','m2','m²','pouch','gusset','finish','zipper','moq','setup','rush','waste','flexo','cylinder'],summary:'Packaging Pricing Templates are the governed rules used by both Live Preview and Quote Builder.',answer:['For pouch pricing, area per pouch = Width × (Height + Gusset) × 2 ÷ 1,000,000. Waste increases that to billable area.','Material cost per pouch = billable area × configured material rate per m². Printing adds only the configured multiplier above the 1.00× material basis.','Finishes/add-ons can be charged per pouch/piece or per m². They affect a quote only when selected.','MOQ blocks quantities below the minimum; the matching quantity-tier multiplier adjusts the variable subtotal.','Setup/pre-press and Flexo cylinder charges are job-level charges. Rush applies to the variable subtotal, not fixed setup/cylinder charges.','Final price per pouch/piece = complete job total ÷ quantity. Never invent a rate that is not configured.'],approvalRules:PACKAGING_APPROVAL,actions:['Check the live preview','Review template blockers','Open Packaging Templates']}),
@@ -42,13 +52,35 @@ export const SETU_GURU_HELP_TOPICS: SetuGuruHelpTopic[] = [
   topicFromContext('packaging-academy',{id:'packaging-academy',slug:'packaging-academy',title:'Packaging Academy help',helpFile:'docs/packaging/SPRINT_50_PACKAGING_INTELLIGENCE.md',tags:['academy','training','packaging'],summary:'Packaging Academy is the click-by-click training path across the packaging workflow.',answer:['Follow the visible path instead of skipping directly to later routes.','Record expected and observed behavior for failures so the issue can be reproduced.'],approvalRules:['A human tester confirms production behavior.'],actions:['Open Packaging Academy']}),
 
   topicFromContext('leads',{id:'leads',slug:'leads',title:'Follow-up help',tags:['lead','buyer','packaging inquiry','qualification'],summary:'Use Follow-up to complete packaging qualification before quoting.',answer:['Confirm buyer/use case, Service Family, dimensions/specifications, quantity, artwork, destination and timing.','Do not treat a partially captured packaging inquiry as quote-ready until the required specification is complete.'],approvalRules:['Humans approve quote send, pricing deviations and write-back.'],actions:['Open Leads','Open Packaging Families','Open Quotes']}),
-  topicFromContext('orders',{id:'orders',slug:'orders',title:'Orders help',tags:['order','packaging','artwork','dispatch'],summary:'Orders is the canonical execution record after quote acceptance.',answer:['Accepted Packaging lines coordinate with Design Queue and Dispatch Board while accepted quote history remains immutable.','Check design/proof readiness before production and execution blockers before dispatch.'],approvalRules:PACKAGING_APPROVAL,actions:['Open Orders','Open Design Queue','Open Dispatch Board']}),
+  topicFromContext('orders', {
+    id: 'orders', slug: 'orders', title: 'Orders help',
+    tags: ['order', 'packaging', 'artwork', 'dispatch', 'blocker', 'evidence', 'approval'],
+    summary: 'Orders is the canonical execution record after quote acceptance. Setu Guru can review blockers and prepare evidence guidance, not change the order.',
+    answer: [
+      'Accepted Packaging lines coordinate with Design Queue and Dispatch Board while accepted quote history remains immutable.',
+      'Check design and proof readiness before production. Before dispatch, review commercial approvals, payment, trade and compliance documents, packing, processing and quality checks, and shipment evidence.',
+      'Use Check order blockers to review the current order and Draft dispatch evidence checklist to prepare guidance for an operator.',
+    ],
+    approvalRules: ['Setu Guru provides guidance and routing only. It must not advance order states, approve release, waive compliance, send dispatch documents, or change accepted commercial terms.'],
+    actions: ['Check order blockers', 'Draft dispatch evidence checklist', 'Review order approval boundary', 'Open Orders', 'Open Design Queue', 'Open Dispatch Board'],
+  }),
   topicFromContext('compliance',{id:'compliance',slug:'compliance',title:'Compliance and document help',tags:['compliance','packaging','material declaration','food contact'],summary:'Packaging compliance separates required evidence from pricing and production guidance.',answer:['Evidence may include material declarations, food-contact/migration, ink/adhesive, restricted substances, recycled-content/claims and other market-specific requirements.','Use current official sources for changing legal requirements; Setu Guru cannot approve or waive compliance.'],approvalRules:['Humans approve evidence, waivers and compliance decisions.'],actions:['Open compliance','Ask live research']}),
   topicFromContext('dashboard',{id:'dashboard',slug:'dashboard',title:'Dashboard help',tags:['dashboard','queue'],summary:'Use Dashboard to identify the Packaging workspace that owns the next blocker.',answer:['Route pricing gaps to Packaging Templates, quote gaps to Quotes, artwork/proof gaps to Design Queue and production/dispatch gaps to Dispatch Board.'],approvalRules:PACKAGING_APPROVAL,actions:['Open Quotes','Open Packaging Templates','Open Design Queue','Open Dispatch Board']}),
   topicFromContext('pipeline',{id:'pipeline',slug:'pipeline',title:'Pipeline help',tags:['pipeline','packaging','quote ready'],summary:'Use Pipeline to track commercial momentum while packaging readiness is resolved in the owning workspace.',answer:['A deal should not be treated as quote-ready simply because its pipeline stage moved; required packaging specifications and pricing must still be complete.'],approvalRules:['Humans approve stage moves and quote sends.'],actions:['Open Leads','Open Quotes']}),
   topicFromContext('pricing-calculator',{id:'pricing-calculator',slug:'pricing-calculator',title:'Pricing calculator help',routeKeys:['pricing-calculator'],tags:['pricing calculator','margin','freight'],summary:'Generic pricing defaults are separate from Packaging Pricing Templates.',answer:['For Packaging vertical questions, use the Packaging Service Family and Pricing Template evidence first. Do not substitute generic product margin guidance for dimensional Packaging pricing.'],approvalRules:['Humans approve commercial pricing changes.'],actions:['Open Packaging Templates']}),
   topicFromContext('setu-guru',{id:'setu-guru',slug:'setu-guru',title:'Setu Guru response policy help',tags:['setu guru','help','packaging'],summary:'Setu Guru should answer Packaging questions from the active page, live organization data and canonical Packaging knowledge before generic guidance.',answer:['Never invent organization rates or policy.','Use Packaging Pricing Templates for current pricing rules, Service Families for buyer-facing structure, Reference Library for standardized names, and live workflow records for quote/design/dispatch status.'],approvalRules:PACKAGING_APPROVAL,actions:['Check blockers']}),
-  topicFromContext('trial',{id:'trial',slug:'trial',title:'Guided Trial help',tags:['trial','packaging'],summary:'Use Guided Trial to validate the Packaging flow before conversion.',answer:['Validate family selection, pricing calculation, quote, accepted order, artwork/proof and dispatch behavior.'],approvalRules:PACKAGING_APPROVAL,actions:['Open Guided Trial']}),
+  topicFromContext('trial', {
+    id: 'trial', slug: 'trial', title: 'Guided trial workspace help',
+    tags: ['trial', 'packaging', 'dimensional pricing', 'Stark Packmate'],
+    summary: 'Use Guided Trial to check the workflow with trial workspace data.',
+    answer: [
+      'Open Guided Trial and follow the milestones for your workspace template.',
+      'In the Packaging converter template, compare the Stark Packmate sample estimate for a 10 × 6 × 4 corrugated carton at 1,000 units with the result shown in the trial. It is a sample, not live pricing or a customer quote.',
+      'Validate product selection, pricing and quote-to-order handoff. Where your trial offers packaging execution, also check artwork, proof and dispatch readiness.',
+    ],
+    approvalRules: PACKAGING_APPROVAL,
+    actions: ['Open Guided Trial'],
+  }),
 ];
 
 function normalize(value:string){return value.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();}

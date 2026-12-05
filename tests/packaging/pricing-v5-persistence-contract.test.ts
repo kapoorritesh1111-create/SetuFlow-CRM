@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { quoteLineGst, STARK_PACKMATE_ID } from '../../src/lib/quotes/stark-label-gst';
+import { customerVolumeSuggestions } from '../../src/lib/packaging-pricing-v5/volume-suggestions';
 
 const schema=fs.readFileSync('supabase/migrations/20260914013000_s52_pkg_v5_schema.sql','utf8');
 const rateOverrides=fs.readFileSync('supabase/migrations/20260914013050_s52_pkg_v5_rate_overrides.sql','utf8');
@@ -307,12 +309,18 @@ test('S52-PKG-V5: manual Spot UV reconciles across Sales review, approval totals
 
 test('S52-PKG-V5: snapshotted GST reconciles from Sales pricing through review, approval and PDF',()=>{
   assert.match(canonicalQuoteBuilder,/function pricingV5TaxTotal/);
-  assert.match(canonicalQuoteBuilder,/pricing_breakdown_json\?\.selling_price\?\.gst/);
+  assert.match(canonicalQuoteBuilder,/quoteLineGst\(item, quote\?\.organization_id\)/);
   assert.match(canonicalQuoteBuilder,/Total incl\. GST/);
   assert.match(approvalQuoteBuilder,/function pricingV5TaxTotal/);
-  assert.match(approvalQuoteBuilder,/pricing_breakdown_json\?\.selling_price\?\.gst/);
+  assert.match(approvalQuoteBuilder,/quoteLineGst\(item, quote\?\.organization_id\)/);
   assert.match(quotePdf,/pricing_breakdown_json, calculation_version/);
-  assert.match(quotePdf,/const v5TaxTotal/);
+  assert.match(quotePdf,/const v5TaxTotal.*quoteLineGst\(line,\s*resolvedOrganizationId\)/);
+  assert.match(quoteReview,/quoteLineGst\(line,quote.organization_id\)/);
+  const base = {line_type:'packaging', calculation_version:5, quantity:500, unit_price:2, input_snapshot_json:{calculation_engine_key:'label_workbook_v5'}};
+  assert.equal(quoteLineGst({...base,pricing_breakdown_json:{selling_price:{gst:112.345}}},STARK_PACKMATE_ID),112.35);
+  assert.equal(quoteLineGst(base,STARK_PACKMATE_ID),180);
+  assert.equal(quoteLineGst(base,'unrelated-org'),0);
+  assert.equal(quoteLineGst({...base,line_type:'service'},STARK_PACKMATE_ID),0);
   assert.match(quotePdf,/taxLabel: v5TaxTotal > 0 \? 'GST'/);
   assert.match(quotePdf,/const total = subtotal \+ taxTotal/);
 });
@@ -372,7 +380,19 @@ test('S52-PKG-V5: Center Seal and 3SS are real quote-builder families with provi
 test('S52-PKG-V5: frame-family quote persistence is separate from SUP size persistence and keeps customer volume suggestions',()=>{
   assert.match(frameActions,/app_save_packaging_v5_frame_quote_line_tx/);
   assert.match(frameActions,/suggested_quantities/);
-  assert.match(frameActions,/QTY_LADDER/);
+  assert.match(frameActions,/for\(const quantity of bandQuantities\(context,result\)\)/);
+  assert.match(frameActions,/customerVolumeSuggestions\(result.quantity,result.selling_price\?\.unit_price,suggestions,3\)/);
+  const candidates = [
+    {quantity:3500,unit_price:6,product_total:21000,price_per_kg:460},
+    {quantity:3000,unit_price:7,product_total:21000},
+    {quantity:800,unit_price:6,product_total:4800},
+    {quantity:4000,unit_price:10,product_total:40000},
+    {quantity:2000,unit_price:8,product_total:16000},
+    {quantity:5000,unit_price:5,product_total:25000},
+  ];
+  const suggested = customerVolumeSuggestions(1000,10,candidates);
+  assert.deepEqual(suggested.map(({quantity,savings_pct})=>[quantity,savings_pct]),[[2000,20],[3000,30],[3500,40]]);
+  assert.equal(suggested[2].price_per_kg,460);
   assert.match(frameMigration,/packaging_size_profile_v5_id=null/);
   assert.match(frameMigration,/calculation_engine_key='frame_formula_v5'/);
   assert.match(quoteReview,/suggested_quantities/);

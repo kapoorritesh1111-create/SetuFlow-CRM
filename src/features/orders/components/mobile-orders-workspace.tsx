@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { SetuIcon } from '@/components/ui/setu-icon';
 import {
@@ -11,6 +11,7 @@ import {
 import type { CatalogOrderOption8S, ProductionOrder8S } from './OrdersProductionWorkspace81DRepair3';
 import { SearchBar, SwipeRow, PullToRefresh, SegmentedControl, StatusPill, PILL_TONE_SOLID_VAR, type PillTone } from '@/features/mobile/components/primitives';
 import { DiscussionButton } from '@/components/chat/discussion-button';
+import { resolveOrderHandoff } from '../lib/order-handoff';
 
 type FilterKey = 'all' | 'ready' | 'blocked' | 'finance' | 'freight';
 
@@ -177,7 +178,12 @@ function OrderActionSheet({ order, catalogOptions, onClose, organizationId, curr
 export function MobileOrdersWorkspace({ orders, catalogOptions, organizationId, currentUserId, currentUserName }: Props) {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedOrder = resolveOrderHandoff(orders, searchParams);
+  const requestedId = requestedOrder ? orderKey(requestedOrder) : null;
+  const [selectedId, setSelectedId] = useState(requestedId);
+  useEffect(() => setSelectedId(requestedId), [requestedId]);
   const ready = orders.filter((order) => !isBlocked(order));
   const blocked = orders.filter(isBlocked);
   const finance = orders.filter(isFinanceReady);
@@ -190,8 +196,6 @@ export function MobileOrdersWorkspace({ orders, catalogOptions, organizationId, 
     return matchesFilter && matchesQuery;
   });
   const filters: Array<{ key: FilterKey; label: string }> = [{ key: 'all', label: 'All' }, { key: 'ready', label: 'Ready' }, { key: 'blocked', label: 'Blocked' }, { key: 'finance', label: 'Finance' }, { key: 'freight', label: 'Freight' }];
-  const router = useRouter();
-  const searchParams = useSearchParams();
   const currentMode = searchParams.get('mode') === 'buyers' ? 'buyer' : searchParams.get('mode') === 'suppliers' ? 'supplier' : 'all';
   function changeMode(next: 'all' | 'buyer' | 'supplier') {
     router.push(`/orders?mode=${next === 'buyer' ? 'buyers' : next === 'supplier' ? 'suppliers' : 'all'}`);
