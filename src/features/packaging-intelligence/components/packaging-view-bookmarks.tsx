@@ -5,10 +5,15 @@ import { Bookmark, Link2, Trash2 } from 'lucide-react';
 import { workspaceFieldSurfaceClass, workspaceInsetClass, workspaceSecondaryButtonClass } from '@/components/ui/workspace-surfaces';
 import { PACKAGING_COMPARISONS, PACKAGING_DATE_PRESETS } from '@/lib/reporting/packaging-dates';
 import { PACKAGING_REPORT_QUERY_KEYS } from '@/lib/reporting/packaging-request';
+import { PACKAGING_KPI_KEYS } from '@/lib/reporting/packaging-kpis';
 
 const allowedRoutes = new Set(['/dashboard', '/dashboard/analytics', '/reports', '/mobile/owner']);
 const presetValues = new Set<string>(PACKAGING_DATE_PRESETS);
 const comparisonValues = new Set<string>(PACKAGING_COMPARISONS);
+const metricValues = new Set<string>(PACKAGING_KPI_KEYS);
+const sectionValues = new Set(['commercial', 'pipeline', 'operations', 'evidence']);
+const evidenceValues = new Set(['inquiries', 'leads', 'quotes']);
+const bookmarkKeys = [...PACKAGING_REPORT_QUERY_KEYS, 'biMetric', 'biSection', 'biEvidence'] as const;
 const localOrigin = 'https://setuflow-bookmarks.invalid';
 const maxSavedViews = 12;
 const maxNameLength = 48;
@@ -21,13 +26,16 @@ function dateValue(value: string): boolean {
   return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
-function allowedValue(key: (typeof PACKAGING_REPORT_QUERY_KEYS)[number], value: string): boolean {
+function allowedValue(key: (typeof bookmarkKeys)[number], value: string): boolean {
   if (key === 'biPeriod') return presetValues.has(value);
   if (key === 'biCompare') return comparisonValues.has(value);
+  if (key === 'biMetric') return metricValues.has(value);
+  if (key === 'biSection') return sectionValues.has(value);
+  if (key === 'biEvidence') return evidenceValues.has(value);
   return dateValue(value);
 }
 
-/** Keep only a canonical same-origin app path and typed reporting date filters. */
+/** Keep only a canonical same-origin app path and typed aggregate report controls. */
 export function sanitizePackagingBookmarkHref(input: string, origin = localOrigin): string | null {
   if (typeof input !== 'string' || input.length === 0 || input.length > 1024 || /[\\\u0000-\u0020\u007f]/.test(input)) return null;
   if (!input.startsWith('/') && !/^https?:\/\//i.test(input)) return null;
@@ -42,12 +50,14 @@ export function sanitizePackagingBookmarkHref(input: string, origin = localOrigi
     return null;
   }
   const params = new URLSearchParams();
-  for (const key of PACKAGING_REPORT_QUERY_KEYS) {
+  for (const key of bookmarkKeys) {
     const values = url.searchParams.getAll(key);
     // Multiple values are ambiguous; never save a different value than was selected.
     if (values.length > 1 || (values[0] && !allowedValue(key, values[0]))) return null;
     if (values[0]) params.set(key, values[0]);
   }
+  if (url.pathname === '/dashboard' || url.pathname === '/mobile/owner') params.delete('biSection');
+  if (params.get('biSection') !== 'evidence') params.delete('biEvidence');
   const query = params.toString();
   return url.pathname + (query ? `?${query}` : '');
 }
@@ -197,7 +207,7 @@ export function PackagingViewBookmarks({ ownerKey, currentHref }: { ownerKey: st
         <Bookmark className="mr-1.5 inline h-4 w-4 text-brand-700" aria-hidden="true" /> Saved on this device
       </summary>
       <div className="space-y-3 pb-3">
-        <p className="text-small text-content-secondary">Save a short label and selected date filters in this browser. Avoid customer or employee names. Links do not include report data or grant access.</p>
+        <p className="text-small text-content-secondary">Save a short label, date filters, and report section in this browser. Avoid customer or employee names. Links do not include report data or grant access.</p>
         {ready ? (
           <>
             <form onSubmit={save} className="flex flex-wrap items-end gap-2">

@@ -1,0 +1,54 @@
+import Link from 'next/link';
+import { Activity, CalendarDays, ChartColumn, GitBranch } from 'lucide-react';
+import { workspacePanelClass } from '@/components/ui/workspace-surfaces';
+import type { loadPackagingReport } from '@/lib/reporting/packaging-kpi-source';
+
+type Report = NonNullable<Awaited<ReturnType<typeof loadPackagingReport>>>;
+const number = new Intl.NumberFormat('en-IN');
+const count = (value?: number | null) => typeof value === 'number' ? number.format(value) : 'Unavailable';
+
+export function PackagingOwnerActions({ report, reportParams }: { report: Report; reportParams: URLSearchParams }) {
+  const path = (section: string) => {
+    const params = new URLSearchParams(reportParams);
+    params.set('biSection', section);
+    return '/reports?' + params.toString() + '#report-detail';
+  };
+  const actions = [
+    { label: 'Meetings awaiting outcome', value: report.meetings?.all.queue.outcomeOverdue, href: '/leads/meetings?view=awaiting' },
+    { label: 'Overdue inbound follow-ups', value: report.followups?.[1]?.overdueNow, href: '/leads/inbound?status=overdue' },
+    { label: 'Open quotations', value: report.commercial?.lifecycle.open, href: path('commercial') },
+  ];
+  const stages = report.pipeline?.snapshot?.openByStage ?? [];
+  const products = report.commercial?.products;
+  return <section aria-label="Owner action view" className="grid gap-4 xl:grid-cols-3">
+    <div className={`${workspacePanelClass} p-4`}>
+      <h2 className="flex items-center gap-2 text-section font-semibold"><Activity aria-hidden="true" className="h-4 w-4 text-brand-700" />Needs attention</h2>
+      <p className="mt-1 text-small text-content-muted">Current queues, independent of the report period.</p>
+      <ul className="mt-2 divide-y divide-line">{actions.map(item => <li key={item.label}>
+        <Link className="flex min-h-11 justify-between gap-2 py-2 text-small font-semibold text-brand-700" href={item.href}>
+          <span>{item.label}</span><span>{count(item.value)}</span>
+        </Link>
+      </li>)}</ul>
+      <Link className="mt-2 inline-flex min-h-11 items-center gap-2 text-small font-semibold text-brand-700" href="/leads/inbound">
+        <CalendarDays aria-hidden="true" className="h-4 w-4" /> Open Inbound Work Center
+      </Link>
+    </div>
+    <div className={`${workspacePanelClass} p-4`}>
+      <h2 className="flex items-center gap-2 text-section font-semibold"><GitBranch aria-hidden="true" className="h-4 w-4 text-brand-700" />Sales pipeline</h2>
+      <p className="mt-1 text-small text-content-muted">Current open opportunities by recorded stage.</p>
+      {stages.length ? <dl className="mt-2 divide-y divide-line">{stages.slice(0, 5).map(stage => <div key={stage.stageId} className="flex justify-between gap-2 py-2 text-small">
+        <dt>{stage.label}</dt><dd className="font-semibold">{count(stage.count)}</dd>
+      </div>)}</dl> : <p className="mt-2 text-small">{report.pipeline?.snapshot ? 'No confirmed open stages.' : 'Pipeline evidence unavailable.'}</p>}
+      <Link className="mt-2 inline-flex min-h-11 items-center text-small font-semibold text-brand-700" href={path('pipeline')}>View full pipeline report</Link>
+    </div>
+    <div className={`${workspacePanelClass} p-4`}>
+      <h2 className="flex items-center gap-2 text-section font-semibold"><ChartColumn aria-hidden="true" className="h-4 w-4 text-brand-700" />Packaging activity</h2>
+      <p className="mt-1 text-small text-content-muted">Selected period. A quotation can cover more than one family.</p>
+      {products && products.status !== 'unavailable' && products.rows.length ? <dl className="mt-2 divide-y divide-line">{products.rows.slice(0, 5).map(family => <div key={family.familyId} className="flex justify-between gap-2 py-2 text-small">
+        <dt>{family.name}</dt><dd className="font-semibold">{count(family.quotedQuotes)}</dd>
+      </div>)}</dl> : <p className="mt-2 text-small">{products?.status === 'available' ? 'No mapped quotation families.' : 'Product evidence unavailable.'}</p>}
+      {products?.status === 'partial' ? <p className="mt-1 text-small text-content-muted">Some quotation lines have incomplete family evidence.</p> : null}
+      <Link className="mt-2 inline-flex min-h-11 items-center text-small font-semibold text-brand-700" href={path('commercial')}>View quotations and products</Link>
+    </div>
+  </section>;
+}

@@ -20,6 +20,7 @@ import {
 } from '@/lib/reporting/packaging-kpis';
 
 type Metrics = Record<PackagingKpiKey, PackagingKpiValue>;
+type WorkspaceLink = { title: string; icon: typeof Inbox; href: string; description: string };
 
 export type PackagingOverviewProps = {
   surface: 'home' | 'analytics' | 'reports';
@@ -29,6 +30,8 @@ export type PackagingOverviewProps = {
   comparisonLabel?: string;
   organizationName?: string;
   periodControls?: ReactNode;
+  reportingTimeZone?: string;
+  reportLibrary?: Array<Omit<WorkspaceLink, 'icon'> & { icon: 'inbound' | 'pipeline' | 'quotes' | 'meetings' | 'team' | 'operations' }>;
   /** Same-workspace export URL; only pass when the server grants export access. */
   exportHref?: string;
   /** Only show a meeting snapshot when loaded through the authorized meeting metric source. */
@@ -59,6 +62,7 @@ const reportLinks = [
   { title: 'Quotations', icon: FileText, href: '/quotes', description: 'Open quotations, quote versions and status.' },
   { title: 'Meetings & follow-ups', icon: CalendarDays, href: '/leads/meetings', description: 'Open customer meetings and review outcomes.' },
 ] as const;
+const reportIcons = { inbound: Inbox, pipeline: GitBranch, quotes: FileText, meetings: CalendarDays, team: UsersRound, operations: Activity } as const;
 
 const int = new Intl.NumberFormat('en-IN');
 const percentage = new Intl.NumberFormat('en-IN', { style: 'percent', maximumFractionDigits: 1 });
@@ -117,7 +121,7 @@ function SectionHeading({ title, icon: Icon }: { title: string; icon: typeof Inb
 
 function OperationalLink({
   title, icon: Icon, href, description,
-}: (typeof reportLinks)[number]) {
+}: WorkspaceLink) {
   return (
     <Link href={href} className={`${workspaceActionClass} ${interactive} flex min-h-12 min-w-0 items-start gap-3 p-3.5`}>
       <span className="shrink-0 rounded-ctl bg-info-bg p-2.5 text-info-fg"><Icon className="h-4 w-4" aria-hidden="true" /></span>
@@ -207,12 +211,12 @@ function PeriodComparison({
   );
 }
 
-function WorkflowLinks({ heading }: { heading: string }) {
+function WorkflowLinks({ heading, links = reportLinks }: { heading: string; links?: readonly WorkspaceLink[] }) {
   return (
     <div className={`${workspacePanelClass} p-5`}>
       <SectionHeading title={heading} icon={ChartColumn} />
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {reportLinks.map(link => <OperationalLink key={link.href} {...link} />)}
+        {links.map(link => <OperationalLink key={link.href} {...link} />)}
       </div>
     </div>
   );
@@ -241,7 +245,7 @@ function MeetingSummary({ meetings }: Pick<PackagingOverviewProps, 'meetings'>) 
 
 /** Presentation only. The existing workspace routes own membership, entitlements, dates and data. */
 export function PackagingOverview({
-  surface, current, comparison, periodLabel, comparisonLabel, organizationName, periodControls, exportHref, meetings,
+  surface, current, comparison, periodLabel, comparisonLabel, organizationName, periodControls, exportHref, meetings, reportingTimeZone, reportLibrary,
 }: PackagingOverviewProps) {
   const { eyebrow, title, subtitle, icon: ScreenIcon } = screenContent[surface];
   const primaryMetrics = surface === 'reports' ? [...inboundMetrics, 'quotesCreated' as const] : headlineMetrics;
@@ -266,7 +270,7 @@ export function PackagingOverview({
           </div>
           <p className="flex items-start gap-1.5 text-small font-medium text-content-secondary">
             <CalendarDays className="mt-0.5 h-4 w-4 shrink-0 text-brand-700" aria-hidden="true" />
-            <span>{periodLabel}{comparison && comparisonLabel ? ` vs. ${comparisonLabel}` : ''}</span>
+            <span>{periodLabel}{comparison && comparisonLabel ? ` vs. ${comparisonLabel}` : ''}{reportingTimeZone ? ` · ${reportingTimeZone}` : ''}</span>
           </p>
         </div>
       </header>
@@ -293,7 +297,7 @@ export function PackagingOverview({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-          <div className="xl:col-span-2"><WorkflowLinks heading="Report workspaces" /></div>
+          <div className="xl:col-span-2"><WorkflowLinks heading={reportLibrary ? "Report library" : "Report workspaces"} links={reportLibrary?.map(item => ({ ...item, icon: reportIcons[item.icon] }))} /></div>
           <InboundSummary current={current} quickView />
         </div>
       )}

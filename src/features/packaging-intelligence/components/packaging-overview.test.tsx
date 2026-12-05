@@ -52,6 +52,18 @@ test('Reports only links to existing source workflows and does not promise an ex
   assert.doesNotMatch(html, /Export CSV|Schedule report|Custom report builder|<button/);
 });
 
+test('Report library displays server-authorized report links and the reporting timezone', () => {
+  const html = renderToStaticMarkup(createElement(PackagingOverview, {
+    surface: 'reports', current: fixture, periodLabel: 'June 1–7', reportingTimeZone: 'Asia/Kolkata',
+    reportLibrary: [{ title: 'CRM & pipeline', description: 'Recorded stages', icon: 'pipeline',
+      href: '/reports?biSection=pipeline&biPeriod=last_week#report-detail' }],
+  }));
+  assert.match(html, /Report library/);
+  assert.match(html, /June 1–7 · Asia\/Kolkata/);
+  assert.match(html, /href="\/reports\?biSection=pipeline&amp;biPeriod=last_week#report-detail"/);
+  assert.doesNotMatch(html, /Trade events|Schedule report|Custom report builder/);
+});
+
 test('Export CSV requires a server-supplied link and only appears on Analytics and Reports', () => {
   const href = '/api/reports/packaging/export?range=rolling_28';
   for (const surface of ['analytics', 'reports'] as const) {

@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 
 import { PendingSubmitButton } from '@/features/integrations/interakt/components/pending-submit-button';
 import { completeInboundFollowUp, createOrRescheduleInboundFollowUp } from '@/features/integrations/interakt/review-actions';
-import { StarkMeetingPanel } from '@/features/sales-meetings/StarkMeetingPanel';
+import Link from 'next/link';
 
 type FollowUp = { id: string; scheduledAt: string; notes?: string | null } | null;
 
@@ -29,17 +29,11 @@ export function InboundFollowUpCard({
   customerName,
   canWork,
   followUp,
-  customerEmail,
-  companyName,
-  customerPhone,
 }: {
   rowId: string;
   customerName: string;
   canWork: boolean;
   followUp: FollowUp;
-  customerEmail?: string | null;
-  companyName?: string | null;
-  customerPhone?: string | null;
 }) {
   const [localWhen, setLocalWhen] = useState(() => initialLocal(followUp));
   const [followUpType, setFollowUpType] = useState<'call'|'whatsapp'|'email'|'meeting'>('call');
@@ -115,6 +109,9 @@ export function InboundFollowUpCard({
       <textarea name="notes" rows={2} placeholder={`Notes for follow-up with ${customerName}`} className="w-full rounded-xl border border-amber-200 bg-white px-3 py-2 text-xs text-slate-800" />
       <p className="text-[9px] leading-4 text-amber-800">Setu Flow will remind you about 15 minutes before the scheduled time and keep overdue follow-ups visible until completed.</p>
       <PendingSubmitButton disabled={!canWork || !scheduledAt} idleLabel={followUp ? 'Reschedule follow-up' : 'Set follow-up'} pendingLabel="Saving follow-up…" className="w-full rounded-xl bg-amber-600 px-3 py-2.5 text-xs font-black text-white" />
-    </form> : <div className="mt-4"><StarkMeetingPanel entityType="inbound_lead" entityId={rowId} customerName={customerName} customerEmail={customerEmail} customerPhone={customerPhone} companyName={companyName || customerName} canWork={canWork} compact /></div>}
+    </form> : <div className="mt-4 space-y-2">
+      <p className="text-xs text-slate-600">Schedule the meeting or record its outcome in CRM. Opening CRM does not create a lead or send a message.</p>
+      {canWork ? <Link prefetch={false} href={'/leads/meetings?inbound=' + encodeURIComponent(rowId)} className="inline-flex min-h-11 items-center rounded-xl bg-violet-700 px-3 text-xs font-bold text-white">Arrange meeting in CRM</Link> : null}
+    </div>}
   </section></div>, document.body);
 }

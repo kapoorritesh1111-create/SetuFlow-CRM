@@ -1,6 +1,12 @@
 import { PACKAGING_COMPARISONS, PACKAGING_DATE_PRESETS, resolvePackagingDateRange, type PackagingComparison, type PackagingDatePreset } from './packaging-dates';
 
 export const PACKAGING_REPORT_QUERY_KEYS = ['biPeriod', 'biCompare', 'biStart', 'biEnd', 'biPriorStart', 'biPriorEnd'] as const;
+export const PACKAGING_EXPORT_DETAILS = ['commercial', 'pipeline', 'operations'] as const;
+export type PackagingExportDetail = (typeof PACKAGING_EXPORT_DETAILS)[number];
+
+export function packagingExportDetail(value: string | null | undefined): PackagingExportDetail | null {
+  return PACKAGING_EXPORT_DETAILS.find(item => item === value) ?? null;
+}
 
 export type PackagingReportSearch = Record<string, string | string[] | undefined>;
 export type PackagingReportPeriodConfig = { timeZone: string; fiscalYearStartMonth?: number };

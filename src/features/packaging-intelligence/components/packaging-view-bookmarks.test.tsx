@@ -30,6 +30,18 @@ test('valid date controls are canonicalized and arbitrary queries or fragments a
   ]) assert.equal(sanitizePackagingBookmarkHref(path, app), null, path);
 });
 
+test('bookmarks retain approved sections and evidence kinds but never persist a source record or page offset', () => {
+  assert.equal(sanitizePackagingBookmarkHref('/reports?biPeriod=last_month&biSection=commercial', app),
+    '/reports?biPeriod=last_month&biSection=commercial');
+  assert.equal(sanitizePackagingBookmarkHref('/reports?biSection=evidence&biEvidence=quotes&biEvidencePage=4&record=123', app),
+    '/reports?biSection=evidence&biEvidence=quotes');
+  assert.equal(sanitizePackagingBookmarkHref('/dashboard?biSection=evidence&biEvidence=quotes&biMetric=quotesCreated', app),
+    '/dashboard?biMetric=quotesCreated');
+  assert.equal(sanitizePackagingBookmarkHref('/reports?biSection=pipeline&biEvidence=quotes', app), '/reports?biSection=pipeline');
+  assert.equal(sanitizePackagingBookmarkHref('/reports?biSection=evidence&biEvidence=employee', app), null);
+  assert.equal(sanitizePackagingBookmarkHref('/reports?biSection=commercial&biSection=operations', app), null);
+});
+
 test('storage sanitizes locally read records, deduplicates safe names and enforces a cap', () => {
   const safe = { name: '  Weekly   review  ', href: report };
   const invalid = [

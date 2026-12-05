@@ -1,11 +1,13 @@
 /** Small, dependency-free, aggregate-only exports for the packaging report. */
 import { PACKAGING_KPI_KEYS, PACKAGING_KPI_LABELS, type PackagingKpiKey, type PackagingKpiValue } from './packaging-kpis';
+import type { PackagingExportDetails } from './packaging-detail-export';
 
 export type PackagingAggregateExport = {
   current: Record<PackagingKpiKey, PackagingKpiValue>;
   comparison: Record<PackagingKpiKey, PackagingKpiValue> | null;
   periodLabel: string;
   comparisonLabel: string | null;
+  detail?: PackagingExportDetails;
 };
 
 function numeric(value: PackagingKpiValue | undefined): number | null {
@@ -19,6 +21,9 @@ function rows(opts: PackagingAggregateExport): Array<Array<string | number | nul
       PACKAGING_KPI_LABELS[key], opts.periodLabel, numeric(opts.current[key]), opts.current[key].status,
       opts.comparisonLabel, numeric(opts.comparison?.[key]), opts.comparison?.[key].status ?? null,
     ]),
+    ...(opts.detail?.rows.map(row => [
+      opts.detail!.title + ': ' + row.label, opts.periodLabel, row.value, row.status ?? 'available', null, null, null,
+    ]) ?? []),
   ];
 }
 function xml(s: string) {
@@ -101,12 +106,32 @@ export function packagingKpiPdf(opts: PackagingAggregateExport): Uint8Array {
   }
   stream += text(45, 391, 10, 'Unavailable means the source could not be verified, not zero.');
   stream += text(45, 373, 10, 'Counts use individual event dates and may represent different groups of records.');
+  const streams = [stream];
+  if (opts.detail) {
+    const perPage = 23;
+    for (let offset = 0; offset < opts.detail.rows.length; offset += perPage) {
+      let details = '0.06 0.17 0.26 rg\n';
+      details += text(45, 752, 20, opts.detail.title);
+      details += text(45, 723, 11, 'Reporting period: ' + opts.periodLabel);
+      details += text(45, 700, 10, 'Current detail only. Snapshot measures are identified in their labels.');
+      details += text(45, 671, 11, 'Metric') + text(375, 671, 11, 'Value') + text(480, 671, 11, 'Status');
+      opts.detail.rows.slice(offset, offset + perPage).forEach((row, index) => {
+        const y = 647 - index * 24;
+        const label = row.label.length <= 64 ? row.label : row.label.slice(0, 61) + '...';
+        details += text(45, y, 9, label) + text(375, y, 9, String(row.value ?? '–')) +
+          text(480, y, 9, (row.status ?? 'available').replaceAll('_', ' '));
+      });
+      streams.push(details);
+    }
+  }
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
-    `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}endstream`,
+    `<< /Type /Pages /Kids [${streams.map((_, n) => (4 + 2 * n) + ' 0 R').join(' ')}] /Count ${streams.length} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ...streams.flatMap((page, n) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${5 + n * 2} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+      `<< /Length ${Buffer.byteLength(page)} >>\nstream\n${page}endstream`,
+    ]),
   ];
   let pdf = '%PDF-1.4\n';
   const offsets = objects.map((obj, i) => {

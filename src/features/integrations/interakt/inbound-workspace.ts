@@ -4,10 +4,16 @@ import { assessInteraktContact } from '@/features/integrations/interakt/qualific
 import type { InteraktInquiryEvidence, NormalizedInteraktContact } from '@/features/integrations/interakt/types';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { requireWorkspace } from '@/lib/workspace/auth';
+import { createClient } from '@/lib/supabase/server';
+import { classifyInboundAction, type InboundActionMessage } from './actionable-queue';
+import { readPackagingKpiPages } from '@/lib/reporting/packaging-kpis';
 
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const STARK_PACKMATE_SLUG = 'starkpackmate';
 const MANAGEMENT_ROLES = new Set(['owner', 'admin', 'manager']);
+const ACTIVE_EXCLUSIONS = '(qualified,duplicate,existing_customer,not_relevant,ignored)';
+const SUPPORTED_PROVIDERS = ['interakt', 'indiamart'];
+const inboundId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 type WorkspaceAccess = Awaited<ReturnType<typeof requireWorkspace>>;
 type StarkWorkspace = WorkspaceAccess & {
@@ -38,6 +44,14 @@ async function requireStark(): Promise<StarkWorkspace> {
   const isStark = organization?.id === STARK_PACKMATE_ORG_ID || String(organization?.slug ?? '').toLowerCase() === STARK_PACKMATE_SLUG;
   if (!isStark || !user || !organization || !workspace.membership) throw new Error('This inbound lead workspace is restricted to Stark Packmate.');
   return { ...workspace, organization, user } as StarkWorkspace;
+}
+
+function inboundAssignmentScope(workspace: StarkWorkspace): string | null {
+  const roles = workspace.currentRoles.map(role => String(role).toLowerCase());
+  const canSeeTeam = Boolean(workspace.canAccessAdmin) || roles.some(role => MANAGEMENT_ROLES.has(role));
+  if (canSeeTeam) return null;
+  if (roles.includes('sales') || roles.includes('field_sales')) return workspace.user.id;
+  throw new Error('Sales, Field Sales, Manager, Admin or Owner permission is required.');
 }
 
 function tagsFrom(value: unknown) {
@@ -135,12 +149,8 @@ const readInboundRpcCached = unstable_cache(
 export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
   const workspace = await requireStark();
   const organizationId = workspace.organization.id;
-  const roles = workspace.currentRoles.map((role) => String(role).toLowerCase());
-  const canSeeAll = Boolean(workspace.canAccessAdmin) || roles.some((role) => MANAGEMENT_ROLES.has(role));
-  const isSales = roles.includes('sales') || roles.includes('field_sales');
-  if (!canSeeAll && !isSales) throw new Error('Sales, Field Sales, Manager, Admin or Owner permission is required.');
-
-  const scopedUserId = canSeeAll ? null : workspace.user.id;
+  const scopedUserId = inboundAssignmentScope(workspace);
+  const canSeeAll = scopedUserId === null;
   const pageSize = Math.max(10, Math.min(Number(input.pageSize ?? 15), 50));
   const page = Math.max(1, Number(input.page ?? 1));
   const q = safeSearch(input.q);
@@ -164,12 +174,15 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
   const payloadRows = payload.rows ?? [];
   const priorConversationIds = new Set<string>();
   const latestNoteByIntake = new Map<string, any>();
+  const actionEvidence = new Map<string, InboundActionMessage[]>();
+  let actionCoverage: 'complete' | 'unavailable' = 'unavailable';
+  const asOf = new Date().toISOString();
 
   if (payloadRows.length) {
     const db: any = createAdminSupabaseClient();
     const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const ids = payloadRows.map((row: any) => row.id);
-    const [priorResult, noteResult] = await Promise.all([
+    const [priorResult, noteResult, classifiedEvidence] = await Promise.all([
       db.from('lead_intake_messages')
         .select('intake_id,sent_at,received_at,created_at')
         .eq('organization_id', organizationId)
@@ -185,7 +198,25 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
         .order('sent_at', { ascending: false, nullsFirst: false })
         .order('created_at', { ascending: false })
         .limit(1000),
+      readPackagingKpiPages<InboundActionMessage>(async after => {
+        let messages = db.from('lead_intake_messages')
+          .select('id,organization_id,intake_id,provider,event_type,direction,actor_type,message_type,status,received_at,sent_at,updated_at,external_message_id,callback_data')
+          .eq('organization_id', organizationId).in('intake_id', ids).in('direction', ['inbound','outbound'])
+          .order('id', { ascending: true }).limit(400);
+        if (after) messages = messages.gt('id', after);
+        const { data, error } = await messages;
+        if (error || !Array.isArray(data)) throw new Error('Inbound action evidence unavailable');
+        return data;
+      }, { size: 400, maxPages: 5 }).catch(() => null),
     ]);
+    if (classifiedEvidence) {
+      actionCoverage = 'complete';
+      for (const msg of classifiedEvidence) {
+        const group = actionEvidence.get(msg.intake_id) ?? [];
+        group.push(msg);
+        actionEvidence.set(msg.intake_id, group);
+      }
+    }
     const { data: priorMessages, error: priorError } = priorResult;
     const { data: noteMessages, error: noteError } = noteResult;
 
@@ -218,6 +249,14 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
       missing_fields: assessment.leadBlockers,
       lead_blockers: assessment.leadBlockers,
       later_enrichment: assessment.laterEnrichment,
+      next_action: classifyInboundAction({
+        nowUtc: asOf,
+        organizationId,
+        intake: row,
+        messages: actionEvidence.get(String(row.id)) ?? [],
+        coverage: actionCoverage,
+        followUp: row.follow_up_id ? { status: row.follow_up_status, scheduled_at: row.follow_up_scheduled_at } : null,
+      }),
     };
   });
 
@@ -234,4 +273,66 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
       browsingHidden: Number(stats.browsingHidden ?? 0),
     },
   };
+}
+
+/** Look up one active inquiry independently of list filters. Keep the session's row access in effect. */
+export async function readExactActiveInboundInquiry(rawId: string) {
+  const id = clean(rawId);
+  if (!inboundId.test(id)) return null;
+  const workspace = await requireStark();
+  const assignedUserId = inboundAssignmentScope(workspace);
+  const db = await createClient();
+  let query = db.from('lead_intake_staging')
+    .select('*')
+    .eq('organization_id', workspace.organization.id)
+    .eq('id', id)
+    .in('source_provider', SUPPORTED_PROVIDERS)
+    .eq('sales_queue_suppressed', false)
+    .is('bad_inquiry_at', null)
+    .not('intake_status', 'in', ACTIVE_EXCLUSIONS);
+  if (assignedUserId) query = query.eq('setu_assigned_user_id', assignedUserId);
+  const { data, error } = await query.maybeSingle();
+  // The staging table is not in the generated client schema.
+  const row = data as (Record<string, unknown> & {
+    id: string;
+    qualification_score?: number | null;
+    person_name?: string | null;
+    contact_name?: string | null;
+    company_name?: string | null;
+    email?: string | null;
+    full_phone_number?: string | null;
+  }) | null;
+  if (error || !row || row.id !== id.toLowerCase()) return null;
+  const assessment = assessInteraktContact(contactFromRow(row), new Date(), evidenceFromRow(row));
+  const provider = providerLabel(row.source_provider);
+  const assignee = clean(row.setu_assigned_name || row.setu_assigned_email) || 'Unassigned';
+  return {
+    ...row,
+    computed_score: row.qualification_score ?? assessment.score,
+    computed_band: assessment.bandLabel,
+    computed_source: `${provider} · ${assessment.source.label} · Assigned to ${assignee}`,
+    lead_blockers: assessment.leadBlockers,
+    later_enrichment: assessment.laterEnrichment,
+  };
+}
+
+/** Converted records are available only as history, never as actionable queue records. */
+export async function readLinkedInboundHistory(rawId: string) {
+  const id = clean(rawId).toLowerCase();
+  if (!inboundId.test(id)) return null;
+  const workspace = await requireStark();
+  const assignedUserId = inboundAssignmentScope(workspace);
+  const db = await createClient();
+  let query = db.from('lead_intake_staging').select('id,qualified_lead_id,person_name,contact_name')
+    .eq('organization_id', workspace.organization.id).eq('id', id)
+    .in('source_provider', SUPPORTED_PROVIDERS).eq('intake_status', 'qualified').not('qualified_lead_id', 'is', null);
+  if (assignedUserId) query = query.eq('setu_assigned_user_id', assignedUserId);
+  const { data, error } = await query.maybeSingle();
+  const row = data as { id: string; qualified_lead_id: string; person_name: string | null; contact_name: string | null } | null;
+  if (error || row?.id !== id || !inboundId.test(row.qualified_lead_id)) return null;
+  const linked = await db.from('leads').select('id')
+    .eq('organization_id', workspace.organization.id).eq('id', row.qualified_lead_id).maybeSingle();
+  const visible = linked.data as { id: string } | null;
+  return { id: row.id, customerName: row.person_name || row.contact_name || 'Customer',
+    leadId: !linked.error && visible?.id === row.qualified_lead_id ? visible.id : null };
 }

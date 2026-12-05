@@ -33,7 +33,7 @@ function messageTimestamp(message: any) {
   return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
-export async function readSharedInboundConversation(intakeId: string) {
+export async function readSharedInboundConversation(intakeId: string, options?: { exactIntakeOnly?: boolean }) {
   const workspace = await requireWorkspace();
   const organization = workspace.organization;
   const isStark = organization?.id === STARK_PACKMATE_ORG_ID || String(organization?.slug ?? '').toLowerCase() === STARK_PACKMATE_SLUG;
@@ -54,7 +54,7 @@ export async function readSharedInboundConversation(intakeId: string) {
 
   const selectedPhone = normalizedPhone(selected);
   let relatedRows: any[] = [selected];
-  if (selectedPhone) {
+  if (selectedPhone && !options?.exactIntakeOnly) {
     const { data } = await db
       .from('lead_intake_staging')
       .select('id,source_provider,full_phone_number,phone_number,person_name,contact_name,first_inquiry_at,source_created_at,traits')

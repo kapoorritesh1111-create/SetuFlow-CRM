@@ -12,6 +12,7 @@ const SUPPORTED_PROVIDERS = ['interakt', 'indiamart'];
 const INBOUND_PATH = '/leads/inbound';
 const WRITE_ROLES = new Set(['owner', 'admin', 'manager', 'sales', 'field_sales']);
 const MANAGER_ROLES = new Set(['owner', 'admin', 'manager']);
+const CALL_OUTCOMES = new Set(['Connected', 'No answer', 'Call back requested', 'Wrong number']);
 
 function clean(value: unknown) {
   return String(value ?? '').trim();
@@ -34,18 +35,13 @@ export async function logStarkInteraktCall(formData: FormData): Promise<void> {
   if (!db) throw new Error('Database admin client unavailable.');
 
   const rowId = clean(formData.get('rowId'));
-  const disposition = clean(formData.get('disposition')) || 'Called';
+  const disposition = clean(formData.get('disposition'));
   const duration = clean(formData.get('duration'));
   const notes = clean(formData.get('notes'));
   if (!rowId) throw new Error('Inbound inquiry is required.');
-
-  const { data: intake, error: intakeError } = await db.from('lead_intake_staging')
-    .select('id, full_phone_number, source_provider')
-    .eq('id', rowId)
-    .eq('organization_id', organization.id)
-    .in('source_provider', SUPPORTED_PROVIDERS)
-    .maybeSingle();
-  if (intakeError || !intake?.id) throw new Error('Inbound inquiry not found.');
+  if (!CALL_OUTCOMES.has(disposition)) throw new Error('Choose a recorded call outcome.');
+  if (duration.length > 80 || notes.length > 2000) throw new Error('Call notes or duration exceed the allowed length.');
+  const intake = await requireOwnedInboundRow(db, organization.id, user.id, workspace, rowId);
 
   const now = new Date().toISOString();
   const summary = [disposition, duration ? `Duration: ${duration}` : null, notes || null].filter(Boolean).join('\n');
@@ -67,7 +63,6 @@ export async function logStarkInteraktCall(formData: FormData): Promise<void> {
       disposition,
       duration: duration || null,
       notes: notes || null,
-      phone: intake.full_phone_number ?? null,
       actor_user_id: user.id,
       source_provider: provider,
     },
