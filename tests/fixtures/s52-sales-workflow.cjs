@@ -11,7 +11,7 @@ const base = 'http://127.0.0.1:54321';
 for (const k of Object.keys(process.env)) if (/^(?:RESEND|MAILTRAP|SMTP|WEB_PUSH|VAPID|INTERAKT|INDIAMART|SUPABASE|NEXT_PUBLIC_SUPABASE|SETU_NOTIFICATION)/.test(k)) delete process.env[k];
 Object.assign(process.env, {NEXT_PUBLIC_SUPABASE_URL:base,NEXT_PUBLIC_SUPABASE_ANON_KEY:'local-fictional-anon',SUPABASE_SERVICE_ROLE_KEY:'local-fictional-service',NODE_ENV:'test'});
 const org='b97913cb-3b95-4247-8ced-ffdc0d392d2a', sale='00000000-0000-4000-8000-000000000001', peer='00000000-0000-4000-8000-000000000002', support='00000000-0000-4000-8000-000000000003';
-const ids={ownedSpare:'00000000-0000-4000-8000-000000000110',own:'00000000-0000-4000-8000-000000000101',peer:'00000000-0000-4000-8000-000000000102',duplicate:'00000000-0000-4000-8000-000000000103',support:'00000000-0000-4000-8000-000000000104'};
+const ids={ownedSpare:'00000000-0000-4000-8000-000000000110',own:'00000000-0000-4000-8000-000000000101',peer:'00000000-0000-4000-8000-000000000102',duplicate:'00000000-0000-4000-8000-000000000103',support:'00000000-0000-4000-8000-000000000104',notice:'00000000-0000-4000-8000-000000000105',unassigned:'00000000-0000-4000-8000-000000000106'};
 process.env.SETU_PACKAGING_BI_ORGANIZATIONS=org;
 process.env.SETU_PACKAGING_BI_REPORTING_CONFIG=JSON.stringify({[org]:{timeZone:'Asia/Kolkata',fiscalYearStartMonth:4}});
 const future = days=>new Date(Date.now()+days*86400000).toISOString();
@@ -26,18 +26,18 @@ Module._load = function(request,...args){return request==='server-only'?{}:origi
 const users=Object.fromEntries([[sale,'sales-local'],[peer,'peer-local'],[support,'support']].map(([id,name])=>[`${name}@qa.invalid`,{id,email:`${name}@qa.invalid`,aud:'authenticated',role:'authenticated',app_metadata:{provider:'email'},user_metadata:{active_organization_id:org},created_at:future(-1)}]));
 const roles=[{id:'sales-role',name:'sales'}];
 const peers=[sale,peer,support];
-const assigned=[sale,sale,peer,peer,support];
-const intake=Object.values(ids).map((id,i)=>({id,organization_id:org,source_provider:'indiamart',external_contact_id:'qa-'+i,person_name:'Synthetic buyer '+i,company_name:'Synthetic Packaging QA '+i,email:id===ids.duplicate?'duplicate@qa.invalid':null,packaging_type:'Pouch',pouch_type:'Stand-Up',quantity_text:'5000',setu_assigned_user_id:assigned[i],setu_assigned_name:'Fixture sales '+i,traits:{query_product_name:'Stand-Up Pouch',query_message:'Synthetic buyer inquiry requiring quotation.'},raw_payload:{},intake_status:'new',first_inquiry_at:future(-0.02),last_inbound_at:future(-0.01),created_at:future(-0.02)}));
+const assigned=[sale,sale,peer,peer,peer,peer,null];
+const intake=Object.values(ids).map((id,i)=>({id,organization_id:org,source_provider:[ids.support,ids.notice,ids.unassigned].includes(id)?'interakt':'indiamart',external_contact_id:'qa-'+i,person_name:'Synthetic buyer '+i,company_name:'Synthetic Packaging QA '+i,email:id===ids.duplicate?'duplicate@qa.invalid':null,packaging_type:'Pouch',pouch_type:'Stand-Up',quantity_text:'5000',setu_assigned_user_id:assigned[i],setu_assigned_name:'Fixture sales '+i,traits:{query_product_name:'Stand-Up Pouch',query_message:'Synthetic buyer inquiry requiring quotation.'},raw_payload:{},intake_status:'new',first_inquiry_at:future(-0.02),last_inbound_at:future(-0.01),created_at:future(-0.02)}));
 const duplicateLead='00000000-0000-4000-8000-000000000500';
 const rows = {
  profiles:Object.values(users).map(u=>({id:u.id,email:u.email,full_name:u.email})),
- organization_members:peers.map((id,i)=>({id:'sales-membership-'+i,user_id:id,is_active:true,organization_id:org,updated_at:future(-1)})),
+ organization_members:peers.map((id,i)=>({id:'sales-membership-'+i,user_id:id,is_active:true,is_internal_support:id===support,organization_id:org,updated_at:future(-1)})),
  organizations:[{id:org,slug:'starkpackmate',name:'Synthetic Packaging QA'}], roles,
- user_roles:peers.map((_,i)=>({organization_member_id:'sales-membership-'+i,role_id:'sales-role',roles:{name:'sales'}})),
+ user_roles:peers.map((_,i)=>({organization_member_id:'sales-membership-'+i,role_id:'sales-role',roles:{name:i===2?'owner':'sales'}})),
  org_module_grants:[{organization_id:org,module_key:'analytics',enabled:true},{organization_id:org,module_key:'full_crm',enabled:true}],
  client_entitlement_profiles:[{organization_id:org,allow_exports:true,vertical_key:'packaging'}],
  lead_intake_staging:intake,
- lead_intake_inquiries:intake.map(x=>({id:randomUUID(),organization_id:org,intake_id:x.id,provider:'indiamart',started_at:x.first_inquiry_at,ended_at:null,status:'new'})),
+ lead_intake_inquiries:intake.map(x=>({id:randomUUID(),organization_id:org,intake_id:x.id,provider:x.source_provider,started_at:x.first_inquiry_at,ended_at:null,status:'new'})),
  leads:[{id:duplicateLead,organization_id:org,owner_user_id:peer,created_by:peer,email:'duplicate@qa.invalid'}],
  pipelines:[{id:'sales-pipe',organization_id:org,lead_type:'buyer',is_default:true,pipeline_stages:[{id:'sales-stage',name:'New',sort_order:1}]}],
 };
@@ -200,10 +200,31 @@ const check=async ()=>{
  assert.match(accessCheck,/assignmentChanged=1/);
 
  const supportLogin=await signIn('support@qa.invalid');assert.ifError(supportLogin.error);assert.equal(supportLogin.data.user.id,support);
- await intakeActions.addStarkInboundQuickNote(mkform({rowId:ids.support,note:'Assigned Support workflow kept'}));
- await assert.rejects(intakeActions.createStarkInteraktLeadOverride(mkform({rowId:ids.support})),/Support accounts cannot own converted leads/);
+ const supportIntake=intake.find(row=>row.id===ids.support);
+ const supportNote='Support note on a Sales-owned inquiry';
+ await intakeActions.addStarkInboundQuickNote(mkform({rowId:ids.support,note:supportNote}));
+ await intakeActions.setStarkInboundReview(mkform({rowId:ids.support,reason:'Support review without reassignment'}));
+ await intakeActions.clearStarkInboundReview(mkform({rowId:ids.support}));
+ await assert.rejects(intakeActions.createStarkInteraktLeadOverride(mkform({rowId:ids.unassigned})),/Assign this inbound inquiry to an active Sales or Field Sales user/);
+ // A legacy assignment must not confer ownership; the normal fixture stays Sales-owned.
+ const unrouted=intake.find(row=>row.id===ids.unassigned);
+ unrouted.setu_assigned_user_id=support;
+ await assert.rejects(intakeActions.createStarkInteraktLeadOverride(mkform({rowId:ids.unassigned})),/Support accounts cannot own converted leads/);
+ assert.equal(unrouted.qualified_lead_id,undefined);
+ unrouted.setu_assigned_user_id=null;
+ const supportResult=await redirectTo(()=>intakeActions.createStarkInteraktLeadOverride(mkform({rowId:ids.support})));
+ const supportLead=rows.leads.find(row=>row.id===supportIntake.qualified_lead_id);
+ assert.equal(supportResult,`/leads/${supportLead.id}?source=inbound-qualified`);
+ assert.equal(supportLead.owner_user_id,peer);
+ assert.equal(supportLead.created_by,support);
+ assert.equal(supportIntake.setu_assigned_user_id,peer);
+ assert.equal(supportIntake.qualified_by,support);
+ assert.ok(rows.lead_activities.some(x=>x.lead_id===supportLead.id&&x.actor_user_id===support&&x.message===supportNote));
+ assert.ok(rows.lead_intake_inquiries.some(x=>x.intake_id===ids.support&&x.qualified_by===support));
+ assert.equal(await redirectTo(()=>intakeActions.createStarkInteraktLeadOverride(mkform({rowId:ids.support}))),`/leads/${supportLead.id}`);
+ assert.equal(rows.leads.filter(x=>x.industry_metadata?.intake_id===ids.support).length,1);
  assert.ifError((await signIn('sales-local@qa.invalid')).error);
- console.log('PASS normal other-owner conversion denial; assigned Support can take notes and still cannot own converted leads.');
+ console.log('PASS Support acts under its workspace role; conversion and notes attributed to Support, Sales ownership preserved, unassigned or legacy Support ownership blocked.');
 
  await assert.rejects(intakeActions.addStarkInboundQuickNote(mkform({rowId:ids.peer,note:'Fixture authorization expectation'})),/not assigned to you/);
  assert.ok(!rows.lead_intake_messages.some(x=>x.intake_id===ids.peer&&x.event_type==='internal_note'));
@@ -248,14 +269,14 @@ const check=async ()=>{
  rows.user_roles[0].roles.name='sales';
  await intakeActions.setStarkInboundReview(mkform({rowId:ids.duplicate,reason:'Converted should reject'})).then(()=>assert.fail('Converted appeared in review'),e=>assert.match(String(e),/does not accept/));
  await intakeActions.setStarkInboundReview(mkform({rowId:ids.peer,reason:'Must not change another owner'})).then(()=>assert.fail('Other owner marked'),e=>assert.match(String(e),/not assigned/));
- await intakeActions.setStarkInboundReview(mkform({rowId:ids.support,reason:'Wrong assignment'})).then(()=>assert.fail('Other owner marked'),e=>assert.match(String(e),/not assigned/));
+ await intakeActions.setStarkInboundReview(mkform({rowId:ids.notice,reason:'Wrong assignment'})).then(()=>assert.fail('Other owner marked'),e=>assert.match(String(e),/not assigned/));
  console.log('PASS Sales may hide its own inquiry; Manager, Admin and Owner keep operational note access.');
 
- const fixture = intake.find(row => row.id === ids.support);
+ const fixture = intake.find(row => row.id === ids.notice);
  Object.assign(fixture, {contact_name:'TEST | Sprint 52 Support QA 01', company_name:null, external_contact_id:'s52-test-20261205-support-01'});
  rows.user_roles[0].roles.name = 'owner';
  const testMeeting = {
-   entityType:'inbound_lead', entityId:ids.support, bookingType:'scheduled', startsAt:future(2),
+   entityType:'inbound_lead', entityId:ids.notice, bookingType:'scheduled', startsAt:future(2),
    purpose:'Workflow validation', companyName:'Caller-supplied label', inviteCustomer:true,
    customerEmail:'unused-customer@qa.invalid', attendeeEmails:['unused-attendee@qa.invalid'],
  };
@@ -277,8 +298,8 @@ const check=async ()=>{
  assert.equal(rows.calendar_reminders.length,counts.calendar_reminders);
  assert.equal(rows.calendar_attendees.length,counts.calendar_attendees);
  assert.equal(rows.notifications.length,counts.notifications+2);
- await resp('PATCH',{entityType:'inbound_lead',entityId:ids.support,eventId:test.eventId,action:'rescheduled',startsAt:future(3)},200);
- await resp('PATCH',{entityType:'inbound_lead',entityId:ids.support,eventId:test.eventId,action:'completed',outcome:'positive'},200);
+ await resp('PATCH',{entityType:'inbound_lead',entityId:ids.notice,eventId:test.eventId,action:'rescheduled',startsAt:future(3)},200);
+ await resp('PATCH',{entityType:'inbound_lead',entityId:ids.notice,eventId:test.eventId,action:'completed',outcome:'positive'},200);
  assert.equal(rows.notifications.length,counts.notifications+4);
  assert.equal(new Set(rows.notifications.map(n=>n.entity_ref)).size,2,'schedule and reschedule must have separate notice identities');
  for(const note of rows.notifications){
@@ -332,10 +353,10 @@ const check=async ()=>{
  const bytes=await exported.text();
  const csvCount=csv=>Number(csv.split('\r\n').find(line=>line.startsWith('"Inbound inquiries",')).split(',')[2]);
  assert.match(bytes,/Filtered by Inbound provider/);
- assert.equal(csvCount(bytes),5);
+ assert.equal(csvCount(bytes),4);
  const alternative=await report.GET(new NextRequest('http://qa.invalid/api/reports/packaging?biProvider=interakt'));
  assert.equal(alternative.status,200);
- assert.equal(csvCount(await alternative.text()),1);
+ assert.equal(csvCount(await alternative.text()),4);
  const invalid=await report.GET(new NextRequest('http://qa.invalid/api/reports/packaging?biProvider=fake-provider'));
  assert.equal(invalid.status,400);
  console.log('PASS authenticated Sales corporate-export denial; Owner CSV honors provider selection and rejects an invalid filter.');

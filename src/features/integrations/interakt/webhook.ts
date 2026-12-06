@@ -1,3 +1,4 @@
+import { isInboundSupportAssignee } from '@/features/integrations/interakt/inbound-owner-policy';
 import 'server-only';
 
 import crypto from 'crypto';
@@ -168,7 +169,7 @@ async function initialSetuOwnerFromInterakt(db: any, assigneeName: string | null
 
   const { data: members, error } = await db
     .from('organization_members')
-    .select('user_id,profiles!inner(id,email,full_name),user_roles!inner(roles!inner(name))')
+    .select('user_id,is_internal_support,profiles!inner(id,email,full_name),user_roles!inner(roles!inner(name,organization_id))')
     .eq('organization_id', STARK_PACKMATE_ORG_ID)
     .eq('is_active', true);
 
@@ -179,15 +180,16 @@ async function initialSetuOwnerFromInterakt(db: any, assigneeName: string | null
     const roles = Array.isArray(member.user_roles) ? member.user_roles : [];
     const eligible = roles.some((link: any) => {
       const role = Array.isArray(link.roles) ? link.roles[0] : link.roles;
-      return ['sales', 'field_sales'].includes(String(clean(role?.name) ?? '').toLowerCase());
+      return ['sales', 'field_sales'].includes(String(clean(role?.name) ?? '').toLowerCase())
+        && (!role?.organization_id || role.organization_id === STARK_PACKMATE_ORG_ID);
     });
-    if (!eligible) continue;
+    if (!eligible || isInboundSupportAssignee({ internalSupport: member.is_internal_support, email: profile?.email, name: profile?.full_name })) continue;
 
     const fullName = String(clean(profile?.full_name) ?? '').toLowerCase().replace(/\s+/g, ' ');
     const email = String(clean(profile?.email) ?? '').toLowerCase();
     const matches =
-      normalized === fullName ||
-      normalized.startsWith(`${fullName} `) ||
+      normalized === email ||
+      (Boolean(fullName) && (normalized === fullName || normalized.startsWith(`${fullName} `))) ||
       (normalized === 'simran simran' && email === 'cse@starkpackmate.com') ||
       (normalized === 'anita singh' && email === 'anita.singh@starkpackmate.com');
 

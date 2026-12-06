@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { isInboundSupportAssignee } from '@/features/integrations/interakt/inbound-owner-policy';
 import { redirect } from 'next/navigation';
 
 import { assessInteraktContact } from '@/features/integrations/interakt/qualification';
@@ -231,7 +232,7 @@ async function resolveInboundLeadOwnerUserId(db: any, organizationId: string, ro
 
   const { data: member, error: memberError } = await db
     .from('organization_members')
-    .select('id,user_id,is_active')
+    .select('id,user_id,is_active,is_internal_support')
     .eq('organization_id', organizationId)
     .eq('user_id', assignedUserId)
     .eq('is_active', true)
@@ -253,9 +254,10 @@ async function resolveInboundLeadOwnerUserId(db: any, organizationId: string, ro
   if (rolesError) throw new Error('Unable to validate the assigned sales owner.');
 
   const eligibleRole = (roles ?? []).some((role: any) => ['sales', 'field_sales'].includes(clean(role.name).toLowerCase()));
-  const { data: profile } = await db.from('profiles').select('id,email,full_name').eq('id', assignedUserId).maybeSingle();
-  const supportLike = /^support@/i.test(clean(profile?.email)) || /^support@/i.test(clean(profile?.full_name));
-  if (!eligibleRole || supportLike) {
+  const { data: profile, error: profileError } = await db.from('profiles').select('id,email,full_name').eq('id', assignedUserId).maybeSingle();
+  if (profileError || !profile?.id) throw new Error('Unable to validate the assigned sales owner.');
+  // Support can perform the action under its workspace role, but may never receive ownership.
+  if (!eligibleRole || isInboundSupportAssignee({ internalSupport: member.is_internal_support, email: profile.email, name: profile.full_name })) {
     throw new Error('The inbound owner must be an active Sales or Field Sales user. Support accounts cannot own converted leads.');
   }
 

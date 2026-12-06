@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { isInboundSupportAssignee } from '@/features/integrations/interakt/inbound-owner-policy';
 
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { requireWorkspace } from '@/lib/workspace/auth';
@@ -80,6 +81,7 @@ async function loadEligibleSalesAssignees(organizationId: string): Promise<Sales
       .select('id, user_id, is_active')
       .eq('organization_id', organizationId)
       .eq('is_active', true)
+      .not('is_internal_support', 'is', true)
       .in('id', membershipIds);
     if (error) throw new Error(`Unable to load active Sales users: ${String(error.message ?? 'unknown database error')}`);
     activeMembers = data ?? [];
@@ -134,7 +136,7 @@ async function loadEligibleSalesAssignees(organizationId: string): Promise<Sales
     });
 
   return [...active, ...pending]
-    .filter((item) => !/^support@/i.test(item.email) && !/^support@/i.test(item.name))
+    .filter((item) => !isInboundSupportAssignee(item))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
