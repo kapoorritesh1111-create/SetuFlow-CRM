@@ -1,4 +1,4 @@
-import { isFullIndianHsn, normalizeIndianHsn, resolveStarkPackagingIdentity } from '@/lib/quotes/stark-item-identity';
+import { isFullIndianHsn, resolveStarkPackagingIdentity, resolveVerifiedStarkPackagingHsn } from '@/lib/quotes/stark-item-identity';
 import { allocateStarkItemCodes, readStarkHsnReviews } from '@/lib/quotes/stark-hsn-reviews.server';
 import { getFrozenStarkRender } from '@/lib/quotes/stark-quote-render-context.server';
 import { isStarkQuoteIssuanceToken, readLatestStarkQuotePdf, readStarkQuotePdf } from '@/lib/quotes/stark-quote-issuance';
@@ -862,8 +862,8 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
   const sizeProfileIds = Array.from(new Set(lines.map((line) => line.packaging_size_profile_v5_id ?? line.input_snapshot_json?.input?.size_profile_id).filter(Boolean)));
   const constructionIds = Array.from(new Set(lines.map((line) => line.input_snapshot_json?.input?.construction_id ?? line.input_snapshot_json?.construction_id).filter(Boolean)));
   const [{ data: products }, { data: variants }, { data: packagingFamilies }, { data: packagingVariations }, {data: sizeProfiles}, {data: constructions}] = await Promise.all([
-    productIds.length ? db.from('products').select('id, name, sku, sku_code, hsn_code').eq('organization_id', resolvedOrganizationId).in('id', productIds) : Promise.resolve({ data: [] }),
-    productIds.length ? db.from('product_variants').select('id, product_id, name, sku_code, hsn_code').in('product_id', productIds) : Promise.resolve({ data: [] }),
+    productIds.length ? db.from('products').select('id, name, sku, sku_code, hsn_code'+(referenceLayout?', hsn_review_status':'')).eq('organization_id', resolvedOrganizationId).in('id', productIds) : Promise.resolve({ data: [] }),
+    productIds.length ? db.from('product_variants').select('id, product_id, name, sku_code, hsn_code'+(referenceLayout?', hsn_review_status':'')).in('product_id', productIds) : Promise.resolve({ data: [] }),
     packagingFamilyIds.length ? db.from('packaging_service_families').select('id,name').eq('organization_id',resolvedOrganizationId).in('id',packagingFamilyIds) : Promise.resolve({data:[]}),
     packagingVariationIds.length ? db.from('packaging_product_variations').select('id,name,dimension_label,width_mm,height_mm,bottom_gusset_each_mm,sku_code,metadata').eq('organization_id',resolvedOrganizationId).in('id',packagingVariationIds) : Promise.resolve({data:[]}),
     sizeProfileIds.length ? db.from('packaging_size_profiles_v5').select('id,name,width_mm,height_mm,bottom_gusset_each_mm').eq('organization_id',resolvedOrganizationId).in('id',sizeProfileIds) : Promise.resolve({data:[]}),
@@ -891,7 +891,8 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
   const shareToken=String(quote.industry_metadata?.customer_review_token??'').trim();
   let reviewQrImage:PdfImage|null=null;
   let secureReviewUrl: string | undefined;
-  if((referenceLayout && frozenRender) || (isStarkLogoQuote && shareToken.length>=32)){
+  // A redesigned draft is not an issued document, even if its quote retains an old token.
+  if((referenceLayout && frozenRender) || (!referenceLayout && isStarkLogoQuote && shareToken.length>=32)){
     const reviewOrigin = referenceLayout ? resolveStarkReviewOrigin(url.origin) : url.origin;
     const reviewUrl=frozenRender?.reviewUrl ?? `${reviewOrigin}/quote-review/${encodeURIComponent(shareToken)}`;
     secureReviewUrl = reviewUrl;
@@ -912,7 +913,8 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
       ?? packagingVariationMap.get(String(line.packaging_product_variation_id ?? ''));
     return resolveStarkPackagingIdentity(line, family?.name, size);
   }) : [];
-  const {codes: reviewedHsn} = await readStarkHsnReviews(starkIdentities.flatMap(identity=>identity?[identity.key]:[]), frozenRender?.admin.from('stark_packaging_hsn_reviews'));
+  const {codes: reviewedHsn, available: hsnRegistryAvailable} = await readStarkHsnReviews(starkIdentities.flatMap(identity=>identity?[identity.key]:[]), frozenRender?.admin.from('stark_packaging_hsn_reviews'));
+  if (frozenRender && !hsnRegistryAvailable) return NextResponse.json({error:'Unable to verify packaging HSN. Please try again.',code:'HSN_REGISTRY_UNAVAILABLE'},{status:503});
 
   const rows: PdfRow[] = lines.map((line, lineIndex) => {
     if (line.line_type === 'packaging') {
@@ -966,7 +968,8 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
       const savedHsnCodes = [snapshot.hsn_code, snapshot.hsn_sac, variation.metadata?.hsn_code, variant.hsn_code, product.hsn_code];
       const itemCode = savedItemCodes.map(value=>text(value,'')).find(Boolean) || '';
       const hsn = referenceLayout
-        ? savedHsnCodes.map(normalizeIndianHsn).find(isFullIndianHsn) || (identity && (reviewedHsn.get(identity.key) || identity.authoritativeHsn)) || ''
+        ? resolveVerifiedStarkPackagingHsn(identity,identity && reviewedHsn.get(identity.key),
+          line.product_variant_id ? (variant.product_id === line.product_id ? variant : null) : product)
         : savedHsnCodes.map(value=>text(value,'')).find(Boolean) || '';
       return { sku: text(product.sku_code ?? product.sku,'PKG'), product: productName, itemCode, hsn, hsnHeading: identity && !hsn ? identity.supportedHeading : undefined,
         referenceDetails, family: text(family.name,''), size, construction: constructionName || structureLabel, detailLine, specification: details, specification2: technical, qty: view.isFrame?view.displayQuantity:qty, basis:view.isFrame?(view.unit==='kg'?'kg':'pcs'):'pcs', casePrice:view.isFrame?view.displayPrice:unitPrice, total:qty*unitPrice };

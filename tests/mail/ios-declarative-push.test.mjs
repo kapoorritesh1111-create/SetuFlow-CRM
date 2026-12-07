@@ -6,12 +6,8 @@ const sender = readFileSync('src/lib/notifications/web-push.ts', 'utf8');
 const worker = readFileSync('public/setu-mail-sw.js', 'utf8');
 const notifications = readFileSync('src/components/notifications/communication-notifications.tsx', 'utf8');
 
-test('SETU Mail emits Declarative Web Push fallback for modern WebKit', () => {
-  assert.match(sender, /web_push:\s*8030,\s*\n\s*app_badge:\s*String\(badgeCount\),\s*\n\s*notification:/);
-  assert.match(sender, /navigate,/);
-  assert.match(sender, /silent:\s*false/);
-});
-
+// The server's serialized WebKit payload is exercised through the provider mock
+// in mobile-communication-notifications.test.mjs, not by object-key order.
 test('SETU Mail worker remains backwards compatible and updates Home Screen badge', () => {
   assert.match(worker, /payload\?\.notification/);
   assert.match(worker, /payload\?\.app_badge \|\| proposed\.app_badge/);

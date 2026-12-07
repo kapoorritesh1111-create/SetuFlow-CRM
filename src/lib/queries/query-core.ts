@@ -1,5 +1,6 @@
 import { buildLeadServiceFamilyFilter, type LeadFamilyFilter } from '@/features/leads/lib/service-family-filter';
 import { readVisibleLeadRelatedPages } from './visible-lead-related-pages';
+import { readLeadProductInterestRows } from './lead-product-interest-rows';
 import { createScopedIdBatchReader } from './scoped-id-batches';
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
 import { hasSupabaseEnv } from '@/lib/env';
@@ -696,6 +697,7 @@ export type LeadProfileData = QueryIssuePayload & {
     rfq_id: string | null;
     status: string;
     currency: string | null;
+    display_currency?: string | null;
     created_at: string | null;
     updated_at: string | null;
     notes: string | null;
@@ -2302,15 +2304,7 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
         .order('id', { ascending: true }).limit(size);
       return after ? query.gt('id', after) : query;
     }),
-    readVisibleLeadRelatedPages(leadIds, (after, size) => {
-      const query = supabase.from('lead_product_interests')
-        .select(useServiceFamilies
-          ? 'id,lead_id,product_id,interest_type,family_id:source_context->>family_id,pouch_type:source_context->>pouch_type,packaging_type:source_context->>packaging_type,parent:leads!lead_product_interests_lead_id_fkey!inner(id)'
-          : 'id,lead_id,product_id,parent:leads!lead_product_interests_lead_id_fkey!inner(id)')
-        .eq('organization_id', organizationId).eq('parent.organization_id', organizationId)
-        .order('id', { ascending: true }).limit(size);
-      return after ? query.gt('id', after) : query;
-    }),
+    readLeadProductInterestRows(supabase, organizationId, leadIds, useServiceFamilies),
     readRelated(leadIds, ids => supabase
           .from('lead_follow_ups')
           .select('id, lead_id, scheduled_at, status, created_at, completed_at, notes')

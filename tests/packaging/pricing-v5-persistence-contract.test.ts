@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { quoteLineGst, STARK_PACKMATE_ID } from '../../src/lib/quotes/stark-label-gst';
+import { summarizeStarkQuote, summarizeStarkQuotePreview } from '../../src/lib/quotes/stark-reference-data';
 import { customerVolumeSuggestions } from '../../src/lib/packaging-pricing-v5/volume-suggestions';
 
 const schema=fs.readFileSync('supabase/migrations/20260914013000_s52_pkg_v5_schema.sql','utf8');
@@ -301,7 +302,17 @@ test('S52-PKG-V5: manual Spot UV reconciles across Sales review, approval totals
   assert.match(canonicalQuoteBuilder,/function optionalChargeTotal/);
   assert.match(canonicalQuoteBuilder,/\+ optionalChargeTotal\(quote\)/);
   assert.match(canonicalQuoteBuilder,/optionalCharges\.map/);
-  assert.match(approvalQuoteBuilder,/quoteTotal\(quote, props\.quoteOptionalCharges \?\? \[\]\)/);
+  assert.match(approvalQuoteBuilder,/quoteTotal\(quote, currency, props\.quoteOptionalCharges \?\? \[\]\)/);
+  assert.match(quotePage,/summarizeStarkQuotePreview\(quoteCurrency, commercialQuoteLines, packaging\?\.charges/);
+  assert.match(canonicalQuoteBuilder,/summarizeStarkQuotePreview\(quoteCurrency\(data, quote\), savedLines, quote\.optionalCharges/);
+  assert.match(approvalQuoteBuilder,/summarizeStarkQuotePreview\(currency, savedLines, optionalCharges, tax\)/);
+  assert.match(quotePdf,/summarizeStarkQuote\(currency, input\.lines, input\.charges, input\.tax\)/);
+  const lines = [{quantity: 1000, unit_price: 12.006, currency:'INR'}];
+  const charges = [{label:'Spot UV', amount: 100.006, currency:'INR'}];
+  const gst = 2179.08;
+  const pdfTotals = summarizeStarkQuote('INR', lines, charges, gst);
+  assert.deepEqual(summarizeStarkQuotePreview('INR', lines, charges, gst), pdfTotals);
+  assert.equal(pdfTotals.net, 14285.09);
   assert.match(quotePdf,/from\('quote_optional_charges'\)/);
   assert.match(quotePdf,/rows\.push\(\{ sku: '—', product: text\(charge\.label/);
 });

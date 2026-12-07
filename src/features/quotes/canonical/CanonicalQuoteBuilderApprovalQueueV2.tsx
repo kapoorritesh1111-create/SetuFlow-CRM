@@ -1,4 +1,5 @@
 import { quoteLineGst } from '@/lib/quotes/stark-label-gst';
+import { summarizeStarkQuotePreview, useStarkReference } from '@/lib/quotes/stark-reference-data';
 import Link from 'next/link';
 import type { LeadProfileData } from '@/lib/queries/leads';
 import CanonicalQuoteBuilder from './CanonicalQuoteBuilder';
@@ -14,13 +15,23 @@ function currentQuoteVersion(data: LeadProfileData, quote: any | null) { if (!qu
 function pendingApprovalRequest(data: LeadProfileData, quote: any | null, version: any | null) { if (!quote?.id) return null; return (data.approvalRequests ?? []).find((request: any) => { const status = String(request.status ?? '').toLowerCase(); return status === 'pending' && (request.quote_id === quote.id || (version?.id && request.quote_version_id === version.id)); }) ?? null; }
 function quoteCurrency(data: LeadProfileData, quote: any | null) { return quote?.display_currency || quote?.currency || data.lead?.deal_currency || 'USD'; }
 function pricingV5TaxTotal(quote: any | null) { const lines = quote?.lineItems?.length ? quote.lineItems : []; return lines.reduce((sum: number, item: any) => sum + quoteLineGst(item, quote?.organization_id), 0); }
-function quoteTotal(quote: any | null, optionalCharges: any[] = []) { const lines = quote?.lineItems?.length ? quote.lineItems : []; return lines.reduce((sum: number, item: any) => sum + (Number(item.quantity || 0) * Number(item.unit_price || item.catalog_price_amount || 0)), 0) + optionalCharges.reduce((sum: number, item: any) => sum + Math.max(0, Number(item.amount ?? 0)), 0) + pricingV5TaxTotal(quote); }
+function quoteTotal(quote: any | null, currency: string, optionalCharges: any[] = []) {
+  const lines = quote?.lineItems ?? [];
+  const tax = pricingV5TaxTotal(quote);
+  if (quote && useStarkReference(quote.organization_id, quote.status)) {
+    const savedLines = lines.filter((line: any) =>
+      !(line.input_snapshot_json?.source === 'lead_requirement' && Number(line.unit_price ?? 0) <= 0));
+    return summarizeStarkQuotePreview(currency, savedLines, optionalCharges, tax)?.net ?? Number.NaN;
+  }
+  return lines.reduce((sum: number, item: any) => sum + (Number(item.quantity || 0) * Number(item.unit_price || item.catalog_price_amount || 0)), 0)
+    + optionalCharges.reduce((sum: number, item: any) => sum + Math.max(0, Number(item.amount ?? 0)), 0) + tax;
+}
 
 function ApprovalPendingPanel({ props, quote, version, request }: { props: Props; quote: any; version: any; request: any }) {
   const { data, quoteDraftError, quoteActionError, saved } = props;
   const lead = data.lead!;
   const currency = quoteCurrency(data, quote);
-  const total = quoteTotal(quote, props.quoteOptionalCharges ?? []);
+  const total = quoteTotal(quote, currency, props.quoteOptionalCharges ?? []);
   const productCount = quote?.lineItems?.length ?? 0;
   const approvalHref = `/approval-queue?quoteId=${quote.id}`;
   return <div className="space-y-4 pb-20">

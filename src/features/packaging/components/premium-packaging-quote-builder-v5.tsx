@@ -13,6 +13,7 @@ type FamilyKey='sup'|'center-seal'|'3ss'|'labels';
 type Intent={lineId:string;mode:'edit'|'duplicate'}|null;
 
 function money(value:number,currency:string){
+  if (!Number.isFinite(value)) return '—';
   try{return new Intl.NumberFormat('en-IN',{style:'currency',currency,maximumFractionDigits:2}).format(value);}
   catch{return currency+' '+value.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});}
 }

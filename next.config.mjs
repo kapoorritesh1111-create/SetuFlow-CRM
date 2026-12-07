@@ -1,12 +1,12 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  outputFileTracingIncludes: {
-    '/api/smc/subscription-invoices/**/*': ['./node_modules/@sparticuz/chromium/bin/**/*'],
-  },
   eslint: {
     ignoreDuringBuilds: true,
   },
   experimental: {
+    outputFileTracingIncludes: {
+      '/api/smc/subscription-invoices/**/*': ['./node_modules/@sparticuz/chromium/bin/**/*'],
+    },
     webpackBuildWorker: false,
     serverComponentsExternalPackages: ['@sparticuz/chromium', 'puppeteer-core'],
     serverActions: {

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { hasSupabaseEnv } from '@/lib/env';
 import { createClient } from '@/lib/supabase/server';
-import { buildOrderDocumentPdf, getOrderDocumentQuantity, type OrderPdfLine } from '@/lib/orders/order-document-pdf';
+import { buildOrderDocumentPdf, getOrderDocumentQuantity, readOrderPricingBasis, type OrderPdfLine } from '@/lib/orders/order-document-pdf';
 
 export const dynamic = 'force-dynamic';
 
@@ -102,7 +102,8 @@ export async function GET(_request: Request, { params }: { params: { token: stri
     quoteId: text(order.source_quote_id, 'Tracked order document'),
     contractId: text(order.legacy_contract_id ?? order.id, 'Tracked order'),
     quoteCurrency: currency,
-    pricingBasis: text(order.pricing_basis ?? order.incoterm, 'As agreed'),
+    pricingBasis: readOrderPricingBasis(order.pricing_basis),
+    deliveryBasisLabel: text(order.incoterm) || null,
     createdAt: text(send.sent_at, '') || new Date().toISOString(),
     dueLabel: text(order.payment_terms, 'Commercial terms from order'),
     paymentStatus: text(order.payment_status, 'Tracking pending'),

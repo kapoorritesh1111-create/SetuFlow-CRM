@@ -11,7 +11,7 @@ const quoteId='361ad80f-1760-418b-973f-397ee8cb01be';
 const lineId='f148bdec-ee43-49fd-8849-4bf678795d53';
 const origin='https://stark-test.example.invalid';
 const params={quoteId};
-const row={id:lineId,line_type:'packaging',packaging_family_id:'family',input_snapshot_json:{
+const row={id:lineId,line_type:'packaging',packaging_family_id:'family',input_snapshot_json:{hsn_code:'39239999',
   input:{width_mm:100,height_mm:200}},pricing_breakdown_json:{construction:{structure_label:'BOPP / PE'}}};
 const post=(body,requestOrigin=origin)=>new Request(origin+'/api/setu-guru/packaging-hsn/'+quoteId,{
   method:'POST',headers:{origin:requestOrigin,'Content-Type':'application/json'},body:JSON.stringify(body)});

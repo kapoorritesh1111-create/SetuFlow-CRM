@@ -21,7 +21,7 @@ import {
 } from '@/features/integrations/interakt/server';
 import { readSharedInboundConversation } from '@/features/integrations/interakt/shared-inbound-conversation';
 import { readExactActiveInboundInquiry, readLinkedInboundHistory } from '@/features/integrations/interakt/inbound-workspace';
-import { ACTIVE_INBOUND_QUEUES, activeInboundQueue } from '@/features/integrations/interakt/inbound-action-page';
+import { ACTIVE_INBOUND_QUEUES, activeInboundQueue, InboundActionQueueUnavailableError } from '@/features/integrations/interakt/inbound-action-page';
 import type { InboundActionResult } from '@/features/integrations/interakt/actionable-queue';
 import {
   addStarkInboundQuickNote,
@@ -241,7 +241,14 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const view = searchParams.view === 'list' ? 'list' : 'review';
   const rawPage = Number(searchParams.page ?? '1');
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 1_000_000 ? rawPage : 1;
-  const workspaceData = await readInboundWorkspaceV2({ page, pageSize: view === 'list' ? 30 : 15, q: searchParams.q, status: searchParams.status, guru: searchParams.guru, source: searchParams.source, provider: searchParams.provider, owner: searchParams.owner, sort: searchParams.sort, queue: searchParams.queue });
+  const workspaceData = await readInboundWorkspaceV2({ page, pageSize: view === 'list' ? 30 : 15, q: searchParams.q, status: searchParams.status, guru: searchParams.guru, source: searchParams.source, provider: searchParams.provider, owner: searchParams.owner, sort: searchParams.sort, queue: searchParams.queue }).catch(error => {
+    if (error instanceof InboundActionQueueUnavailableError) return null;
+    throw error;
+  });
+  if (!workspaceData) return <WorkspaceState eyebrow="Leads · Inbound" title="Selected action queue unavailable"
+    description="We couldn't verify this queue's records or counts. Reload this page to retry, or return to all matching inquiries."
+    primaryActionHref={paramsHref(searchParams, { queue: undefined, page: undefined, review: undefined })}
+    primaryActionLabel="All matching inquiries" />;
   const selectedQueue = activeInboundQueue(searchParams.queue);
   const rows = workspaceData.rows.filter((row: any) => row.next_action?.queue !== 'excluded' && row.next_action?.queue !== 'linked_converted');
   const actionTabs = <ActionQueueTabs summary={workspaceData.actionSummary} searchParams={searchParams} />;

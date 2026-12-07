@@ -1,5 +1,7 @@
 'use client';
 
+import type { QuotePricingBasis } from '@/lib/pricing-basis-contract';
+
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { DiscussionButton } from '@/components/chat/discussion-button';
@@ -58,7 +60,7 @@ export type OrderLineComparison8S = {
   hsnCode?: string | null;
   reason?: string | null;
   isActual: boolean;
-  pricingBasis?: string | null;
+  pricingBasis?: QuotePricingBasis | null;
   lineDiscountType?: string | null;
   lineDiscountValue?: number | null;
   lineDiscountReason?: string | null;
@@ -211,7 +213,7 @@ export type ProductionOrder8S = {
   acceptedVersionId?: string | null;
   versionLabel?: string | null;
   gateCount?: number;
-  pricingBasis?: string | null;
+  pricingBasis?: QuotePricingBasis | null;
   orderDiscountType?: string | null;
   orderDiscountValue?: number | null;
   orderDiscountReason?: string | null;

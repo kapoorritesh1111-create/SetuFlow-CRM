@@ -1,4 +1,5 @@
 import { quoteLineGst } from '@/lib/quotes/stark-label-gst';
+import { summarizeStarkQuotePreview, useStarkReference } from '@/lib/quotes/stark-reference-data';
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
@@ -170,14 +171,17 @@ export default async function QuotePage({
       baseUnitPrice:Number(line.catalog_price_amount??line.unit_price??0),customerQuoteUnit:'pcs',
       input:line.input_snapshot_json?.input??{},
     })) : [];
-  const quoteCurrency = String(activeQuote?.currency || data.lead?.deal_currency || 'INR').toUpperCase();
+  const usesStarkReference = Boolean(activeQuote && useStarkReference(workspace.organization.id, activeQuote.status ?? undefined));
+  const quoteCurrency = String((usesStarkReference ? activeQuote?.display_currency : undefined) || activeQuote?.currency || data.lead?.deal_currency || 'INR').toUpperCase();
   const pricingLineTotal = activeQuote ? (activeQuote.lineItems as any[]).reduce((sum:number,line:any)=>sum+(Number(line.quantity||0)*Number(line.unit_price||line.catalog_price_amount||0)),0) : 0;
   const optionalChargeTotal = (packaging?.charges ?? []).reduce((sum:number,item:any)=>sum+Math.max(0,Number(item.amount??0)),0);
   const v5TaxTotal = activeQuote ? (activeQuote.lineItems as any[]).reduce((sum:number,line:any)=>sum+quoteLineGst(line,workspace.organization?.id),0) : 0;
-  const liveQuoteTotal = pricingLineTotal + optionalChargeTotal + v5TaxTotal;
   const commercialQuoteLines = activeQuote ? (activeQuote.lineItems as any[]).filter((line:any)=>
     !(line.input_snapshot_json?.source==='lead_requirement' && Number(line.unit_price??0)<=0)
   ) : [];
+  const liveQuoteTotal = usesStarkReference
+    ? summarizeStarkQuotePreview(quoteCurrency, commercialQuoteLines, packaging?.charges ?? [], v5TaxTotal)?.net ?? Number.NaN
+    : pricingLineTotal + optionalChargeTotal + v5TaxTotal;
   const activeQuoteLineCount = commercialQuoteLines.length;
   const activeRequestedQuantity = commercialQuoteLines.reduce((sum:number,line:any)=>sum+Math.max(0,Number(line.quantity??0)),0);
   const workflowStep = Math.min(4,Math.max(1,Number(readParam(searchParams?.step).trim() || '1') || 1));

@@ -1,5 +1,7 @@
 'use client';
 
+import type { QuotePricingBasis } from '@/lib/pricing-basis-contract';
+
 import { useMemo, useState } from 'react';
 import {
   addManualActualOrderLineAction,
@@ -44,7 +46,7 @@ export type OrderLineComparison8S = {
   status: 'unchanged' | 'changed' | 'removed' | 'added' | 'needs_actual_lines';
   reason?: string | null;
   isActual: boolean;
-  pricingBasis?: string | null;
+  pricingBasis?: QuotePricingBasis | null;
 };
 
 export type ProductionOrderDocumentSend8X = {
@@ -93,7 +95,7 @@ export type ProductionOrder8S = {
   blockerReasons: string[];
   nextAction: string;
   lines: OrderLineComparison8S[];
-  pricingBasis?: string | null;
+  pricingBasis?: QuotePricingBasis | null;
   documents?: ProductionOrderDocument8W[];
 };
 

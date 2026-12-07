@@ -3,7 +3,7 @@ import test from 'node:test';
 import QRCode from 'qrcode';
 import { parsePdfImage } from '../../src/lib/pdf/organization-logo';
 import { renderStarkReferencePdf, type StarkReferencePdfData } from '../../src/lib/quotes/stark-packmate-reference-pdf';
-import { starkAmountInWords, summarizeStarkQuote, useStarkReference } from '../../src/lib/quotes/stark-reference-data';
+import { starkAmountInWords, summarizeStarkQuote, summarizeStarkQuotePreview, useStarkReference } from '../../src/lib/quotes/stark-reference-data';
 import { STARK_PACKMATE_ID, quoteLineGst } from '../../src/lib/quotes/stark-label-gst';
 
 const row = { product: 'TEST Centre Seal Roll', size: '300 × 200 mm',
@@ -40,6 +40,16 @@ test('reconciles persisted pieces, rolls, fee, and GST; does not infer payable a
   assert.throws(() => summarizeStarkQuote('INR',[{quantity:1,unit_price:'x'}],[],0), /invalid amount/);
   assert.equal(starkAmountInWords(1_23_456.78,'INR'),'One lakh twenty-three thousand four hundred fifty-six rupees and seventy-eight paise only');
 });
+test('staff review and PDF both total individually rounded commercial lines', () => {
+  const lines = [19.28950579, 19.28950579, 19.84593278, 19.84593278]
+    .map(unit_price => ({quantity: 2000, unit_price, currency: 'INR'}));
+  const expected = summarizeStarkQuote('INR', lines, [], 28177.52);
+  assert.equal(expected.subtotal, 156541.76);
+  assert.equal(expected.net, 184719.28);
+  assert.deepEqual(summarizeStarkQuotePreview('INR', lines, [], 28177.52), expected);
+  assert.equal(summarizeStarkQuotePreview('INR', lines, [{amount: 5, currency:'USD'}], 28177.52), null);
+});
+
 test('renders A4, preserves appendix and one online quote QR without payment credentials', async () => {
   const reviewUrl = 'https://example.invalid/public/quote-review/TEST-S52-PACKAGE';
   const qr = parsePdfImage(await QRCode.toBuffer(reviewUrl,{margin:4,width:256}),'image/png');

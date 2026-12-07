@@ -2216,7 +2216,7 @@ export function InlineQuoteBuilder({
     source: 'quote' | 'rfq' | 'coverage';
     priceStatus: 'priced' | 'missing';
     note?: string | null;
-    pricingBasis?: string | null;
+    pricingUnit?: ReturnType<typeof variantPricingUnit>;
     uomLabel?: string | null;
     moqLabel?: string | null;
     packSummary?: string | null;
@@ -2268,7 +2268,7 @@ export function InlineQuoteBuilder({
           quoteAdjustmentReason: item.override_reason ?? null,
           approvalRequired: item.is_price_overridden && !latestQuote?.approved_at ? Math.abs(quoteAdjustmentDeltaPercent(item.catalog_price_amount, item.unit_price)) > 15 : false,
           adjustmentDeltaPercent: quoteAdjustmentDeltaPercent(item.catalog_price_amount, item.unit_price),
-          pricingBasis: variantPricingUnit(lineVariant),
+          pricingUnit: variantPricingUnit(lineVariant),
           uomLabel: variantPricingUnit(lineVariant),
           moqLabel: variantPricingUnit(lineVariant) === 'kg' ? `${lineVariant?.moq_kg ?? 1} kg MOQ` : variantPricingUnit(lineVariant) === 'case' ? `${lineVariant?.moq_cases ?? 1} cases MOQ` : '1 unit MOQ',
           packSummary: variantPackSummary(lineVariant),
@@ -2327,7 +2327,7 @@ export function InlineQuoteBuilder({
         quoteAdjustmentReason: null,
         approvalRequired: false,
         adjustmentDeltaPercent: 0,
-        pricingBasis: variantPricingUnit(selectedVariant),
+        pricingUnit: variantPricingUnit(selectedVariant),
         uomLabel: variantPricingUnit(selectedVariant),
         moqLabel: variantPricingUnit(selectedVariant) === 'kg' ? `${selectedVariant?.moq_kg ?? 1} kg MOQ` : variantPricingUnit(selectedVariant) === 'case' ? `${selectedVariant?.moq_cases ?? 1} cases MOQ` : '1 unit MOQ',
         packSummary: variantPackSummary(selectedVariant),
@@ -2577,7 +2577,7 @@ export function InlineQuoteBuilder({
                       return (
                         <tr key={item.id} className="border-t border-line hover:bg-surface-2">
                           <td className="px-[10px] py-[10px]"><div className="font-bold text-content-primary">{item.productLabel}</div><div className="mt-1 text-[10px] text-content-muted">{item.variantLabel ? `${item.variantLabel} · ` : ''}{item.source === 'coverage' ? 'coverage/catalog fallback' : item.source === 'rfq' ? 'RFQ line' : 'quote draft line'}</div>{item.note ? <div className="mt-1 text-[10px] text-content-faint">{item.note}</div> : null}</td>
-                          <td className="px-[10px] py-[10px] text-[10px] text-content-secondary"><div className="font-extrabold uppercase tracking-[.08em] text-content-primary">{item.pricingBasis ?? 'case'}</div><div>{item.packSummary ?? 'Pack not set'}</div><div>{item.moqLabel ?? 'MOQ not set'}</div></td>
+                          <td className="px-[10px] py-[10px] text-[10px] text-content-secondary"><div className="font-extrabold uppercase tracking-[.08em] text-content-primary">{item.pricingUnit ?? 'case'}</div><div>{item.packSummary ?? 'Pack not set'}</div><div>{item.moqLabel ?? 'MOQ not set'}</div></td>
                           <td className="px-[10px] py-[10px]"><input title="Quantity updates this quote preview total immediately. Save via the governed quote workflow when ready." className="w-[68px] rounded-md border border-line-strong bg-white p-[5px] text-center text-[12px] font-semibold text-content-primary outline-none" value={qty} onChange={(event) => updateEditableLine(item.id, 'quantity', event.target.value)} /></td>
                           <td className="px-[10px] py-[10px]">
                             <div className="text-[10px] font-semibold text-content-secondary">Default: {item.currency} {formatPreviewAmount(item.catalogPriceAmount ?? price ?? 0)}</div>

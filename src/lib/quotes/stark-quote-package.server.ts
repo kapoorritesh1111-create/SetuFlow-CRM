@@ -36,6 +36,9 @@ export async function issueStarkQuoteCustomerPackage(input: {
         if (!response.ok) {
           const result=await response.json().catch(()=>null);
           if (response.status===409 && typeof result?.error==='string') throw new Error(result.error);
+          if (response.status===503 && result?.code==='HSN_REGISTRY_UNAVAILABLE') {
+            throw new Error('Unable to verify packaging HSN. Please try again.');
+          }
           throw new Error('Quotation PDF could not be generated. Review the saved prices and settings.');
         }
         return new Uint8Array(await response.arrayBuffer());

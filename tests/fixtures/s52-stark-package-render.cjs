@@ -35,7 +35,7 @@ const source = {
     industry_metadata:{billing_address:{address_line1:'TEST Bill Road'},shipping_address:{address_line1:'TEST Ship Road'}}},
   version:{id:versionId,valid_until:'2099-12-31',created_at:'2026-12-07T08:00:00Z',customer_message:'Payment terms: Net 15'},
   lines:[{id:'5a0524e7-4787-47ca-9df9-491d782f5176',quantity:3000,unit_price:15,currency:'INR',line_type:'packaging',calculation_version:5,packaging_family_id:familyId,
-    input_snapshot_json:{calculation_engine_key:'sup_formula_v5',input:{width_mm:160,height_mm:240,sku_count:6,quantity_per_sku:500}},
+    input_snapshot_json:{hsn_code:'39239999',calculation_engine_key:'sup_formula_v5',input:{width_mm:160,height_mm:240,sku_count:6,quantity_per_sku:500}},
     pricing_breakdown_json:{construction:{name:'TEST Construction',structure_label:process.env.S52_STARK_TEST_AUTO_HSN?'60 LDPE':'18 BOPP / 12 PET / 60 PE',finish_type:'matte'},selling_price:{gst:8100}}},
     {id:'d5000ea7-b71e-4d87-b192-467f427c162b',quantity:2000,unit_price:18.5,currency:'INR',line_type:'packaging',calculation_version:5,
       input_snapshot_json:{calculation_engine_key:'frame_formula_v5',product_name:'TEST Centre Seal Roll',
@@ -47,6 +47,7 @@ const source = {
 let saved;
 let inProcessQuoteReads = 0;
 let allowVerifiedCodes = false;
+let registryUnavailable = false;
 const client = {
   from(table) {
     if (['quote_line_items','quote_versions','quote_optional_charges','quotes'].includes(table)) inProcessQuoteReads++;
@@ -55,6 +56,7 @@ const client = {
         assert.equal(key,'organization_id');assert.equal(value,orgId);return this
       }, in(key, values){
         assert.equal(key,'identity_key');
+        if (registryUnavailable) return Promise.resolve({data:null,error:{message:'TEST registry offline'}});
         return Promise.resolve({data:allowVerifiedCodes ? [{identity_key:values[0],hsn_code:'39232100'},{identity_key:values[1],hsn_code:'39219099'}] : [],error:null})
       }
     };
@@ -103,6 +105,10 @@ const client = {
   const packageInput={admin:client,organizationId:orgId,quoteId,leadId,actorId};
   await assert.rejects(()=>issueStarkQuoteCustomerPackage(packageInput),/verified HSN is required on every line/);
   assert.equal(saved,undefined,'Never persist a PDF or an online link with unresolved HSN');
+  registryUnavailable=true;
+  await assert.rejects(()=>issueStarkQuoteCustomerPackage(packageInput),/Unable to verify packaging HSN/);
+  assert.equal(saved,undefined,'Do not issue using fallback codes when the exact registry is down');
+  registryUnavailable=false;
   allowVerifiedCodes=true;
   const pkg=await issueStarkQuoteCustomerPackage(packageInput);
   assert.ok(pkg.reviewUrl.startsWith('https://crm.example.invalid/public/quote-review/starkq1_'));
@@ -116,6 +122,7 @@ const client = {
   assert.ok(/ROL-300X200-02/.test(pdf),'Roll uses its saved dimensions and a different number');
   assert.doesNotMatch(pdf,/\(3923\*|\(Unverified\) Tj|INTERNAL DRAFT/,'No unverified HSN or draft markers on issued quote');
   assert.equal(pdf.includes('(39232100) Tj'),true);
+  assert.doesNotMatch(pdf,/39239999/,'Never print the legacy line HSN in place of the verified registry code');
   assert.equal(pdf.includes('(39219099) Tj'),true);
   assert.match(pdf,/Client Order, Delivery & Rejection Policy follows/);
   assert.match(pdf,/Scan or tap to review and approve/);

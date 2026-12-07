@@ -1,4 +1,5 @@
 import type { PdfImage } from '@/lib/pdf/organization-logo';
+import { getPricingBasisLabel, normalizePricingBasis, type QuotePricingBasis } from '@/lib/pricing-basis-contract';
 
 const INK = '#0f172a';
 const MUTED = '#475569';
@@ -40,7 +41,8 @@ export type OrderPdfData = {
   quoteId: string;
   contractId: string;
   quoteCurrency?: string | null;
-  pricingBasis?: string | null;
+  pricingBasis?: QuotePricingBasis | null;
+  deliveryBasisLabel?: string | null;
   signedAt?: string | null;
   createdAt?: string | null;
   dueLabel?: string;
@@ -79,6 +81,17 @@ export function getOrderDocumentQuantity(line: Record<string, unknown>, document
   return n(ordered);
 }
 
+/**
+ * Read an explicit persisted basis without assigning a commercial default.
+ * The canonical normalizer always returns its fallback for an unrecognized value.
+ * Using different fallbacks distinguishes a recognized value from that path.
+ */
+export function readOrderPricingBasis(value: unknown): QuotePricingBasis | null {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  const parsed = normalizePricingBasis(value, 'ex_factory');
+  return parsed === normalizePricingBasis(value, 'fob') ? parsed : null;
+}
+
 export function buildOrderDocumentPdf(data: OrderPdfData): Buffer {
   const currency = String(data.quoteCurrency ?? data.lines[0]?.currency ?? 'USD').toUpperCase();
   const title = data.documentType === 'invoice' ? 'INVOICE' : 'ORDER CONFIRMATION';
@@ -88,7 +101,9 @@ export function buildOrderDocumentPdf(data: OrderPdfData): Buffer {
   const paymentDays = paymentDaysFromTerms(termsText);
   const issueSource = data.createdAt ?? new Date().toISOString();
   const dueDate = addDaysLabel(issueSource, paymentDays);
-  const pricingBasis = short(data.pricingBasis, 24, 'As agreed');
+  const basis = readOrderPricingBasis(data.pricingBasis);
+  const pricingBasis = basis ? getPricingBasisLabel(basis) : 'As agreed';
+  const deliveryBasis = short(data.deliveryBasisLabel, 24, pricingBasis);
   const objects: string[] = [];
   const add = (body: string) => { objects.push(body); return objects.length; };
   const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
@@ -178,7 +193,7 @@ export function buildOrderDocumentPdf(data: OrderPdfData): Buffer {
   txt(330, y - 13, data.documentType === 'invoice' ? 'PAYMENT SUMMARY' : 'ORDER SUMMARY', 7, true, NAVY);
   txt(330, y - 28, `Subtotal: ${money(subtotal, currency)}`, 5.8, false, MUTED);
   txt(330, y - 40, data.documentType === 'invoice' ? `Payment due: ${dueDate} (Net ${paymentDays})` : `Payment terms: Net ${paymentDays}`, 5.8, false, MUTED);
-  txt(330, y - 52, data.documentType === 'invoice' ? 'Taxes/duties: per agreed Incoterm unless included.' : `Delivery basis: ${pricingBasis}`, 5.8, false, MUTED);
+  txt(330, y - 52, data.documentType === 'invoice' ? 'Taxes/duties: per agreed Incoterm unless included.' : `Delivery basis: ${deliveryBasis}`, 5.8, false, MUTED);
 
   y -= 82;
   box(24, y - 56, 564, 56, '#ffffff', LINE);

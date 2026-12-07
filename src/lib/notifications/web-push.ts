@@ -1,7 +1,7 @@
 // S36-MOBILE-371: server-side web push send.
 // No-ops safely until WEB_PUSH_PUBLIC_KEY + WEB_PUSH_PRIVATE_KEY are configured.
 import webpush from 'web-push';
-import { pushScopesFor } from './communication-scope';
+import { COMMUNICATION_PUSH_SCOPE, communicationActionUrl, pushScopesFor } from './communication-scope';
 
 export type PushPayload = { title: string; body: string; action_url?: string; priority?: string; id?: string; type?: string; icon?: string; badge?: string };
 
@@ -17,7 +17,7 @@ function ensureConfigured(): boolean {
   return configured;
 }
 
-type SubRow = { id: string; user_id: string; endpoint: string; auth_key: string; p256dh: string };
+type SubRow = { id: string; user_id: string; app_scope: string; endpoint: string; auth_key: string; p256dh: string };
 // Loosely typed to accept either the admin or server Supabase client.
 type AnyClient = { from: (table: string) => any };
 
@@ -46,27 +46,40 @@ async function unreadMailBadge(supabase: AnyClient, organizationId: string | und
   return Math.max(1, Math.min(Number(count || 1), 999));
 }
 
-function declarativePayload(payload: PushPayload, badgeCount: number) {
-  const navigate = safeNavigate(payload.action_url);
+function declarativePayload(payload: PushPayload, badgeCount: number, appScope: string) {
+  // Apply the same product boundary when WebKit renders/clicks a notification
+  // without running our service worker. The CRM copy keeps its CRM deep link.
+  const isMail = appScope === COMMUNICATION_PUSH_SCOPE;
+  const actionUrl = isMail ? communicationActionUrl(payload.type, payload.action_url) : payload.action_url;
+  const navigate = safeNavigate(actionUrl);
+  const icon = isMail ? '/icons/setu-mail-192.png' : payload.icon || '/icons/icon-192.png';
+  const badge = isMail ? icon : payload.badge || icon;
+  const title = payload.title || (isMail ? 'SETU Mail' : 'SETU Flow alert');
+  const body = payload.body || (isMail
+    ? 'You have a new Mail or Calendar notification.'
+    : 'A workflow notification needs your attention.');
   return {
     web_push: 8030,
+    // Recent WebKit and the worker use the top-level badge value.
     app_badge: String(badgeCount),
-    title: payload.title,
-    body: payload.body,
-    action_url: payload.action_url,
+    title,
+    body,
+    action_url: actionUrl,
     priority: payload.priority,
     id: payload.id,
     type: payload.type,
-    icon: payload.icon,
-    badge: payload.badge,
+    icon,
+    badge,
     notification: {
-      title: payload.title || 'SETU Mail',
-      body: payload.body || 'You have a new Mail or Calendar notification.',
+      title,
+      body,
       navigate,
       silent: false,
-      tag: payload.id || `${payload.type || 'mail_received'}:${navigate}`,
-      icon: payload.icon || '/icons/setu-mail-192.png',
-      data: { type: payload.type || 'mail_received', action_url: payload.action_url || '/mail' },
+      // Safari 18.4/18.5 originally read this from the notification object.
+      app_badge: String(badgeCount),
+      tag: payload.id || `${payload.type || 'setuflow-notification'}:${navigate}`,
+      icon: safeNavigate(icon),
+      data: { type: payload.type, action_url: actionUrl || '/mail' },
     },
   };
 }
@@ -75,7 +88,7 @@ export async function sendWebPushToUsers(supabase: AnyClient, userIds: string[],
   if (!ensureConfigured()) return { sent: 0, pruned: 0, skipped: 'vapid-not-configured' };
   if (!userIds.length) return { sent: 0, pruned: 0 };
 
-  let query = supabase.from('push_subscriptions').select('id,user_id,endpoint,auth_key,p256dh')
+  let query = supabase.from('push_subscriptions').select('id,user_id,app_scope,endpoint,auth_key,p256dh')
     .in('user_id', userIds).in('app_scope', pushScopesFor(payload.type, organizationId));
   if (organizationId) query = query.eq('organization_id', organizationId);
   const { data, error } = await query;
@@ -93,7 +106,7 @@ export async function sendWebPushToUsers(supabase: AnyClient, userIds: string[],
 
   await Promise.all(subs.map(async (s) => {
     try {
-      const body = JSON.stringify(declarativePayload(payload, badgeCounts.get(s.user_id) || 1));
+      const body = JSON.stringify(declarativePayload(payload, badgeCounts.get(s.user_id) || 1, s.app_scope));
       const result = await webpush.sendNotification({ endpoint: s.endpoint, keys: { auth: s.auth_key, p256dh: s.p256dh } }, body);
       sent += 1;
       console.info('[setu-communications:push] accepted', { provider: s.endpoint.includes('web.push.apple.com') ? 'apple' : 'webpush', statusCode: result.statusCode, type: payload.type, userId: s.user_id });

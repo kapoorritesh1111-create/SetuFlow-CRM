@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { classifyInboundAction } from '../../src/features/integrations/interakt/actionable-queue';
-import { activeInboundQueue, inboundActionQueueHref } from '../../src/features/integrations/interakt/inbound-action-page';
+import { activeInboundQueue, hasCompleteInboundQueuePage, inboundActionQueueHref } from '../../src/features/integrations/interakt/inbound-action-page';
 
 test('Owner and Inbound share a strict allowlist and canonical drilldown', () => {
   assert.equal(activeInboundQueue('reply_now'), 'reply_now');
@@ -16,4 +16,16 @@ test('manual review persists above missing transcript evidence, but never reopen
   assert.equal(classifyInboundAction(input).reason,'manual_review');
   assert.equal(classifyInboundAction({...input, intake:{...input.intake,qualified_lead_id:'converted-fixture'}}).queue,'linked_converted');
   assert.equal(classifyInboundAction({...input, manualReview:null}).reason,'conversation_evidence_incomplete');
+});
+
+test('inbound action drills distinguish a verified zero from unavailable or partial rows', () => {
+  const reply = { next_action: { queue: 'reply_now' } };
+  const waiting = { next_action: { queue: 'waiting' } };
+  assert.equal(hasCompleteInboundQueuePage('reply_now', 0, 0, [], 15, 0), true);
+  assert.equal(hasCompleteInboundQueuePage('reply_now', 2, 2, [], 15, 15), true);
+  assert.equal(hasCompleteInboundQueuePage('reply_now', 2, 2, [reply], 15, 1), true);
+  assert.equal(hasCompleteInboundQueuePage('reply_now', undefined, undefined, [], 15, 0), false);
+  assert.equal(hasCompleteInboundQueuePage('reply_now', 0, undefined, [], 15, 0), false);
+  assert.equal(hasCompleteInboundQueuePage('reply_now', 2, 2, [reply], 15, 0), false);
+  assert.equal(hasCompleteInboundQueuePage('reply_now', 1, 1, [waiting], 15, 0), false);
 });

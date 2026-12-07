@@ -47,6 +47,17 @@ export function summarizeStarkQuote(currency: string, items: Item[], charges: Ch
   };
 }
 
+/** Staff review surfaces use exactly the same saved amounts and rounding as the issued PDF. */
+export function summarizeStarkQuotePreview(currency: string, items: Item[], charges: Charge[], gst: number) {
+  try {
+    return summarizeStarkQuote(currency, items, charges, gst);
+  } catch {
+    // Incomplete/mixed-currency drafts must not display a conflicting estimate
+    // or make the share controls appear ready. Issuance has its own validation.
+    return null;
+  }
+}
+
 const SMALL = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen'];
 const TENS = ['', '', 'twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
 

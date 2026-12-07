@@ -35,6 +35,7 @@ test('Postgres queue totals and filtered pages share evidence, filters and role 
   try {
     await db.exec(schema);
     await db.exec(await readFile('supabase/migrations/20261205144928_s52_global_inbound_action_queues.sql', 'utf8'));
+    await db.exec(await readFile('supabase/migrations/20261205171019_s52_inbound_set_based_counts.sql', 'utf8'));
     await db.exec('begin');
     const now = new Date((await db.query('select now() as n')).rows[0].n).toISOString();
     const at = (hours: number) => new Date(Date.parse(now) + hours * 3_600_000).toISOString();
@@ -94,9 +95,9 @@ test('Postgres queue totals and filtered pages share evidence, filters and role 
           followUp,manualReview:f.review?{active:true,reason:'QA review',markedAt:at(-1)}:null}));
       }
     }
-    const read = async (opts: { tenant?: string; assigned?: string; q?: string; provider?: string; queue?: string; countOnly?: boolean; limit?: number; offset?: number } = {}) =>
-      (await db.query('select public.stark_inbound_workspace_action_page($1,$2,$3,\'all\',\'all\',\'all\',null,\'name\',$4,$5,$6,$7,$8) as result',
-        [opts.tenant??org,opts.assigned??null,opts.q??null,opts.limit??50,opts.offset??0,opts.provider??'all',opts.queue??null,opts.countOnly??false])).rows[0].result;
+    const read = async (opts: { tenant?: string; assigned?: string; q?: string; provider?: string; queue?: string; countOnly?: boolean; limit?: number; offset?: number; status?: string } = {}) =>
+      (await db.query('select public.stark_inbound_workspace_action_page($1,$2,$3,$9,\'all\',\'all\',null,\'name\',$4,$5,$6,$7,$8) as result',
+        [opts.tenant??org,opts.assigned??null,opts.q??null,opts.limit??50,opts.offset??0,opts.provider??'all',opts.queue??null,opts.countOnly??false,opts.status??'all'])).rows[0].result;
     await db.exec('set local role service_role');
     const all = await read();
     assert.equal(all.rows.length, expected.size);
@@ -117,6 +118,20 @@ test('Postgres queue totals and filtered pages share evidence, filters and role 
     assert.equal(india.rows[0].id,uuid(5));
     assert.equal(india.stats.actionTotal,1);
     assert.equal((await read({tenant:other})).stats.actionTotal,0);
+
+    const calls = [{}, { countOnly: true }, { status: 'overdue' }, { status: 'overdue', countOnly: true },
+      { assigned: owner, queue: 'review' }, filter, { ...filter, offset: 1 },
+      { q: '+91 123-456-789', provider: 'indiamart', queue: 'follow_up' }, { tenant: other }];
+    const baseline = [];
+    for (const opts of calls) baseline.push(await read(opts));
+    await db.exec('reset role');
+    await db.exec(await readFile('supabase/migrations/20261207173700_s52_inbound_compact_message_facts.sql', 'utf8'));
+    await db.exec('set local role service_role');
+    for (const [index, opts] of calls.entries()) assert.deepEqual(await read(opts), baseline[index], JSON.stringify(opts));
+    await db.exec('reset role');
+    await db.exec(await readFile('supabase/rollbacks/20261207173700_s52_inbound_compact_message_facts.sql', 'utf8'));
+    await db.exec('set local role service_role');
+    assert.deepEqual(await read({ countOnly: true }), baseline[1]);
     await db.exec('rollback');
     assert.equal((await db.query(`select has_function_privilege('authenticated', 'public.stark_inbound_workspace_action_page(uuid,uuid,text,text,text,text,text,text,integer,integer,text,text,boolean)', 'execute') as allowed`)).rows[0].allowed,false);
     await db.exec(await readFile('supabase/rollbacks/20261205144928_s52_global_inbound_action_queues.sql','utf8'));

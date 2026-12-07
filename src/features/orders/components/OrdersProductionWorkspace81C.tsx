@@ -1,5 +1,7 @@
 'use client';
 
+import type { QuotePricingBasis } from '@/lib/pricing-basis-contract';
+
 import { useMemo, useState } from 'react';
 import {
   approveActualOrderLinesGateAction,
@@ -9,10 +11,10 @@ import {
 } from '@/features/orders/server';
 
 export type CatalogOrderOption8S = { id: string; label: string; productName: string; variantName?: string | null; skuCode?: string | null; hsnCode?: string | null; pricingType?: string | null; basisLabel: string; fobPrice: number | null; exFactoryPrice: number | null; bulkPrice: number | null; currency: string };
-export type OrderLineComparison8S = { id: string; productName: string; variantName?: string | null; skuCode?: string | null; hsnCode?: string | null; quotedQuantity: number | null; actualQuantity: number | null; unitOfMeasure: string | null; unitPrice: number | null; currency: string | null; quotedTotal: number | null; lineTotal: number | null; status: 'unchanged' | 'changed' | 'removed' | 'added' | 'needs_actual_lines'; reason?: string | null; isActual: boolean; pricingBasis?: string | null };
+export type OrderLineComparison8S = { id: string; productName: string; variantName?: string | null; skuCode?: string | null; hsnCode?: string | null; quotedQuantity: number | null; actualQuantity: number | null; unitOfMeasure: string | null; unitPrice: number | null; currency: string | null; quotedTotal: number | null; lineTotal: number | null; status: 'unchanged' | 'changed' | 'removed' | 'added' | 'needs_actual_lines'; reason?: string | null; isActual: boolean; pricingBasis?: QuotePricingBasis | null };
 export type ProductionOrderDocumentSend8X = { id: string; channel: string | null; recipient: string | null; recipientRole?: string | null; status: string | null; shareUrl?: string | null; sentAt?: string | null; openedAt?: string | null; openCount?: number | null };
 export type ProductionOrderDocument8W = { id: string; documentType: string | null; status: string | null; sentAt?: string | null; openedAt?: string | null; sends?: ProductionOrderDocumentSend8X[] };
-export type ProductionOrder8S = { orderId?: string | null; orderNumber?: string | null; quoteId: string; leadId: string; contractId: string | null; companyName: string; contactName?: string | null; productContext?: string | null; defaultRecipient?: string | null; defaultEmailRecipient?: string | null; defaultWhatsappRecipient?: string | null; defaultRecipientRole?: string | null; country: string | null; orgCountry: string | null; orderType: 'regional' | 'export'; currency: string | null; quotedTotal: number | null; actualTotal: number | null; status: string; executionState: string; currentStage?: string | null; approvalState?: string | null; sourceQuoteVersionId?: string | null; acceptedVersionId?: string | null; versionLabel?: string | null; documentCount: number; gateCount?: number; blockerCount: number; blockerReasons: string[]; nextAction: string; lines: OrderLineComparison8S[]; pricingBasis?: string | null; documents?: ProductionOrderDocument8W[] };
+export type ProductionOrder8S = { orderId?: string | null; orderNumber?: string | null; quoteId: string; leadId: string; contractId: string | null; companyName: string; contactName?: string | null; productContext?: string | null; defaultRecipient?: string | null; defaultEmailRecipient?: string | null; defaultWhatsappRecipient?: string | null; defaultRecipientRole?: string | null; country: string | null; orgCountry: string | null; orderType: 'regional' | 'export'; currency: string | null; quotedTotal: number | null; actualTotal: number | null; status: string; executionState: string; currentStage?: string | null; approvalState?: string | null; sourceQuoteVersionId?: string | null; acceptedVersionId?: string | null; versionLabel?: string | null; documentCount: number; gateCount?: number; blockerCount: number; blockerReasons: string[]; nextAction: string; lines: OrderLineComparison8S[]; pricingBasis?: QuotePricingBasis | null; documents?: ProductionOrderDocument8W[] };
 
 type Filter = 'all' | 'regional' | 'export';
 type Chip = 'all' | 'ready' | 'approval' | 'docs';

@@ -42,6 +42,18 @@ export function normalizeIndianHsn(v: unknown) {
   return /^(?:\d{4}|\d{6}|\d{8})$/.test(digits) && !/^0+$/.test(digits) ? digits : '';
 }
 
+// HSN syntax alone is not evidence of classification. Saved quote fields and
+// unreviewed legacy catalog values can still exist in historical records.
+export function resolveVerifiedStarkPackagingHsn(
+  identity: { authoritativeHsn: string } | null | undefined,
+  reviewed: unknown,
+  catalog: { hsn_code?: unknown; hsn_review_status?: unknown } | null | undefined,
+) {
+  const verifiedCatalog = catalog?.hsn_review_status === 'verified' ? catalog.hsn_code : '';
+  return [reviewed, verifiedCatalog, identity?.authoritativeHsn]
+    .map(normalizeIndianHsn).find(isFullIndianHsn) ?? '';
+}
+
 export function resolveStarkPackagingIdentity(row: unknown, familyName?: unknown, savedSize?: unknown) {
   const line = record(row);
   if (line.line_type !== 'packaging') return null;

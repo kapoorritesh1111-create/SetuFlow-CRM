@@ -1,5 +1,6 @@
 import StarkPackagingHsnPanel from './stark-packaging-hsn-panel';
 import { quoteLineGst, STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
+import { summarizeStarkQuotePreview, useStarkReference } from '@/lib/quotes/stark-reference-data';
 import Link from 'next/link';
 import type { LeadProfileData } from '@/lib/queries/leads';
 import { createLeadQuoteDraftFromLead } from '@/features/quotes/server/lead-draft-actions';
@@ -47,7 +48,15 @@ function lineItems(quote: any | null, data: LeadProfileData) {
 function optionalChargeTotal(quote: any | null) { return (quote?.optionalCharges ?? []).reduce((sum: number, item: any) => sum + Math.max(0, Number(item.amount ?? 0)), 0); }
 function pricingV5TaxTotal(quote: any | null) { return packagingLineItems(quote).reduce((sum: number, item: any) => sum + quoteLineGst(item, quote?.organization_id), 0); }
 function quoteSubtotal(quote: any | null, data: LeadProfileData) { return lineItems(quote, data).reduce((sum: number, item: any) => sum + defaultMoq(item) * finalPrice(item), 0) + packagingLineItems(quote).reduce((sum: number, item: any) => sum + defaultMoq(item) * finalPrice(item), 0) + optionalChargeTotal(quote); }
-function quoteTotal(quote: any | null, data: LeadProfileData) { return quoteSubtotal(quote, data) + pricingV5TaxTotal(quote); }
+function quoteTotal(quote: any | null, data: LeadProfileData) {
+  const tax = pricingV5TaxTotal(quote);
+  if (quote && useStarkReference(quote.organization_id, quote.status)) {
+    const savedLines = (quote.lineItems ?? []).filter((line: any) =>
+      !(line.input_snapshot_json?.source === 'lead_requirement' && Number(line.unit_price ?? 0) <= 0));
+    return summarizeStarkQuotePreview(quoteCurrency(data, quote), savedLines, quote.optionalCharges ?? [], tax)?.net ?? Number.NaN;
+  }
+  return quoteSubtotal(quote, data) + tax;
+}
 function lineApprovalRequired(item: any) { const price = finalPrice(item); const meta = item.calculation_meta || {}; return price <= 0 || item.override_status === 'approval_required' || meta.approval_required === true || Boolean(item.is_price_overridden || item.is_overridden); }
 function quoteNeedsApproval(quote: any | null, data: LeadProfileData) { return Boolean(quote?.approval_required) || lineItems(quote, data).some((item: any) => lineApprovalRequired(item)); }
 function HiddenQuoteFields({ data, quote, approvalRequired }: { data: LeadProfileData; quote: any; approvalRequired?: boolean }) { return <><input type="hidden" name="lead_id" value={data.lead!.id} /><input type="hidden" name="quote_id" value={quote.id} /><input type="hidden" name="quote_currency" value={quoteCurrency(data, quote)} />{typeof approvalRequired === 'boolean' ? <input type="hidden" name="approval_required" value={approvalRequired ? 'true' : 'false'} /> : null}</>; }

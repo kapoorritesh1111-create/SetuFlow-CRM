@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { test } from 'node:test';
+import { require as tsxRequire } from 'tsx/cjs/api';
 import { resolveOrderHandoff } from '../src/features/orders/lib/order-handoff.ts';
-import { buildOrderDocumentPdf, getOrderDocumentQuantity } from '../src/lib/orders/order-document-pdf.ts';
+
+const { buildOrderDocumentPdf, getOrderDocumentQuantity, readOrderPricingBasis } = tsxRequire(
+  '../src/lib/orders/order-document-pdf.ts',
+  import.meta.url,
+);
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -69,6 +74,31 @@ test('8.2A Proforma and Order Confirmation preview render ordered quantity and c
   assert.equal(getOrderDocumentQuantity(line, 'packing_list'), 66);
   assert.equal(getOrderDocumentQuantity(line, 'delivery_note'), 50);
   assert.equal(getOrderDocumentQuantity({ ...line, dispatched_quantity: null }, 'dispatch_invoice'), 55);
+});
+
+
+test('order documents distinguish canonical pricing basis from delivery Incoterm', () => {
+  assert.equal(readOrderPricingBasis(' FOB '), 'fob');
+  assert.equal(readOrderPricingBasis('Ex-Factory'), 'ex_factory');
+  assert.equal(readOrderPricingBasis('CIF'), 'cif');
+  assert.equal(readOrderPricingBasis('Bulk/Kg'), 'bulk_chips');
+  for (const value of [null, undefined, '', 'case', 'units', 'DAP']) {
+    assert.equal(readOrderPricingBasis(value), null);
+  }
+
+  const data = {
+    documentType: 'order-confirmation', documentNo: 'TEST-basis', companyName: 'QA Buyer',
+    quoteId: 'qa-quote', contractId: 'qa-contract', quoteCurrency: 'INR',
+    deliveryBasisLabel: 'DAP',
+    lines: [{ productName: 'QA packaging', quantity: 2, unitPrice: 9 }],
+  };
+  const pdf = buildOrderDocumentPdf({ ...data, pricingBasis: 'fob' }).toString('latin1');
+  assert.match(pdf, /Pricing basis: FOB/);
+  assert.match(pdf, /Delivery basis: DAP/);
+  assert.match(pdf, /Subtotal: INR 18\.00/);
+  const missingPricingBasis = buildOrderDocumentPdf(data).toString('latin1');
+  assert.match(missingPricingBasis, /Pricing basis: As agreed/);
+  assert.match(missingPricingBasis, /Delivery basis: DAP/);
 });
 
 test('8.2A preview-only document flow cannot create approved documents', () => {

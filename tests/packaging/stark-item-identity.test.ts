@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeIndianHsn, resolveStarkPackagingIdentity as identity } from '../../src/lib/quotes/stark-item-identity';
+import { normalizeIndianHsn, resolveVerifiedStarkPackagingHsn, resolveStarkPackagingIdentity as identity } from '../../src/lib/quotes/stark-item-identity';
 
 const sample = {
   id:'line-one', line_type:'packaging', packaging_family_id:'pouch-family',
@@ -41,4 +41,14 @@ test('Guru proposes sourced headings, never a fake exact classification',()=>{
   assert.equal(normalizeIndianHsn('3923.21.00'),'39232100');
   assert.equal(normalizeIndianHsn('see 39232100'),'');
   assert.equal(normalizeIndianHsn('00000000'),'');
+});
+
+test('Stark packaging HSN uses the exact registry over verified catalog and rejects unreviewed legacy codes',()=>{
+  const verified = {hsn_code:'39239999',hsn_review_status:'verified'};
+  assert.equal(resolveVerifiedStarkPackagingHsn(null,'39232990',verified),'39232990');
+  assert.equal(resolveVerifiedStarkPackagingHsn(null,undefined,verified),'39239999');
+  for (const status of [undefined,'pending_review','rejected','not_required']) {
+    assert.equal(resolveVerifiedStarkPackagingHsn(null,undefined,{...verified,hsn_review_status:status}),'');
+  }
+  assert.equal(resolveVerifiedStarkPackagingHsn({authoritativeHsn:'39232100'},'3923',null),'39232100');
 });

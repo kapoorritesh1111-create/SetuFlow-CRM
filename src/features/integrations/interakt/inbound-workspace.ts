@@ -6,7 +6,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { requireWorkspace } from '@/lib/workspace/auth';
 import { createClient } from '@/lib/supabase/server';
 import { classifyInboundAction, type InboundActionMessage } from './actionable-queue';
-import { activeInboundQueue, ACTIVE_INBOUND_QUEUES, type ActiveInboundQueue } from './inbound-action-page';
+import { activeInboundQueue, ACTIVE_INBOUND_QUEUES, hasCompleteInboundQueuePage, InboundActionQueueUnavailableError, type ActiveInboundQueue } from './inbound-action-page';
 import { readPackagingKpiPages } from '@/lib/reporting/packaging-kpis';
 
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
@@ -208,16 +208,20 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
   const owner = canSeeAll ? safeSearch(input.owner) : '';
   const sort = clean(input.sort) || 'recent';
   const queue = activeInboundQueue(input.queue);
+  const offset = (page - 1) * pageSize;
   const readPage = (rpc: string) => readInboundRpcCached(rpc, organizationId, scopedUserId,
-    q || null, status, guru, source, provider, owner || null, sort, pageSize, (page - 1) * pageSize, queue);
+    q || null, status, guru, source, provider, owner || null, sort, pageSize, offset, queue);
   const data = await readPage('stark_inbound_workspace_action_page').catch(async error => {
     // Preserve the ordinary inbox during a rollout mismatch, but never
     // display a partial sample or a zero as the selected global queue.
-    if (queue) throw new Error('The selected action queue is temporarily unavailable.', { cause: error });
+    if (queue) throw new InboundActionQueueUnavailableError(error);
     return readPage('stark_inbound_workspace_page');
   });
   const payload = (data ?? {}) as { rows?: any[]; stats?: Record<string, number> & { actionCounts?: ActionCounts; actionTotal?: number } };
   const actionSummary = actionCountSummary(payload.stats);
+  if (queue && !hasCompleteInboundQueuePage(queue, payload.stats?.filteredCount, actionSummary?.counts[queue], payload.rows, pageSize, offset)) {
+    throw new InboundActionQueueUnavailableError();
+  }
   const payloadRows = payload.rows ?? [];
   const priorConversationIds = new Set<string>();
   const latestNoteByIntake = new Map<string, any>();

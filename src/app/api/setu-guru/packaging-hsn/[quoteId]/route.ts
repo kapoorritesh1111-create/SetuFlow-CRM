@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { useStarkReference } from '@/lib/quotes/stark-reference-data';
-import { GST_HSN_SEARCH, isFullIndianHsn, normalizeIndianHsn, resolveStarkPackagingIdentity } from '@/lib/quotes/stark-item-identity';
+import { GST_HSN_SEARCH, normalizeIndianHsn, resolveStarkPackagingIdentity, resolveVerifiedStarkPackagingHsn } from '@/lib/quotes/stark-item-identity';
 import { allocateStarkItemCodes, readStarkHsnReviews, starkHsnReviewTable } from '@/lib/quotes/stark-hsn-reviews.server';
 
 export const dynamic = 'force-dynamic';
@@ -31,8 +31,8 @@ async function readQuote(quoteId: string) {
   const [families, variations, variants, products, sizes] = await Promise.all([
     read('packaging_service_families','id,name',ids('packaging_family_id')),
     read('packaging_product_variations','id,sku_code,metadata,width_mm,height_mm,bottom_gusset_each_mm',ids('packaging_product_variation_id')),
-    read('product_variants','id,product_id,sku_code,hsn_code',ids('product_variant_id')),
-    read('products','id,sku,sku_code,hsn_code',ids('product_id')),
+    read('product_variants','id,product_id,sku_code,hsn_code,hsn_review_status',ids('product_variant_id')),
+    read('products','id,sku,sku_code,hsn_code,hsn_review_status',ids('product_id')),
     read('packaging_size_profiles_v5','id,width_mm,height_mm,bottom_gusset_each_mm',
       [...new Set((lines.data??[]).map((line:any)=>line.packaging_size_profile_v5_id ?? line.input_snapshot_json?.input?.size_profile_id).filter(Boolean))]),
   ]);
@@ -49,13 +49,12 @@ async function readQuote(quoteId: string) {
     const product = find(products,line.product_id);
     const savedItemCode = [snap.item_code,variant?.sku_code,variation?.sku_code,product?.sku_code,product?.sku]
       .find(code=>typeof code==='string'&&code.trim());
-    const existingHsn = [snap.hsn_code,snap.hsn_sac,variation?.metadata?.hsn_code,variant?.hsn_code,product?.hsn_code]
-      .map(normalizeIndianHsn).find(isFullIndianHsn) ?? '';
+    const catalog = line.product_variant_id ? variant : product;
     const s = snap.input?.custom_size ?? snap.dimensions_structured ?? snap.input ?? {};
     const dimensions = [s.width_mm,s.height_mm].map(Number);
     const label = identity.label + (dimensions.every(v=>Number.isFinite(v)&&v>0) ? ' · '+dimensions.join(' × ')+' mm' : '');
-    return [{ ...identity, label, lineId:line.id, itemCode:savedItemCode ?? '', existingHsn }];
-  }) as Array<NonNullable<ReturnType<typeof resolveStarkPackagingIdentity>> & {lineId:string;itemCode:string;existingHsn:string}>;
+    return [{ ...identity, label, lineId:line.id, itemCode:savedItemCode ?? '', catalog }];
+  }) as Array<NonNullable<ReturnType<typeof resolveStarkPackagingIdentity>> & {lineId:string;itemCode:string;catalog:{hsn_code?:unknown;hsn_review_status?:unknown}|null|undefined}>;
   let numbers: Map<string,string>;
   try { numbers=await allocateStarkItemCodes(rows.filter(row=>!row.itemCode)); }
   catch { return {error:fail('Packaging item numbering is unavailable.',503)} as const; }
@@ -68,7 +67,7 @@ export async function GET(_request:Request,{params}:{params:{quoteId:string}}) {
   const r = await readQuote(params.quoteId);
   if (r.error) return r.error;
   return NextResponse.json({canApprove:r.canApprove && r.review.available, available:r.review.available, searchUrl:GST_HSN_SEARCH,
-    lines:r.rows.map(({key,existingHsn,...row})=>({...row,identityToken:key,hsn:existingHsn||r.review.codes.get(key)||row.authoritativeHsn||null}))},
+    lines:r.rows.map(({key,catalog,...row})=>({...row,identityToken:key,hsn:resolveVerifiedStarkPackagingHsn(row,r.review.codes.get(key),catalog)||null}))},
     {headers:{'Cache-Control':'private, no-store'}});
 }
 
@@ -85,7 +84,7 @@ export async function POST(request:Request,{params}:{params:{quoteId:string}}) {
   if (!r.review.available) return fail('HSN approval storage is unavailable.',503);
   const row = r.rows.find(line=>line.lineId===body.lineId);
   if (!row || row.itemCode!==body.itemCode || row.key!==body.identityToken) return fail('The packaging line changed. Reload it before approving.',409);
-  const previous = row.existingHsn || r.review.codes.get(row.key) || row.authoritativeHsn;
+  const previous = resolveVerifiedStarkPackagingHsn(row,r.review.codes.get(row.key),row.catalog);
   if (previous) return previous === hsn ? NextResponse.json({hsn}) : fail('A verified code already exists. No code was overwritten.',409);
   const table = starkHsnReviewTable();
   if (!table) return fail('HSN approval storage is unavailable.',503);
