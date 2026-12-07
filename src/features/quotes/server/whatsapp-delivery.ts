@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
 import { requireWorkspace } from '@/lib/workspace/auth';
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 
 const PRODUCTION_SHARE_ORIGIN = 'https://www.setuflowcrm.com';
 
@@ -63,6 +64,9 @@ export async function sendQuoteViaWhatsApp(input: { quoteId: string; leadId: str
   const workspace = await requireWorkspace();
   if (!workspace.organization || workspace.organization.id !== input.organizationId) {
     throw new Error('Workspace organization mismatch.');
+  }
+  if (workspace.organization.id === STARK_PACKMATE_ID) {
+    throw new Error('Use the Stark Packmate customer quotation package to share via WhatsApp.');
   }
 
   const supabase: any = await createClient();

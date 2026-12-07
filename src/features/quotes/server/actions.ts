@@ -19,6 +19,7 @@ import { getLeadProgressionGuard } from '@/lib/document-requirements';
 import { writeAuditLog } from '@/lib/auditLog';
 import { convertQuoteLinePrice, getQuoteFxLockFromNotes, resolveWeeklyQuoteFxLock, type QuoteFxLock } from '@/lib/quote-fx';
 import { leadQuoteGateMessage, quoteApprovalBlocker, type QuoteApprovalState } from '@/lib/quote-gate';
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 
 export type QuoteActionState = { error?: string; success?: string; record?: any; mode?: 'create' | 'update' };
 
@@ -584,6 +585,9 @@ export async function createQuote(_: QuoteActionState | undefined, formData: For
   const rfqId = String(formData.get('rfq_id') ?? '').trim() || null;
   const currency = normalizeQuoteDisplayCurrency(String(formData.get('currency') ?? '').trim());
   const status = String(formData.get('status') ?? 'draft').trim() || 'draft';
+  if (organization.id === STARK_PACKMATE_ID && status === 'sent') {
+    return { error: 'Save the draft, then share the Stark Packmate customer quotation package from Quote Review.' };
+  }
   const templateId = String(formData.get('template_id') ?? '').trim() || null;
   let approvalRequired = String(formData.get('approval_required') ?? '').trim() === 'true';
   let approvalState = (String(formData.get('approval_state') ?? '').trim() ||
@@ -1121,6 +1125,9 @@ export async function updateQuoteWorkflow(_: QuoteActionState | undefined, formD
     };
   }
   const status = String(formData.get('status') ?? 'draft').trim() || 'draft';
+  if (organization.id === STARK_PACKMATE_ID && status === 'sent') {
+    return { error: 'Save the draft, then share the Stark Packmate customer quotation package from Quote Review.' };
+  }
   const currency = normalizeQuoteDisplayCurrency(String(formData.get('currency') ?? '').trim());
   const templateId = String(formData.get('template_id') ?? '').trim() || null;
   let approvalRequired = String(formData.get('approval_required') ?? '').trim() === 'true';

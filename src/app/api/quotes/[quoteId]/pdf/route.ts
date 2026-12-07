@@ -1,3 +1,8 @@
+import { getFrozenStarkRender } from '@/lib/quotes/stark-quote-render-context.server';
+import { isStarkQuoteIssuanceToken, readLatestStarkQuotePdf, readStarkQuotePdf } from '@/lib/quotes/stark-quote-issuance';
+import { illustratedStarkCreator } from '@/lib/quotes/stark-brand-assets';
+import { renderStarkReferencePdf, type StarkReferencePdfData } from '@/lib/quotes/stark-packmate-reference-pdf';
+import { starkAmountInWords, summarizeStarkQuote, useStarkReference } from '@/lib/quotes/stark-reference-data';
 import { quoteLineGst } from '@/lib/quotes/stark-label-gst';
 import QRCode from 'qrcode';
 import { parsePdfImage } from '@/lib/pdf/organization-logo';
@@ -23,7 +28,7 @@ const NL = String.fromCharCode(10);
 const BS = String.fromCharCode(92);
 
 type PdfText = { x: number; y: number; text: string; size: number; bold: boolean; color: string; right: boolean };
-type PdfRow = { sku: string; product: string; family?: string; size?: string; construction?: string; detailLine?: string; specification?: string; specification2?: string; qty: number; basis: string; casePrice: number; total: number };
+type PdfRow = { sku: string; itemCode?: string; hsn?: string; referenceDetails?: string[]; product: string; family?: string; size?: string; construction?: string; detailLine?: string; specification?: string; specification2?: string; qty: number; basis: string; casePrice: number; total: number };
 type PdfData = {
   quoteNo: string;
   volumeSuggestions?: string[];
@@ -612,18 +617,158 @@ function buildPdf(data: PdfData) {
   return Buffer.from(pdf, 'binary');
 }
 
+function resolveStarkReviewOrigin(requestOrigin: string) {
+  const configured = process.env.NEXT_PUBLIC_APP_URL || 'https://setuflowcrm.com';
+  const previewHosts = [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL].filter(Boolean);
+  const requested = new URL(requestOrigin);
+  if (process.env.VERCEL_ENV === 'preview' && requested.protocol === 'https:' && previewHosts.includes(requested.host)) return requested.origin;
+  if (process.env.NODE_ENV === 'development' && ['localhost', '127.0.0.1'].includes(requested.hostname)) return requested.origin;
+  return new URL(configured).origin;
+}
+
+function asObject(value: unknown): Record<string, any> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
+}
+
+function strings(...values: unknown[]) {
+  return values.flatMap(value => Array.isArray(value) ? value : [value])
+    .filter((value): value is string => typeof value === 'string')
+    .map(value => value.trim()).filter(Boolean);
+}
+
+function addressLines(raw: unknown) {
+  if (typeof raw === 'string') return raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const a = asObject(raw);
+  return strings(a.company_name ?? a.name, a.address_line1 ?? a.line1, a.address_line2 ?? a.line2,
+    strings(a.city, a.state, a.postal_code, a.country).join(', '),
+    strings(a.contact_name, a.phone).join(', '), a.email, a.gstin ? 'GSTIN: ' + a.gstin : '');
+}
+
+async function ownCreatorPhoto(db: any, avatar: unknown, userId: string): Promise<PdfImage | null> {
+  try {
+    const url = new URL(String(avatar ?? ''));
+    if (url.origin !== new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || '').origin) return null;
+    const prefix = '/storage/v1/object/public/avatars/' + userId + '/';
+    if (!url.pathname.startsWith(prefix)) return null;
+    const file = url.pathname.slice(prefix.length);
+    if (!/^avatar-[\w.-]+\.(png|jpe?g)$/i.test(file) || file.includes('..')) return null;
+    const { data, error } = await db.storage.from('avatars').download(userId + '/' + file);
+    return !error && data && data.size <= 2_000_000 ? parsePdfImage(Buffer.from(await data.arrayBuffer()), data.type) : null;
+  } catch { return null; }
+}
+
+async function buildStarkReferenceData(input: {
+  quote: any; quoteVersion: any; db: any; org: any; leadRow: any; creatorProfile: any;
+  rows: PdfRow[]; lines: any[]; charges: any[]; tax: number; logoImage: PdfImage | null;
+  reviewQrImage: PdfImage | null; secureReviewUrl?: string; currency: string; currentCustomerMessage: string;
+  volumeSuggestions: string[]; leadTime: string; paymentTerms: string; deliveryTerms: string; exportDestination: string;
+}): Promise<StarkReferencePdfData> {
+  const { quote, quoteVersion, db, org, leadRow, creatorProfile, currency } = input;
+  const organizationId = String(quote.organization_id ?? org.id);
+  const admin = createAdminSupabaseClient() as any;
+  const actorId = quote.created_by ?? quoteVersion?.created_by;
+  const creatorMatches = Boolean(actorId && creatorProfile?.id === actorId);
+  const [settingsResult, creatorMembership] = await Promise.all([
+    admin ? admin.from('stark_quote_document_settings').select('config').eq('organization_id', organizationId).maybeSingle() : null,
+    actorId ? db.from('organization_members').select('user_id').eq('organization_id', organizationId).eq('user_id', actorId).eq('is_active', true).maybeSingle() : null,
+  ]);
+  const settings = asObject(settingsResult?.data?.config);
+  const legal = asObject(settings.legal);
+  const bank = asObject(settings.bank);
+  const bankMatchesCurrency = String(bank.currency ?? '').trim().toUpperCase() === currency &&
+    Boolean(bank.bank_name && bank.account_name && (bank.account_number || bank.iban));
+  const card = creatorMembership?.data ? await db.from('my_card_settings').select('primary_phone,business_email')
+    .eq('user_id', actorId).eq('organization_id', organizationId).eq('is_public', true).maybeSingle() : null;
+  const isVerifiedCreator = Boolean(creatorMembership?.data && creatorMatches);
+  const photo = isVerifiedCreator ? await ownCreatorPhoto(db, creatorProfile?.avatar_url, actorId) : null;
+  const creatorImage = photo ?? (isVerifiedCreator ? illustratedStarkCreator(actorId) : null);
+  const creator = creatorMembership?.data && creatorMatches
+    ? strings(creatorProfile?.full_name, card?.data?.business_email ?? creatorProfile?.email, card?.data?.primary_phone) : [];
+  const quoteMeta = asObject(quote.industry_metadata);
+  const leadMeta = asObject(leadRow?.industry_metadata);
+  const billing = addressLines(quoteMeta.billing_address ?? leadMeta.billing_address);
+  const shipping = addressLines(quoteMeta.shipping_address ?? leadMeta.shipping_address);
+  const storedTerms = commercialValue(input.currentCustomerMessage, 'Payment terms');
+  const totals = summarizeStarkQuote(currency, input.lines, input.charges, input.tax);
+  const fraction = new Intl.NumberFormat('en', {style:'currency',currency}).resolvedOptions().maximumFractionDigits ?? 2;
+  const formatMoney = (value: number, isRate = false) => (currency === 'INR' ? '₹' : currency + ' ') +
+    new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-GB', {
+      minimumFractionDigits: currency === 'INR' && Number.isInteger(value) ? 0 : fraction,
+      maximumFractionDigits: isRate ? Math.max(6, fraction) : fraction,
+    }).format(value);
+  const amountDate = new Date(quote.created_at);
+  const createdAt = Number.isNaN(amountDate.getTime()) ? '' : new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(amountDate) + ' IST';
+  return {
+    quoteNo: String(quote.quote_number ?? quote.id.slice(0, 8)),
+    quoteDate: dateText(quoteVersion?.created_at ?? quote.created_at),
+    createdAt, validUntil: dateText(quoteVersion?.valid_until ?? quote.valid_until),
+    seller: strings(org.legal_name || org.name, ...addressLines(org.registered_address),
+      strings(org.city, org.postal_code, org.headquarters_country).join(', '),
+      legal.cin ? 'CIN: ' + legal.cin : '',
+      [org.tax_id ? 'GSTIN: ' + org.tax_id : '', legal.pan ? 'PAN: ' + legal.pan : ''].filter(Boolean).join(' | '),
+      strings(org.contact_email, org.contact_phone).join(' | ')),
+    creator, creatorImage, creatorAvatarIsIllustration: Boolean(!photo && creatorImage), billedTo: billing.length ? billing : strings(leadRow?.company_name, leadRow?.contact_name, leadRow?.email, leadRow?.phone),
+    shippedTo: shipping,
+    shippingDetails: strings(settings.dispatch_lines, input.exportDestination ? 'Destination: ' + input.exportDestination : ''),
+    rows: input.rows.map(row => ({
+      product: row.product, size: row.size, details: row.referenceDetails ?? [],
+      itemCode: row.itemCode, hsn: row.hsn,
+      quantity: row.qty.toLocaleString(currency === 'INR' ? 'en-IN' : 'en-GB', { maximumFractionDigits: 6 }) +
+        (['pcs','kg'].includes(row.basis) ? ' ' + row.basis : ''),
+      rate: formatMoney(row.casePrice, true) + (['pcs','kg'].includes(row.basis) ? '/' + row.basis : ''),
+      total: formatMoney(row.total),
+    })),
+    alternatives: input.volumeSuggestions,
+    bankDetails: bankMatchesCurrency ? strings(bank.account_name && 'A/c Name: ' + bank.account_name,
+      bank.account_number && 'A/c No: ' + bank.account_number, bank.bank_name && 'Bank Name: ' + bank.bank_name,
+      bank.branch && 'Branch: ' + bank.branch, bank.ifsc && 'IFSC: ' + bank.ifsc,
+      bank.swift_code && 'SWIFT: ' + bank.swift_code, bank.iban && 'IBAN: ' + bank.iban,
+      bank.sort_code && 'Sort code: ' + bank.sort_code) : [],
+    totals: [
+      { label: 'Subtotal', value: formatMoney(totals.subtotal) },
+      ...totals.fees.map(fee => ({label: fee.label, value: formatMoney(fee.amount)})),
+      ...(totals.gst !== 0 ? [{ label: 'GST', value: formatMoney(totals.gst) }] : []),
+      { label: 'Net Total', value: formatMoney(totals.net), emphasis: true },
+    ],
+    amountInWords: starkAmountInWords(totals.net, currency),
+    commercialNote: strings(storedTerms && 'Payment terms: ' + storedTerms,
+      commercialValue(input.currentCustomerMessage,'Lead time') && 'Lead time: ' + input.leadTime,
+      input.deliveryTerms, STARK_PACKMATE_POLICY[2].points[0]).join(' | '),
+    footer: typeof settings.footer === 'string' ? settings.footer : '',
+    logoImage: input.logoImage, onlineQuoteQrImage: input.reviewQrImage, reviewUrl: input.secureReviewUrl,
+  };
+}
+
 export async function GET(request: Request, { params }: { params: { quoteId: string } }) {
   if (!hasSupabaseEnv) return NextResponse.json({ error: 'Supabase is not configured.' }, { status: 500 });
   const { quoteId } = params;
   const url=new URL(request.url);
   const token=String(url.searchParams.get('token')||'').trim();
   const download=url.searchParams.get('download')==='1';
+  const issuanceId = url.searchParams.get('issuance');
+  const frozenRender = getFrozenStarkRender(request);
+  if (!frozenRender && isStarkQuoteIssuanceToken(token)) {
+    const admin = createAdminSupabaseClient();
+    if (!admin) return NextResponse.json({error:'Quote service is unavailable.'},{status:503});
+    try {
+      const issued = await readStarkQuotePdf(admin, {quoteId, token});
+      return issued ? quotePdfResponse(issued.bytes, quoteId, download) : NextResponse.json({error:'Quote link not found.'},{status:404});
+    } catch {
+      return NextResponse.json({error:'Issued quotation could not be loaded.'},{status:503});
+    }
+  }
 
   let workspace:any=null;
   let organizationId:string|null=null;
   let db:any=null;
 
-  if(token){
+  if (frozenRender) {
+    if (frozenRender.source.quote.id !== quoteId) return NextResponse.json({error:'Quote not found.'},{status:404});
+    organizationId = String(frozenRender.source.quote.organization_id ?? '');
+    db = frozenRender.admin;
+  } else if(token){
     const admin=createAdminSupabaseClient() as any;
     if(!admin) return NextResponse.json({error:'Quote service is not configured.'},{status:500});
     const {data:publicQuote,error:publicError}=await admin.from('quotes')
@@ -643,25 +788,48 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
 
   if (!organizationId) return NextResponse.json({ error: 'Workspace not found.' }, { status: 403 });
   const resolvedOrganizationId=organizationId;
-  const { data: quote, error } = await db.from('quotes').select('id, quote_number, lead_id, created_by, current_version_id, sent_version_id, currency, display_currency, updated_at, created_at, valid_until, pricing_basis, destination_port, market_id, country_id, freight_profile_id, approval_required, approved_at, notes_customer, industry_metadata').eq('organization_id', resolvedOrganizationId).eq('id', quoteId).maybeSingle();
+  const { data: quote, error } = frozenRender ? {data:frozenRender.source.quote,error:null} : await db.from('quotes').select('id, organization_id, quote_number, status, lead_id, created_by, current_version_id, sent_version_id, accepted_version_id, currency, display_currency, updated_at, created_at, valid_until, pricing_basis, destination_port, market_id, country_id, freight_profile_id, approval_required, approved_at, notes_customer, industry_metadata').eq('organization_id', resolvedOrganizationId).eq('id', quoteId).maybeSingle();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   if (!quote?.id) return NextResponse.json({ error: 'Quote not found.' }, { status: 404 });
 
+  if (!token && !frozenRender && issuanceId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(issuanceId)) {
+    const admin = createAdminSupabaseClient();
+    if (!admin) return NextResponse.json({error:'Quote service is unavailable.'},{status:503});
+    try {
+      const issued = await readStarkQuotePdf(admin, { quoteId, organizationId:resolvedOrganizationId, issuanceId });
+      return issued ? quotePdfResponse(issued.bytes, String(quote.quote_number ?? quoteId), download) : NextResponse.json({error:'Quote version not found.'},{status:404});
+    } catch {
+      return NextResponse.json({error:'Issued quotation could not be loaded.'},{status:503});
+    }
+  }
+  const finalizedVersionId = quote.accepted_version_id ?? quote.sent_version_id;
+  if (!token && !frozenRender && finalizedVersionId && useStarkReference(resolvedOrganizationId, undefined, true)) {
+    const admin = createAdminSupabaseClient();
+    if (!admin) return NextResponse.json({error:'Quote service is unavailable.'},{status:503});
+    try {
+      const issued = await readLatestStarkQuotePdf(admin, {quoteId, organizationId:resolvedOrganizationId, quoteVersionId:String(finalizedVersionId)});
+      if (issued) return quotePdfResponse(issued.bytes, String(quote.quote_number ?? quoteId), download);
+    } catch {
+      return NextResponse.json({error:'Issued quotation could not be loaded.'},{status:503});
+    }
+  }
+  const referenceLayout = !token && useStarkReference(resolvedOrganizationId, quote.status, Boolean(frozenRender));
+
   // Never generate a customer PDF for a Quick Quote draft awaiting governed reprice.
-  const {data:quickPending,error:quickPendingError}=await db.from('quote_line_items')
+  const {data:quickPending,error:quickPendingError}=frozenRender ? {data:frozenRender.source.lines,error:null} : await db.from('quote_line_items')
     .select('id,input_snapshot_json,unit_price').eq('quote_id',quote.id);
   if(quickPendingError) return NextResponse.json({error:'Unable to validate quote pricing.'},{status:503});
   if((quickPending??[]).some((line:any)=>line.input_snapshot_json?.source==='quick_quote_pending_reprice'
     || (line.input_snapshot_json?.internal_estimate_id && !(Number(line.unit_price)>0))))
     return NextResponse.json({error:'Quick Quote draft requires validated pricing before PDF export.'},{status:409});
 
-  const { data: leadRow } = await db.from('leads').select('id, company_name, contact_name, email, phone, country, owner_user_id').eq('organization_id', resolvedOrganizationId).eq('id', quote.lead_id).maybeSingle();
-  const { data: quoteVersion } = quote.current_version_id
-    ? await db.from('quote_versions').select('id,valid_until,pricing_basis,customer_message,sent_by,created_by').eq('quote_id',quote.id).eq('id',quote.current_version_id).maybeSingle()
+  const { data: leadRow } = await db.from('leads').select('id, company_name, contact_name, email, phone, country, owner_user_id, industry_metadata').eq('organization_id', resolvedOrganizationId).eq('id', quote.lead_id).maybeSingle();
+  const { data: quoteVersion } = frozenRender ? {data:frozenRender.source.version} : quote.current_version_id
+    ? await db.from('quote_versions').select('id,valid_until,pricing_basis,customer_message,sent_by,created_by,created_at').eq('quote_id',quote.id).eq('id',quote.current_version_id).maybeSingle()
     : { data: null };
   const leadOwnerUserId = quote.created_by ?? quoteVersion?.created_by ?? leadRow?.owner_user_id ?? null;
   const { data: leadOwnerProfile } = leadOwnerUserId
-    ? await db.from('profiles').select('id,full_name,email').eq('id', leadOwnerUserId).maybeSingle()
+    ? await db.from('profiles').select('id,full_name,email,avatar_url').eq('id', leadOwnerUserId).maybeSingle()
     : { data: null };
 
   const countryPromise = quote.country_id
@@ -670,13 +838,14 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
       ? db.from('countries').select('id, name, market_id, default_port_of_loading').eq('organization_id', resolvedOrganizationId).ilike('name', leadRow.country).maybeSingle()
       : Promise.resolve({ data: null });
 
-  const [{ data: items }, { data: org }, { data: country }, { data: freight }] = await Promise.all([
-    db.from('quote_line_items').select('id, product_id, product_variant_id, quantity, unit_price, catalog_price_amount, is_price_overridden, override_reason, notes, line_type, input_snapshot_json, pricing_breakdown_json, calculation_version, packaging_family_id, packaging_product_variation_id, packaging_size_profile_v5_id').eq('quote_id', quote.id).order('created_at', { ascending: true }),
-    db.from('organizations').select('id, name, legal_name, logo_storage_path, registered_address, city, postal_code, headquarters_country, website, contact_email, tax_id, quote_terms_conditions, default_currency').eq('id', organizationId).maybeSingle(),
+  const [{ data: items, error: itemsError }, { data: org }, { data: country }, { data: freight }] = await Promise.all([
+    frozenRender ? Promise.resolve({data:frozenRender.source.lines,error:null}) : db.from('quote_line_items').select('id, product_id, product_variant_id, quantity, unit_price, currency, catalog_price_amount, is_price_overridden, override_reason, notes, line_type, input_snapshot_json, pricing_breakdown_json, calculation_version, packaging_family_id, packaging_product_variation_id, packaging_size_profile_v5_id').eq('quote_id', quote.id).order('created_at', { ascending: true }),
+    db.from('organizations').select('id, name, legal_name, logo_storage_path, registered_address, city, postal_code, headquarters_country, website, contact_email, tax_id, quote_terms_conditions, default_currency, contact_phone').eq('id', organizationId).maybeSingle(),
     countryPromise,
     quote.freight_profile_id ? db.from('freight_profiles').select('id, destination_port, notes').eq('organization_id', resolvedOrganizationId).eq('id', quote.freight_profile_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
 
+  if (referenceLayout && itemsError) return NextResponse.json({error:'Unable to validate quotation lines.'},{status:503});
   const marketId = quote.market_id ?? country?.market_id ?? null;
   const { data: market } = marketId ? await db.from('markets').select('id, name').eq('organization_id', resolvedOrganizationId).eq('id', marketId).maybeSingle() : { data: null };
   const allLines=(items??[]) as any[];
@@ -690,10 +859,10 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
   const sizeProfileIds = Array.from(new Set(lines.map((line) => line.packaging_size_profile_v5_id ?? line.input_snapshot_json?.input?.size_profile_id).filter(Boolean)));
   const constructionIds = Array.from(new Set(lines.map((line) => line.input_snapshot_json?.input?.construction_id ?? line.input_snapshot_json?.construction_id).filter(Boolean)));
   const [{ data: products }, { data: variants }, { data: packagingFamilies }, { data: packagingVariations }, {data: sizeProfiles}, {data: constructions}] = await Promise.all([
-    productIds.length ? db.from('products').select('id, name, sku, sku_code').eq('organization_id', resolvedOrganizationId).in('id', productIds) : Promise.resolve({ data: [] }),
-    productIds.length ? db.from('product_variants').select('id, product_id, name, sku_code').in('product_id', productIds) : Promise.resolve({ data: [] }),
+    productIds.length ? db.from('products').select('id, name, sku, sku_code, hsn_code').eq('organization_id', resolvedOrganizationId).in('id', productIds) : Promise.resolve({ data: [] }),
+    productIds.length ? db.from('product_variants').select('id, product_id, name, sku_code, hsn_code').in('product_id', productIds) : Promise.resolve({ data: [] }),
     packagingFamilyIds.length ? db.from('packaging_service_families').select('id,name').eq('organization_id',resolvedOrganizationId).in('id',packagingFamilyIds) : Promise.resolve({data:[]}),
-    packagingVariationIds.length ? db.from('packaging_product_variations').select('id,name,dimension_label,width_mm,height_mm,bottom_gusset_each_mm').in('id',packagingVariationIds) : Promise.resolve({data:[]}),
+    packagingVariationIds.length ? db.from('packaging_product_variations').select('id,name,dimension_label,width_mm,height_mm,bottom_gusset_each_mm,sku_code,metadata').eq('organization_id',resolvedOrganizationId).in('id',packagingVariationIds) : Promise.resolve({data:[]}),
     sizeProfileIds.length ? db.from('packaging_size_profiles_v5').select('id,name,width_mm,height_mm,bottom_gusset_each_mm').eq('organization_id',resolvedOrganizationId).in('id',sizeProfileIds) : Promise.resolve({data:[]}),
     constructionIds.length ? db.from('packaging_constructions_v5').select('id,name,finish_type,barrier_type,sealant_code,layer_count').eq('organization_id',resolvedOrganizationId).in('id',constructionIds) : Promise.resolve({data:[]}),
   ]);
@@ -714,17 +883,23 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
     (buyerCountry === 'india' || buyerCountry === 'in' ||
       (!buyerCountry && currency === 'INR' && !quote.destination_port && !quote.country_id));
   const displayBasis = domesticQuote ? 'Direct' : quoteBase;
-  const logoImage = await loadOrganizationLogo(db, resolvedOrganizationId, org);
+  const logoImage = await loadOrganizationLogo(db, resolvedOrganizationId, org, referenceLayout ? 'quote' : 'workspace');
   const isStarkLogoQuote=isStarkPackmateOrganization(org);
   const shareToken=String(quote.industry_metadata?.customer_review_token??'').trim();
   let reviewQrImage:PdfImage|null=null;
-  if(isStarkLogoQuote && shareToken.length>=32){
-    const reviewUrl=`${url.origin}/quote-review/${encodeURIComponent(shareToken)}`;
+  let secureReviewUrl: string | undefined;
+  if((referenceLayout && frozenRender) || (isStarkLogoQuote && shareToken.length>=32)){
+    const reviewOrigin = referenceLayout ? resolveStarkReviewOrigin(url.origin) : url.origin;
+    const reviewUrl=frozenRender?.reviewUrl ?? `${reviewOrigin}/quote-review/${encodeURIComponent(shareToken)}`;
+    secureReviewUrl = reviewUrl;
     try{
       reviewQrImage=parsePdfImage(await QRCode.toBuffer(reviewUrl,{type:'png',margin:1,width:256,errorCorrectionLevel:'M'}),'image/png');
     }catch{reviewQrImage=null;}
+    if (frozenRender && !reviewQrImage) return NextResponse.json({error:'Unable to create the online quotation QR.'},{status:503});
   }
-  const { data: optionalCharges } = await db.from('quote_optional_charges').select('label, amount, currency').eq('organization_id', resolvedOrganizationId).eq('quote_id', quote.id);
+  const { data: optionalCharges, error: chargesError } = frozenRender ? {data:frozenRender.source.charges,error:null} : await db.from('quote_optional_charges').select('label, amount, currency').eq('organization_id', resolvedOrganizationId).eq('quote_id', quote.id);
+
+  if (referenceLayout && chargesError) return NextResponse.json({error:'Unable to validate quotation charges.'},{status:503});
 
   const v5TaxTotal = lines.reduce((sum, line) => sum + quoteLineGst(line,resolvedOrganizationId), 0);
 
@@ -744,16 +919,16 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
       const customWidth = Number(customSize?.width_mm ?? 0);
       const customHeight = Number(customSize?.height_mm ?? 0);
       const customGusset = Number(customSize?.bottom_gusset_each_mm ?? 0);
-      const savedCustomLabel = customWidth > 0 && customHeight > 0 && customGusset > 0
-        ? `${customWidth} × ${customHeight} mm · BG ${customGusset}+${customGusset}`
+      const savedCustomLabel = customWidth > 0 && customHeight > 0 && (customGusset > 0 || referenceLayout)
+        ? `${customWidth} × ${customHeight} mm${customGusset > 0 ? ` · BG ${customGusset}+${customGusset}` : ''}`
         : null;
-      const size = text(savedCustomLabel ?? sizeProfile.name ?? (sizeProfile.width_mm && sizeProfile.height_mm ? [sizeProfile.width_mm,sizeProfile.height_mm,sizeProfile.bottom_gusset_each_mm].filter(Boolean).join(' x ')+' mm':null) ?? variation.dimension_label ?? input.dimension_label ?? snapshot.dimension_label ??
+      const size = text((referenceLayout ? snapshot.dimensions_text : undefined) ?? savedCustomLabel ?? sizeProfile.name ?? (sizeProfile.width_mm && sizeProfile.height_mm ? [sizeProfile.width_mm,sizeProfile.height_mm,sizeProfile.bottom_gusset_each_mm].filter(Boolean).join(' x ')+' mm':null) ?? variation.dimension_label ?? input.dimension_label ?? snapshot.dimension_label ??
         (input.width_mm && input.height_mm ? [input.width_mm,input.height_mm,input.bottom_gusset_each_mm].filter(Boolean).join(' x ') + ' mm' : null),'');
       const pricedConstruction = line.pricing_breakdown_json?.construction ?? {};
       const labelSpec = snapshot.calculation_engine_key==='label_workbook_v5' ? text(snapshot.result?.specification ?? line.pricing_breakdown_json?.specification ?? (line.notes ? String(line.notes).split(' · ')[0] : ''),'') : '';
       const constructionName = text(labelSpec || pricedConstruction.name || construction.name || input.substrate || input.construction || input.material_construction || snapshot.substrate || snapshot.construction || snapshot.spec_summary,'');
       const structureLabel = text(pricedConstruction.structure_label ?? '', '');
-      const productName = text(product.name ?? variation.name ?? snapshot.product_name ?? family.name,'Packaging item');
+      const productName = text(product.name ?? variation.name ?? snapshot.product_name ?? family.name ?? (referenceLayout ? snapshot.family_name : undefined),'Packaging item');
       const details = [family.name ? 'Family: ' + family.name : '', size ? 'Size: ' + size : ''].filter(Boolean).join(' | ');
       const technical = [
         constructionName ? 'Construction: ' + constructionName : (structureLabel ? 'Structure: ' + structureLabel : ''),
@@ -766,21 +941,34 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
         input.supply_form ? 'Form: ' + humanize(input.supply_form) : '',
         (input.print ?? input.print_colors) ? 'Print: ' + text(input.print ?? input.print_colors, '') : '',
       ].filter(Boolean).join(' | ');
-      return { sku: text(product.sku_code ?? product.sku,'PKG'), product: productName, family: text(family.name,''), size, construction: constructionName || structureLabel, detailLine, specification: details, specification2: technical, qty: view.isFrame?view.displayQuantity:qty, basis:view.isFrame?(view.unit==='kg'?'kg':'pcs'):'pcs', casePrice:view.isFrame?view.displayPrice:unitPrice, total:qty*unitPrice };
+      const variant: any = variantMap.get(line.product_variant_id) ?? {};
+      const skuCount = num(input.sku_count ?? input.design_count ?? snapshot.sku_count, 0);
+      const qtyPerSku = num(input.quantity_per_sku ?? input.qty_per_sku ?? snapshot.quantity_per_sku, 0);
+      const referenceDetails = [
+        [skuCount > 0 ? 'SKU - ' + skuCount : '', qtyPerSku > 0 ? 'Qty per SKU - ' + qtyPerSku.toLocaleString('en-IN') : ''].filter(Boolean).join(' | '),
+        ...Array.from(new Set([constructionName, structureLabel].filter(Boolean))),
+        detailLine,
+        snapshot.source === 'manual_packaging_price' ? text(snapshot.notes, '') : '',
+      ].filter(Boolean);
+      return { sku: text(product.sku_code ?? product.sku,'PKG'), product: productName,
+        itemCode: text(snapshot.item_code ?? variant.sku_code ?? variation.sku_code ?? product.sku_code ?? product.sku, ''),
+        hsn: text(snapshot.hsn_code ?? snapshot.hsn_sac ?? variation.metadata?.hsn_code ?? variant.hsn_code ?? product.hsn_code, ''),
+        referenceDetails, family: text(family.name,''), size, construction: constructionName || structureLabel, detailLine, specification: details, specification2: technical, qty: view.isFrame?view.displayQuantity:qty, basis:view.isFrame?(view.unit==='kg'?'kg':'pcs'):'pcs', casePrice:view.isFrame?view.displayPrice:unitPrice, total:qty*unitPrice };
     }
     const product: any = productMap.get(line.product_id) ?? {};
     const variant: any = variantMap.get(line.product_variant_id) ?? {};
     const unitPrice = num(line.unit_price ?? line.catalog_price_amount);
-    return { sku: text(variant.sku_code ?? product.sku_code ?? product.sku), product: text(product.name ?? variant.name, 'Catalog line'), qty: num(line.quantity, 1), basis: displayBasis, casePrice: unitPrice, total: num(line.quantity, 1) * unitPrice };
+    return { sku: text(variant.sku_code ?? product.sku_code ?? product.sku), itemCode: text(variant.sku_code ?? product.sku_code ?? product.sku, ''), hsn: text(variant.hsn_code ?? product.hsn_code, ''), referenceDetails: [], product: text(product.name ?? variant.name, 'Catalog line'), qty: num(line.quantity, 1), basis: displayBasis, casePrice: unitPrice, total: num(line.quantity, 1) * unitPrice };
   });
-  for (const charge of (optionalCharges ?? []) as any[]) {
+  for (const charge of (referenceLayout ? [] : optionalCharges ?? []) as any[]) {
     const amount = num(charge.amount);
     if (amount > 0) rows.push({ sku: '—', product: text(charge.label, 'Additional charge'), qty: 1, basis: displayBasis, casePrice: amount, total: amount });
   }
 
   const volumeSuggestions = lines
     .filter((line) => line.line_type === 'packaging' && Number(line.calculation_version) === 5 && (!resolveFrameQuotePresentation(line).isFrame || resolveFrameQuotePresentation(line).unit==='pcs'))
-    .flatMap((line, lineIndex) => {
+    .flatMap((line) => {
+      const lineIndex = lines.indexOf(line);
       const suggestions = customerVolumeSuggestions(
         line.quantity,
         line.unit_price,
@@ -812,7 +1000,7 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
   const deliveryTerms = [commercialValue(currentCustomerMessage, 'Delivery'), commercialValue(currentCustomerMessage, 'Dispatch')].filter(Boolean).join(' - ');
   const taxNote = commercialValue(currentCustomerMessage, 'Tax') || commercialValue(currentCustomerMessage, 'GST') || (domesticQuote ? 'GST as shown' : '');
 
-  const bytes = buildPdf({
+  const legacyData: PdfData = {
     quoteNo: `Quote ${quote.quote_number ?? quote.id.slice(0, 8)}`,
     org: { ...(org ?? { name: workspace?.organization?.name ?? 'Seller' }), contact_email: text(leadOwnerProfile?.email, org?.contact_email ?? '') },
     buyer: leadRow ?? {},
@@ -838,9 +1026,28 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
     reviewQrImage,
     salesRepresentative: leadOwnerProfile ? {name:String(leadOwnerProfile.full_name??''),email:String(leadOwnerProfile.email??'')} : undefined,
     includeStarkPolicy: isStark,
-  });
+  };
+  let bytes: Buffer;
+  if (referenceLayout) {
+    if (!org || !lines.length) return NextResponse.json({error:'A quotation needs a seller and at least one priced line.'},{status:409});
+    try {
+      const reference = await buildStarkReferenceData({
+        quote, quoteVersion, db, org, leadRow, creatorProfile: leadOwnerProfile,
+        rows, lines, charges: optionalCharges ?? [], tax: v5TaxTotal, logoImage,
+        reviewQrImage, secureReviewUrl, currency, currentCustomerMessage,
+        volumeSuggestions, leadTime, paymentTerms, deliveryTerms,
+        exportDestination: domesticQuote ? '' : text(quote.destination_port ?? freight?.destination_port,''),
+      });
+      bytes = renderStarkReferencePdf(reference);
+    } catch (error) {
+      console.error('Stark quote PDF could not reconcile verified inputs', error instanceof Error ? error.message : 'unknown error');
+      return NextResponse.json({error:'Unable to render quotation. Check pricing currency, totals, and quotation settings.'},{status:409});
+    }
+  } else {
+    bytes = buildPdf(legacyData);
+  }
 
-  if(!token){
+  if(!token && !frozenRender){
     await db.from('documents').upsert({
       organization_id: resolvedOrganizationId,
       related_entity: 'quote',
@@ -857,12 +1064,19 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
   }
 
 
+  return quotePdfResponse(bytes, String(quote.quote_number ?? quote.id.slice(0, 8)), download);
+}
+
+function quotePdfResponse(bytes: Uint8Array, quoteNumber: string, download: boolean) {
+  const fileName = 'quotation-' + quoteNumber.replace(/[^A-Za-z0-9._-]/g, '-') + '.pdf';
   return new Response(new Uint8Array(bytes), {
     status: 200,
     headers: {
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="quotation-${quote.quote_number ?? quote.id.slice(0, 8)}.pdf"`,
-      'Cache-Control': 'no-store',
+      'Content-Disposition': (download ? 'attachment' : 'inline') + '; filename="' + fileName + '"',
+      'Cache-Control': 'private, no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 }

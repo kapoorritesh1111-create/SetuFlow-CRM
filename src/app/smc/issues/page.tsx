@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 
 type Attachment = { url: string; name: string; type?: string; size?: number; path?: string };
 type Issue = {
-  id: string; issue_ref: string; title: string; status: string; priority: string | null;
+  id: string; issue_ref: string; title: string; status: string; priority: string | null; organization_id?: string;
   severity: string | null; issue_type: string | null; issue_category: string | null;
   sprint_number: number; story_points: number | null; assigned_to: string | null;
   reporter_name: string | null; area: string | null; workflow_area: string | null;
@@ -49,6 +49,53 @@ const parseOptionalInt = (v: FormDataEntryValue | null) => { const text = typeof
 function normalizeAttachments(value: Issue["attachments"] | undefined): Attachment[] {
   if (!Array.isArray(value)) return [];
   return value.map((item, index) => typeof item === "string" ? { url: item, name: item.split("/").pop() || `Attachment ${index + 1}` } : item).filter((item) => Boolean(item.url));
+}
+function PrivateQuoteReference({ issueRef }: { issueRef: string }) {
+  const url = `/api/smc/quote-reference/${encodeURIComponent(issueRef)}`;
+  const [status, setStatus] = useState<"checking" | "available" | "missing" | "hidden">("checking");
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(url, { method: "HEAD", cache: "no-store", signal: controller.signal })
+      .then((response) => { if (!controller.signal.aborted) setStatus(response.status === 204 ? "available" : response.status === 404 ? "missing" : "hidden"); })
+      .catch(() => { if (!controller.signal.aborted) setStatus("hidden"); });
+    return () => controller.abort();
+  }, [url]);
+  async function attach(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file || uploading || issueRef !== "S52-PBI-024") return;
+    if (file.type !== "image/png" || file.size > 1024 * 1024) {
+      setError("Choose a PNG under 1 MB.");
+      return;
+    }
+    setUploading(true);
+    setError(null);
+    try {
+      const response = await fetch(url, { method: "POST", headers: { "Content-Type": "image/png" }, body: file });
+      if (response.status === 201 || response.status === 409) {
+        setStatus("available");
+        return;
+      }
+      const result = await response.json().catch(() => null);
+      setError(typeof result?.error === "string" ? result.error : "Could not attach the private reference.");
+    } catch { setError("Could not attach the private reference."); }
+    finally { setUploading(false); }
+  }
+  if (status === "available") return <div className="smc-detail-section">
+    <h3>Private quote reference</h3>
+    <a href={url} download className="smc-chip" style={{ textDecoration: "none" }}>Download approved quote layout (PNG)</a>
+  </div>;
+  if (status !== "missing" || issueRef !== "S52-PBI-024") return null;
+  return <div className="smc-detail-section">
+    <h3>Private quote reference</h3>
+    <label>
+      {uploading ? "Attaching…" : "Attach the approved quote layout (PNG)"}{" "}
+      <input aria-label="Attach approved quote layout" type="file" accept="image/png" onChange={attach} disabled={uploading} />
+    </label>
+    {error && <p role="alert">{error}</p>}
+  </div>;
 }
 function fileIcon(attachment: Attachment) {
   const name = attachment.name.toLowerCase(); const type = (attachment.type ?? "").toLowerCase();
@@ -433,6 +480,9 @@ function SmcIssuesContent() {
           </div>
 
           {drawerIssue.description && <div className="smc-detail-desc">{drawerIssue.description}</div>}
+          {drawerIssue.organization_id === "3327b9a7-aadb-44b0-9793-30c4045d3c92" && drawerIssue.sprint_number === 52 && /^S52-PBI-02[4-9]$/.test(drawerIssue.issue_ref) && (
+            <PrivateQuoteReference key={drawerIssue.id} issueRef={drawerIssue.issue_ref} />
+          )}
           {normalizeAttachments(drawerIssue.attachments).length > 0 && (
             <div className="smc-detail-section"><h3>Attachments</h3>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>

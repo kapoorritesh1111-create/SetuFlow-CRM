@@ -2,10 +2,20 @@
 
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { hasWorkspaceCapability } from '@/lib/workspace/permissions';
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
+import { issueStarkQuoteCustomerPackage } from '@/lib/quotes/stark-quote-package.server';
+import { recordStarkIssuedQuoteEmail } from '@/lib/quotes/stark-quote-issuance';
 import { requireWorkspace } from '@/lib/workspace/auth';
 import { isPackagingOrganization } from '@/lib/verticals/capability';
 
 const RESEND_API = 'https://api.resend.com/emails';
+
+type ShareError = { ok: false; error: string };
+type ShareResult = ShareError | { ok: true; reviewUrl: string; sentAt?: string; testOnly?: boolean };
+type PackageEmailResult = ShareError | { ok: true; email: string; reviewUrl: string; sentAt: string; warning?: string | null };
+type ProviderResult = ShareError | { ok: true; id: string | null };
 
 function escapeHtml(value: unknown) {
   return String(value ?? '')
@@ -24,19 +34,28 @@ function fromAddress() {
   return String(process.env.RESEND_FROM_EMAIL || process.env.SETU_NOTIFICATION_FROM_EMAIL || '').trim();
 }
 
-async function sendEmail(to: string, subject: string, html: string) {
+async function sendEmail(
+  to: string, subject: string, html: string, attachment?: { filename: string; bytes: Uint8Array },
+): Promise<ProviderResult> {
   const apiKey = String(process.env.RESEND_API_KEY || '').trim();
   const from = fromAddress();
   if (!apiKey || !from) return { ok: false, error: 'Customer email delivery is not configured.' };
   const response = await fetch(RESEND_API, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from, to: [to], subject, html }),
+    body: JSON.stringify({
+      from, to: [to], subject, html,
+      ...(attachment ? { attachments: [{
+        filename: attachment.filename,
+        content: Buffer.from(attachment.bytes).toString('base64'),
+        content_type: 'application/pdf',
+      }] } : {}),
+    }),
     signal: AbortSignal.timeout(15000),
   });
   const payload = await response.json().catch(() => ({})) as any;
   if (!response.ok) return { ok: false, error: payload?.message || payload?.error || `Email provider returned ${response.status}.` };
-  return { ok: true, id: payload?.id ?? null };
+  return { ok: true, id: typeof payload?.id === 'string' ? payload.id : null };
 }
 
 async function context() {
@@ -48,9 +67,105 @@ async function context() {
   return { workspace, supabase, organizationId, userId: workspace.user.id };
 }
 
-export async function preparePackagingQuoteCustomerShare(input:{leadId:string;quoteId:string}){
+const STARK_TEST_PREFIX = /^TEST(?:[^a-z0-9]|$)/i;
+const emailPattern = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+
+function isStarkCommercialPreview() {
+  return process.env.VERCEL_ENV
+    ? process.env.VERCEL_ENV !== 'production'
+    : process.env.NODE_ENV !== 'production';
+}
+
+function starkTestRecipients() {
+  return new Set(String(process.env.STARK_QUOTE_PREVIEW_EMAIL_ALLOWLIST ?? '')
+    .split(/[\s,;]+/).map((email) => email.trim().toLowerCase()).filter(Boolean));
+}
+
+function quoteEmailFilename(quoteNumber: unknown) {
+  const safe = String(quoteNumber ?? '').trim().replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '').slice(0, 90);
+  return `Stark-Packmate-${safe || 'Quotation'}.pdf`;
+}
+
+function requireStarkQuoteSendAccess(workspace: Awaited<ReturnType<typeof context>>['workspace']) {
+  if (!hasWorkspaceCapability(workspace.currentRoles, 'quote.send')) {
+    throw new Error('Your role cannot share Stark Packmate commercial quotes.');
+  }
+}
+
+function requireTestStarkPackage(quoteNumber: unknown, companyName: unknown) {
+  if (isStarkCommercialPreview() && ![quoteNumber, companyName]
+    .some((value) => STARK_TEST_PREFIX.test(String(value ?? '').trim()))) {
+    throw new Error('Only TEST-prefixed quotes or test companies can be shared from this preview.');
+  }
+}
+
+async function sendStarkQuoteEmail(
+  {workspace, supabase, organizationId, userId}: Awaited<ReturnType<typeof context>>,
+  quote: { id: string; quote_number?: string | null },
+  lead: { id: string; company_name?: string | null; contact_name?: string | null },
+  email: string,
+): Promise<PackageEmailResult> {
+  requireStarkQuoteSendAccess(workspace);
+  requireTestStarkPackage(quote.quote_number, lead.company_name);
+  if (!emailPattern.test(email)) return { ok: false, error: 'The lead does not have a valid customer email address.' };
+  if (isStarkCommercialPreview() && !starkTestRecipients().has(email)) {
+    return { ok: false, error: 'Preview email is restricted to configured internal test recipients.' };
+  }
+  if (!fromAddress() || !String(process.env.RESEND_API_KEY ?? '').trim()) {
+    return { ok: false, error: 'Customer email delivery is not configured.' };
+  }
+  const admin = createAdminSupabaseClient();
+  const issued = await issueStarkQuoteCustomerPackage({
+    admin, organizationId, quoteId: quote.id, leadId: lead.id, actorId: userId,
+  });
+  const testPrefix = isStarkCommercialPreview() ? 'TEST: ' : '';
+  const subject = `${testPrefix}Stark Packmate quote ${quote.quote_number ?? ''} | review package`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:660px;margin:auto;color:#0f172a">
+    <h2>${testPrefix}Your Stark Packmate quotation is ready</h2>
+    <p>Hello ${escapeHtml(lead.contact_name || lead.company_name || 'there')},</p>
+    <p>Your quotation and the applicable Stark Packmate Terms &amp; Conditions are attached as one PDF. You can open the same quotation and record your response using the secure link below.</p>
+    <p><a href="${escapeHtml(issued.reviewUrl)}" style="display:inline-block;padding:12px 18px;background:#0f766e;color:white;text-decoration:none">Review your quotation</a></p>
+    <p>Artwork approval, if applicable, uses a separate Design Collaboration link.</p>
+  </div>`;
+  let sent;
+  try {
+    sent = await sendEmail(email, subject, html, { filename: quoteEmailFilename(quote.quote_number), bytes: issued.bytes });
+  } catch {
+    return { ok: false, error: 'Email delivery could not be confirmed. Check the provider before sending this quotation again.' };
+  }
+  if (!sent.ok) return sent;
+
+  const now = new Date().toISOString();
+  const providerId = typeof sent.id === 'string' && sent.id.trim() ? sent.id : null;
+  // A provider response is distinct from the commercial customer decision. Never
+  // replace quote metadata or write a legacy token pointing at current draft data.
+  const audit = await Promise.allSettled([
+    providerId
+      ? recordStarkIssuedQuoteEmail(admin, { quoteId: quote.id, issuanceId: issued.issuanceId, actorId: userId, recipient: email, providerId })
+      : Promise.reject(new Error('Email provider did not return a receipt.')),
+    (async () => {
+      const { error } = await supabase.from('communications').insert({
+        organization_id: organizationId, lead_id: lead.id, related_entity: 'quote', related_id: quote.id,
+        communication_type: 'quote_message', direction: 'outbound', channel: 'email', subject,
+        body: 'Version-pinned commercial quotation and approved terms emailed as a PDF.',
+        summary: 'Commercial quote review package sent.', draft_source: 'system', status: 'sent',
+        sent_at: now, created_by: userId, provider_payload: providerId ? { provider_id: providerId } : {},
+        metadata: { package_type: 'stark_issued_quote', issuance_id: issued.issuanceId, quote_version_id: issued.quoteVersionId },
+      });
+      if (error) throw new Error('Email timeline was not updated.');
+    })(),
+  ]);
+  revalidatePath(`/leads/${lead.id}/quote`);
+  const warning = audit.some((result) => result.status === 'rejected')
+    ? 'The email provider accepted the message, but its activity record could not be fully confirmed. Do not resend solely for this warning.'
+    : null;
+  return { ok: true, email, reviewUrl: issued.reviewUrl, sentAt: now, warning };
+}
+
+export async function preparePackagingQuoteCustomerShare(input: { leadId: string; quoteId: string }): Promise<ShareResult> {
   try{
-    const {supabase,organizationId,userId}=await context();
+    const {workspace,supabase,organizationId,userId}=await context();
     const {data:quote,error:quoteError}=await supabase.from('quotes')
       .select('id,quote_number,status,current_version_id,approval_required,industry_metadata')
       .eq('organization_id',organizationId).eq('lead_id',input.leadId).eq('id',input.quoteId).maybeSingle();
@@ -59,6 +174,24 @@ export async function preparePackagingQuoteCustomerShare(input:{leadId:string;qu
     const status=String(quote.status??'').toLowerCase();
     if(['accepted','rejected','expired','cancelled','declined'].includes(status)) return {ok:false,error:'This quote is closed and cannot be shared as a new customer decision.'};
     if(Boolean(quote.approval_required)) return {ok:false,error:'Pricing approval is required before this quote can be shared.'};
+
+    if (organizationId === STARK_PACKMATE_ID) {
+      requireStarkQuoteSendAccess(workspace);
+      if (quote.industry_metadata?.customer_review_token) {
+        return { ok: false, error: 'This quote already has a legacy customer link. Create and price a revision to share the new PDF.' };
+      }
+      if (isStarkCommercialPreview()) {
+        const { data: lead, error: leadError } = await supabase.from('leads').select('company_name')
+          .eq('organization_id', organizationId).eq('id', input.leadId).maybeSingle();
+        if (leadError || !lead) return { ok: false, error: 'Quote lead is not available.' };
+        requireTestStarkPackage(quote.quote_number, lead.company_name);
+      }
+      const issued = await issueStarkQuoteCustomerPackage({
+        admin: createAdminSupabaseClient(), organizationId, quoteId: quote.id, leadId: input.leadId, actorId: userId,
+      });
+      // Issuance does not mark the quote or a timeline communication as sent.
+      return { ok: true, reviewUrl: issued.reviewUrl, testOnly: isStarkCommercialPreview() };
+    }
 
     const {data:versionLines,error:lineError}=await supabase.from('quote_version_line_items')
       .select('id,final_unit_price,moq,is_overridden,calculation_meta')
@@ -118,9 +251,11 @@ export async function preparePackagingQuoteCustomerShare(input:{leadId:string;qu
   }
 }
 
-export async function sendPackagingQuoteCustomerPackage(input: { leadId: string; quoteId: string }) {
+export async function sendPackagingQuoteCustomerPackage(input: { leadId: string; quoteId: string }): Promise<PackageEmailResult> {
   try {
-    const { supabase, organizationId, userId } = await context();
+    const quoteContext = await context();
+    const { workspace, supabase, organizationId, userId } = quoteContext;
+    if (organizationId === STARK_PACKMATE_ID) requireStarkQuoteSendAccess(workspace);
     const { data: quote, error: quoteError } = await supabase
       .from('quotes')
       .select('id,quote_number,status,industry_metadata')
@@ -130,6 +265,9 @@ export async function sendPackagingQuoteCustomerPackage(input: { leadId: string;
       .maybeSingle();
     if (quoteError) throw new Error(quoteError.message);
     if (!quote?.id) return { ok: false, error: 'Quote was not found.' };
+    if (organizationId === STARK_PACKMATE_ID && quote.industry_metadata?.customer_review_token) {
+      return { ok: false, error: 'This quote already has a legacy customer link. Create and price a revision to share the new PDF.' };
+    }
     const {data:shareLines,error:shareLinesError}=await supabase.from('quote_line_items')
       .select('id,quantity,unit_price,input_snapshot_json').eq('quote_id',quote.id);
     if(shareLinesError) throw new Error('Unable to verify quote lines: '+shareLinesError.message);
@@ -148,6 +286,7 @@ export async function sendPackagingQuoteCustomerPackage(input: { leadId: string;
     if (leadError) throw new Error(leadError.message);
     const email = String(lead?.email || '').trim().toLowerCase();
     if (!email) return { ok: false, error: 'The lead does not have a customer email address.' };
+    if (organizationId === STARK_PACKMATE_ID) return await sendStarkQuoteEmail(quoteContext, quote, lead, email);
 
     const existingMeta = quote.industry_metadata ?? {};
     const token = String(existingMeta.customer_review_token || '').trim() || `${crypto.randomUUID().replace(/-/g, '')}${crypto.randomUUID().replace(/-/g, '')}`;

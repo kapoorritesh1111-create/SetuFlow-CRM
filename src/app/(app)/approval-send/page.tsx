@@ -4,12 +4,19 @@ import { revalidatePath } from 'next/cache';
 import { WorkspaceState } from '@/components/ui/workspace-state';
 import { createClient } from '@/lib/supabase/server';
 import { requireWorkspace } from '@/lib/workspace/auth';
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database as GeneratedDatabase } from '@/types/database.generated';
 import { QuoteSentConfirmation } from '@/features/quotes/components/QuoteSentConfirmation';
 import { SendWhatsAppQuoteButton } from '@/features/quotes/components/send-whatsapp-quote-button';
 
 const PRODUCTION_SHARE_ORIGIN = 'https://www.setuflowcrm.com';
+function starkCommercialSendPath(quote: {lead_id: string | null; id: string}) {
+  return quote.lead_id
+    ? `/leads/${encodeURIComponent(quote.lead_id)}/quote?quoteId=${encodeURIComponent(quote.id)}&step=5#quote-send-gate`
+    : '/quotes';
+}
+
 
 type LeadSendSummary = Pick<GeneratedDatabase['public']['Tables']['leads']['Row'], 'id' | 'company_name' | 'contact_name' | 'whatsapp_number'>;
 
@@ -85,6 +92,8 @@ async function confirmAndSendQuote(formData: FormData): Promise<void> {
     const msg = quoteError ? encodeURIComponent(quoteError.message) : 'quote-not-found';
     redirect(`/quotes?error=${msg}&status=pending_approval`);
   }
+
+  if (workspace.organization.id === STARK_PACKMATE_ID) redirect(starkCommercialSendPath(quote));
 
   if (!quote.current_version_id) {
     redirect(`/quotes?error=${encodeURIComponent('Quote has no current version to send.')}&status=pending_approval`);
@@ -184,6 +193,10 @@ export default async function ApprovalSendPage({ searchParams }: ApprovalSendPag
       />
     );
   }
+
+  // Stark quotes must use the same pinned customer package from either entry
+  // point. Never construct the generic, editable share link for this tenant.
+  if (workspace.organization.id === STARK_PACKMATE_ID) redirect(starkCommercialSendPath(quote));
 
   const [{ data: lead }, { data: versions }] = await Promise.all([
     typedSupabase

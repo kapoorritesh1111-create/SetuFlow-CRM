@@ -1,0 +1,107 @@
+/* Calls real package + PDF route code through synthetic PostgREST. No network. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example.invalid';
+process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'synthetic';
+delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+delete process.env.VERCEL_ENV;
+process.env.NEXT_PUBLIC_APP_URL = 'https://crm.example.invalid';
+globalThis.fetch = async () => { throw new Error('Outbound network blocked by test'); };
+const { issueStarkQuoteCustomerPackage } = require('../../src/lib/quotes/stark-quote-package.server.ts');
+const { GET } = require('../../src/app/api/quotes/[quoteId]/pdf/route.ts');
+const orgId = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
+const quoteId = '987a2b54-227c-43f8-832a-57fb6b932b8b';
+const versionId = '44ef64d2-166d-4a15-859c-4b0aa78aa8f6';
+const leadId = '3074f115-20fe-4db7-9bb9-335040eb67f9';
+const actorId = 'afc35dc0-b3c6-4f05-b298-849ea1053235';
+const issueId = 'd5329b51-8524-441d-839a-de6f4d043e0d';
+const familyId = 'ceb0072e-5bed-4564-9d5c-4c1ca3d9f8a4';
+const fingerprint = '1'.repeat(64);
+const fakeDB = {
+  leads:{data:{id:leadId,company_name:'TEST Buyer',contact_name:'TEST Contact',country:'India'}},
+  profiles:{data:{id:actorId,full_name:'TEST Seller',email:'seller@example.invalid',
+    avatar_url:process.env.S52_STARK_TEST_PHOTO ? 'https://supabase.example.invalid/storage/v1/object/public/avatars/'+actorId+'/avatar-123-photo.png' : null}},
+  organization_members:{data:{user_id:actorId}},
+  organizations:{data:{id:orgId,name:'Stark Packmate',legal_name:'Stark Packmate',default_currency:'INR',logo_storage_path:process.env.S52_STARK_TEST_LOGO ? 'test/stark.png' : null}},
+  countries:{data:{name:'India'}},
+  my_card_settings:{data:null},
+  organization_brand_settings:{data:null},
+  packaging_service_families:{data:[{id:familyId,name:'TEST Stand-Up Pouches'}]},
+};
+const source = {
+  quote:{id:quoteId,organization_id:orgId,quote_number:'TEST-STARK-52',lead_id:leadId,created_by:actorId,
+    status:'draft',current_version_id:versionId,created_at:'2026-12-07T08:00:00Z',display_currency:'INR',valid_until:'2099-12-31',
+    industry_metadata:{billing_address:{address_line1:'TEST Bill Road'},shipping_address:{address_line1:'TEST Ship Road'}}},
+  version:{id:versionId,valid_until:'2099-12-31',created_at:'2026-12-07T08:00:00Z',customer_message:'Payment terms: Net 15'},
+  lines:[{quantity:3000,unit_price:15,currency:'INR',line_type:'packaging',calculation_version:5,packaging_family_id:familyId,
+    input_snapshot_json:{input:{width_mm:160,height_mm:240,sku_count:6,quantity_per_sku:500}},
+    pricing_breakdown_json:{construction:{name:'TEST Construction',structure_label:'18 BOPP / 12 PET / 60 PE',finish_type:'matte'},selling_price:{gst:8100}}},
+    {quantity:2000,unit_price:18.5,currency:'INR',line_type:'packaging',calculation_version:5,
+      input_snapshot_json:{calculation_engine_key:'frame_formula_v5',product_name:'TEST Centre Seal Roll',
+        input:{width_mm:300,height_mm:200,supply_form:'centre_seal_roll'}},
+      pricing_breakdown_json:{customer_quote_unit:'kg',roll_weight:{finished_weight_kg:200},construction:{structure_label:'20 BOPP / 12 MET PET / 75 PE',finish_type:'matte'},selling_price:{gst:6660}}}],
+  charges:[{label:'TEST Freight',amount:1000,currency:'INR'}],
+  versionLines:[{id:'TEST-VER',final_unit_price:15,moq:3000}],
+};
+let saved;
+let inProcessQuoteReads = 0;
+const client = {
+  from(table) {
+    if (['quote_line_items','quote_versions','quote_optional_charges','quotes'].includes(table)) inProcessQuoteReads++;
+    if (!(table in fakeDB)) throw new Error('Unexpected commercial DB read: ' + table);
+    const q={ select:()=>q,eq:()=>q,ilike:()=>q,in:()=>q,order:()=>q,maybeSingle:()=>q,
+      then:(resolve,reject)=>Promise.resolve({...fakeDB[table],error:null}).then(resolve,reject) };
+    return q;
+  },
+  storage:{from:(bucket)=>({download:async path=>{
+    if (bucket === 'avatars') {
+      assert.equal(path,actorId+'/avatar-123-photo.png');
+      return {data:new Blob([fs.readFileSync(process.env.S52_STARK_TEST_PHOTO)],{type:'image/png'})};
+    }
+    assert.equal(bucket,'org-logos'); assert.equal(path,'test/stark.png');
+    return {data:new Blob([fs.readFileSync(process.env.S52_STARK_TEST_LOGO)],{type:'image/png'})};
+  }})},
+  async rpc(name, args){
+    if (name==='app_s52_stark_quote_issue_context') return {data:[{quote_version_id:versionId,valid_until:'2099-12-31',source_fingerprint:fingerprint,source_snapshot:source}]};
+    if (name==='app_s52_stark_quote_issue_pdf') {
+      assert.equal(args.p_source_fingerprint,fingerprint);
+      assert.equal(args.p_quote_id,quoteId);
+      assert.equal(args.p_organization_id,orgId);
+      assert.equal(args.p_quote_version_id,versionId);
+      assert.equal(args.p_actor_id,actorId);
+      const pdfHex=args.p_pdf_bytes.slice(2);
+      const hash=createHash('sha256').update(Buffer.from(pdfHex,'hex')).digest('hex');
+      saved={issuance_id:issueId,quote_version_id:versionId,review_token:args.p_review_token,pdf_sha256:hash,
+        policy_revision:args.p_policy_revision,valid_until:'2099-12-31',pdf_hex:pdfHex};
+      return {data:[saved]};
+    }
+    if (name==='app_s52_stark_quote_read_issued_pdf') {
+      assert.equal(args.p_review_token,saved.review_token);
+      return {data:[saved]};
+    }
+    throw new Error('Unexpected RPC: '+name);
+  },
+};
+(async()=>{
+  const pkg=await issueStarkQuoteCustomerPackage({admin:client,organizationId:orgId,quoteId,leadId,actorId});
+  assert.ok(pkg.reviewUrl.startsWith('https://crm.example.invalid/public/quote-review/starkq1_'));
+  assert.equal(pkg.issuanceId,issueId);
+  const pdf=Buffer.from(pkg.bytes).toString('latin1');
+  assert.ok(pdf.startsWith('%PDF-1.4'));
+  assert.ok(pdf.includes(pkg.reviewUrl));
+  assert.match(pdf,/\/Logo Do/);
+  assert.match(pdf,/\/Creator Do/);
+  assert.match(pdf,/Client Order, Delivery & Rejection Policy follows/);
+  assert.match(pdf,/Scan or tap to review and approve/);
+  if (process.env.S52_STARK_TEST_PHOTO) assert.doesNotMatch(pdf,/\(Illustration\) Tj/);
+  else assert.match(pdf,/\(Illustration\) Tj/);
+  assert.equal((pdf.match(/\/OnlineQuoteQR Do/g)??[]).length, 1);
+  assert.equal(inProcessQuoteReads,0,'Must render from captured lines/version/charges without re-reading mutable quote');
+  // A request outside the trusted dispatcher cannot spoof local request identity.
+  const unauth = new Request('https://crm.example.invalid/api/quotes/'+quoteId+'/pdf?token=not-authorized');
+  const denied = await GET(unauth,{params:{quoteId}});
+  assert.notEqual(denied.status,200);
+  if (process.env.S52_STARK_TEST_PDF) fs.writeFileSync(process.env.S52_STARK_TEST_PDF, pkg.bytes);
+  console.log('PASS: immutable source -> real route renderer -> verified persisted PDF, one pinned QR, unauthenticated spoof blocked, no network');
+})().catch(error=>{console.error(error);process.exitCode=1;});

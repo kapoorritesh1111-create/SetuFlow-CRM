@@ -11,6 +11,7 @@ export default function QuoteDesignRequestLauncher({ leadId }: { leadId: string 
   const [state, setState] = useState<any>(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [issuedQuote, setIssuedQuote] = useState<{quoteId:string;reviewUrl:string}|null>(null);
   const [openLineId, setOpenLineId] = useState<string | null>(null);
   const [copiedQuote, setCopiedQuote] = useState(false);
   const [copiedDesign, setCopiedDesign] = useState<string | null>(null);
@@ -30,8 +31,7 @@ export default function QuoteDesignRequestLauncher({ leadId }: { leadId: string 
   const lines = useMemo(() => state?.lines ?? [], [state]);
   if (!state || !state.quote || !lines.length) return null;
 
-  const token = String(state.quote?.industry_metadata?.customer_review_token || '');
-  const quoteReviewUrl = token && typeof window !== 'undefined' ? `${window.location.origin}/public/quote-review/${token}` : '';
+  const quoteReviewUrl = issuedQuote && issuedQuote.quoteId===state.quote.id ? issuedQuote.reviewUrl : '';
 
   const sendCustomerPackage = () => {
     setError(''); setSuccess('');
@@ -42,7 +42,8 @@ export default function QuoteDesignRequestLauncher({ leadId }: { leadId: string 
         return;
       }
       if (!('email' in response)) { setError('Could not confirm customer delivery.'); return; }
-      setSuccess(`Quote Review sent to ${response.email}. The commercial review link remains available below for viewing, copying or resharing.`);
+      if (response.reviewUrl) setIssuedQuote({ quoteId: state.quote.id, reviewUrl: response.reviewUrl });
+      setSuccess(`Quote email accepted by the provider for ${response.email}. ${response.warning ?? ''}`.trim());
       load();
     });
   };
@@ -84,15 +85,15 @@ export default function QuoteDesignRequestLauncher({ leadId }: { leadId: string 
           <p className="mt-1 max-w-3xl text-sm font-semibold text-slate-500">Quote Review is for commercial approval. Design Collaboration is the persistent customer workspace for artwork, KLD, proof revisions and final design approval — and can start before or after the quote is approved.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={sendCustomerPackage} disabled={pending} className="rounded-xl bg-slate-950 px-4 py-2 text-xs font-black text-white shadow-sm disabled:opacity-50">{pending ? 'Sending…' : token ? 'Resend Quote Review' : 'Send Quote Review'}</button>
+          <button type="button" onClick={sendCustomerPackage} disabled={pending} className="rounded-xl bg-slate-950 px-4 py-2 text-xs font-black text-white shadow-sm disabled:opacity-50">{pending ? 'Sending…' : quoteReviewUrl ? 'Resend Quote Review' : 'Send Quote Review'}</button>
           <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-right"><div className="text-[10px] font-black uppercase tracking-wide text-slate-400">Quote</div><div className="text-sm font-black text-slate-800">{state.quote.quote_number ?? 'Current quote'}</div></div>
         </div>
       </div>
 
-      {token ? (
+      {quoteReviewUrl ? (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-emerald-200 bg-white p-3">
           <div className="mr-auto min-w-0"><div className="text-[10px] font-black uppercase tracking-wide text-emerald-700">Quote Review link · commercial approval</div><div className="truncate text-xs font-semibold text-slate-500">{quoteReviewUrl || 'Secure link available'}</div></div>
-          <a href={`/public/quote-review/${token}`} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700">View quote link ↗</a>
+          <a href={quoteReviewUrl} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700">View quote link ↗</a>
           <button type="button" onClick={copyQuoteLink} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700">{copiedQuote ? 'Copied!' : 'Copy quote link'}</button>
         </div>
       ) : null}

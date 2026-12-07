@@ -1,4 +1,4 @@
-import { quoteLineGst } from '@/lib/quotes/stark-label-gst';
+import { quoteLineGst, STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import Link from 'next/link';
 import type { LeadProfileData } from '@/lib/queries/leads';
 import { createLeadQuoteDraftFromLead } from '@/features/quotes/server/lead-draft-actions';
@@ -107,27 +107,31 @@ function SendGateStep({ data, quote, embedded = false }: { data: LeadProfileData
   const approvalRequired=quoteNeedsApproval(quote,data);
   const hasEmail=Boolean(data.lead?.email);
   const totalReady=quoteTotal(quote,data)>0;
-  const canShare=!approvalRequired&&totalReady;
+  const stark=quote.organization_id===STARK_PACKMATE_ID;
+  const usesCustomerPackage=embedded||stark;
+  const legacyStarkQuote=stark&&(Boolean(quote?.industry_metadata?.customer_review_token)||quote.status==='sent');
+  const canShare=!approvalRequired&&totalReady&&!legacyStarkQuote;
   const genericBlockers=[!hasEmail?'Buyer email is missing':null,!totalReady?'Quote total is missing':null].filter(Boolean);
   const genericCanSend=!approvalRequired&&genericBlockers.length===0;
   const token=String(quote?.industry_metadata?.customer_review_token??'').trim();
   const origin=String(process.env.NEXT_PUBLIC_APP_URL||'https://setuflowcrm.com').replace(/\/$/,'');
-  const existingUrl=token?`${origin}/public/quote-review/${token}`:null;
-  return <section id={embedded?'quote-send-gate':undefined} className={embedded?"grid gap-4":"grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]"}>
+  const existingUrl=!stark&&token?`${origin}/public/quote-review/${token}`:null;
+  return <section id={usesCustomerPackage?'quote-send-gate':undefined} className={embedded?"grid gap-4":"grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]"}>
     <div className="rounded-card border border-slate-200 bg-white p-4 shadow-sm">
-      <p className="text-xs font-black uppercase tracking-[0.16em] text-blue-600">{embedded?'Share & Send':'Send Gate'}</p>
-      <h2 className="mt-2 text-xl font-black text-slate-950">{embedded?'Share the customer quote':'Final checks before sending'}</h2>
-      {embedded?
+      <p className="text-xs font-black uppercase tracking-[0.16em] text-blue-600">{usesCustomerPackage?'Share & Send':'Send Gate'}</p>
+      <h2 className="mt-2 text-xl font-black text-slate-950">{usesCustomerPackage?'Share the customer quote':'Final checks before sending'}</h2>
+      {usesCustomerPackage?
         <div className={`mt-5 rounded-2xl border p-5 ${canShare?'border-emerald-200 bg-emerald-50':'border-amber-200 bg-amber-50'}`}>
           <p className={`font-black ${canShare?'text-emerald-800':'text-amber-800'}`}>{canShare?'Quote is ready to share':'Action required before sharing'}</p>
-          <p className={`mt-1 text-sm font-semibold ${canShare?'text-emerald-700':'text-amber-700'}`}>{canShare?(hasEmail?'Choose email, WhatsApp, copy link, or open the customer view.':'No customer email is required. Use WhatsApp, copy the link, or open the customer view.'):(approvalRequired?'Pricing approval is required before sharing.':'Add at least one priced quote item before sharing.')}</p>
+          <p className={`mt-1 text-sm font-semibold ${canShare?'text-emerald-700':'text-amber-700'}`}>{canShare?(hasEmail?'Choose email, WhatsApp, copy link, or open the customer view.':'No customer email is required. Use WhatsApp, copy the link, or open the customer view.'):(legacyStarkQuote?'The original customer link stays unchanged. Create and reprice a revision to use the new PDF.':approvalRequired?'Pricing approval is required before sharing.':'Add at least one priced quote item before sharing.')}</p>
         </div>
         :<div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-5"><p className="font-black text-emerald-800">{genericCanSend?"You're good to send!":'Action required before sending'}</p><p className="text-sm font-semibold text-emerald-700">{genericCanSend?'All blockers are cleared.':genericBlockers.join(', ')||'Approval is required.'}</p></div>}
       {approvalRequired?<form action={submitCanonicalQuoteApproval} className="mt-4 flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-bold text-amber-800"><HiddenQuoteFields data={data} quote={quote} approvalRequired={approvalRequired}/><input type="hidden" name="reason" value="Pricing discount threshold requires approval before sending."/><span>Approval required before sharing.</span><button className="rounded-xl border border-blue-200 bg-white px-4 py-2 text-blue-700">Submit for Approval</button></form>:null}
-      {embedded&&canShare?<div className="mt-4"><PackagingQuoteShareControls leadId={data.lead!.id} quoteId={quote.id} quoteNumber={quote.quote_number||'Quote'} email={data.lead?.email} whatsapp={data.lead?.whatsapp_number||data.lead?.phone} existingUrl={existingUrl}/></div>:null}
+      {legacyStarkQuote?<div className="mt-4"><QuoteDraftForm leadId={data.lead!.id} sourceQuoteId={quote.id} label="Create Revised Quote" /></div>:null}
+      {usesCustomerPackage&&canShare?<div className="mt-4"><PackagingQuoteShareControls key={quote.id} versionBound={stark} leadId={data.lead!.id} quoteId={quote.id} quoteNumber={quote.quote_number||'Quote'} email={data.lead?.email} whatsapp={data.lead?.whatsapp_number||data.lead?.phone} existingUrl={existingUrl}/></div>:null}
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-2"><Link href={`/api/quotes/${quote.id}/pdf`} target="_blank" rel="noopener noreferrer" className="min-h-11 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700">Preview PDF</Link><Link href={`/api/quotes/${quote.id}/pdf?download=1`} className="min-h-11 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm font-bold text-teal-900">Download PDF</Link></div>
-        {!embedded?<form action={sendCanonicalQuote}><HiddenQuoteFields data={data} quote={quote} approvalRequired={approvalRequired}/><input type="hidden" name="plain_notes" value="Quote sent from the canonical send gate."/><button disabled={!genericCanSend} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-45">Send Quote</button></form>:null}
+        {!usesCustomerPackage?<form action={sendCanonicalQuote}><HiddenQuoteFields data={data} quote={quote} approvalRequired={approvalRequired}/><input type="hidden" name="plain_notes" value="Quote sent from the canonical send gate."/><button disabled={!genericCanSend} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-45">Send Quote</button></form>:null}
       </div>
     </div>
     {embedded?null:<QuoteSide data={data} quote={quote} mode="send" />}
