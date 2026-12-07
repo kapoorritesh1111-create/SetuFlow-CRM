@@ -30,7 +30,7 @@ const NL = String.fromCharCode(10);
 const BS = String.fromCharCode(92);
 
 type PdfText = { x: number; y: number; text: string; size: number; bold: boolean; color: string; right: boolean };
-type PdfRow = { sku: string; itemCode?: string; hsn?: string; hsnHeading?: string; referenceDetails?: string[]; product: string; family?: string; size?: string; construction?: string; detailLine?: string; specification?: string; specification2?: string; qty: number; basis: string; casePrice: number; total: number };
+type PdfRow = { sku: string; itemCode?: string; hsn?: string; referenceDetails?: string[]; product: string; family?: string; size?: string; construction?: string; detailLine?: string; specification?: string; specification2?: string; qty: number; basis: string; casePrice: number; total: number };
 type PdfData = {
   quoteNo: string;
   volumeSuggestions?: string[];
@@ -716,7 +716,7 @@ async function buildStarkReferenceData(input: {
     shippingDetails: strings(settings.dispatch_lines, input.exportDestination ? 'Destination: ' + input.exportDestination : ''),
     rows: input.rows.map(row => ({
       product: row.product, size: row.size, details: row.referenceDetails ?? [],
-      itemCode: row.itemCode, hsn: row.hsn, hsnHeading: row.hsnHeading,
+      itemCode: row.itemCode, hsn: row.hsn,
       quantity: row.qty.toLocaleString(currency === 'INR' ? 'en-IN' : 'en-GB', { maximumFractionDigits: 6 }) +
         (['pcs','kg'].includes(row.basis) ? ' ' + row.basis : ''),
       rate: formatMoney(row.casePrice, true) + (['pcs','kg'].includes(row.basis) ? '/' + row.basis : ''),
@@ -971,7 +971,7 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
         ? resolveVerifiedStarkPackagingHsn(identity,identity && reviewedHsn.get(identity.key),
           line.product_variant_id ? (variant.product_id === line.product_id ? variant : null) : product)
         : savedHsnCodes.map(value=>text(value,'')).find(Boolean) || '';
-      return { sku: text(product.sku_code ?? product.sku,'PKG'), product: productName, itemCode, hsn, hsnHeading: identity && !hsn ? identity.supportedHeading : undefined,
+      return { sku: text(product.sku_code ?? product.sku,'PKG'), product: productName, itemCode, hsn,
         referenceDetails, family: text(family.name,''), size, construction: constructionName || structureLabel, detailLine, specification: details, specification2: technical, qty: view.isFrame?view.displayQuantity:qty, basis:view.isFrame?(view.unit==='kg'?'kg':'pcs'):'pcs', casePrice:view.isFrame?view.displayPrice:unitPrice, total:qty*unitPrice };
     }
     const product: any = productMap.get(line.product_id) ?? {};

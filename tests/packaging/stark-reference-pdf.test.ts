@@ -70,3 +70,19 @@ test('paginated product rows and policy generate multiple valid pages', () => {
 test('fails closed rather than splitting a product row longer than a full A4 page', () => {
   assert.throws(() => renderStarkReferencePdf({...base, rows:[{...row,details:Array.from({length:150}, () => 'TEST protected detail') }]}), /cannot fit on one A4 page/);
 });
+
+
+test('missing and partial HSN cells stay blank without changing draft status or totals', () => {
+  const pdf = renderStarkReferencePdf({...base, internalDraft:true, rows:[
+    {...row, itemCode:'TEST-EMPTY-HSN', hsn:undefined},
+    {...row, itemCode:'TEST-PARTIAL-HSN', hsn:'3923'},
+    {...row, itemCode:'TEST-CODE-HSN', hsn:'39232990'},
+  ]}).toString('latin1');
+  assert.match(pdf,/INTERNAL DRAFT - NOT FOR CUSTOMER SHARING/);
+  assert.match(pdf,/\(TEST-EMPTY-HSN\)/);
+  assert.match(pdf,/\(TEST-PARTIAL-HSN\)/);
+  assert.match(pdf,/\(39232990\)/);
+  assert.match(pdf,/Net Total/);
+  assert.doesNotMatch(pdf,/Unverified|\(3923\*?\)|full tariff code not yet confirmed/);
+  assert.doesNotMatch(pdf,/\/OnlineQuoteQR Do/);
+});
