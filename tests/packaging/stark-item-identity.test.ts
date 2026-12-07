@@ -52,3 +52,25 @@ test('Stark packaging HSN uses the exact registry over verified catalog and reje
   }
   assert.equal(resolveVerifiedStarkPackagingHsn({authoritativeHsn:'39232100'},'3923',null),'39232100');
 });
+
+
+test('saved supply form prevents pouch and roll HSN cross-use even for a shared family or verified legacy code',()=>{
+  const family = 'Three Side Seal Pouches and Rolls';
+  const withForm = (supply_form:string) => ({...sample,
+    input_snapshot_json:{...sample.input_snapshot_json,input:{...sample.input_snapshot_json.input,supply_form}}});
+  const pouch = identity(withForm('three_side_seal_pouch'),family)!;
+  const roll = identity(withForm('three_side_seal_roll'),'Three Side Seal Pouches')!;
+  assert.equal(pouch.saleForm,'pouch'); assert.equal(roll.saleForm,'roll');
+  assert.notEqual(pouch.key,roll.key);
+  // Representative codes are fixtures, not classifications for the sample material.
+  const stock = {hsn_code:'39219099',hsn_review_status:'verified'};
+  const bag = {hsn_code:'39232990',hsn_review_status:'verified'};
+  assert.equal(resolveVerifiedStarkPackagingHsn(roll,bag.hsn_code,stock),stock.hsn_code);
+  assert.equal(resolveVerifiedStarkPackagingHsn(roll,undefined,bag),'');
+  assert.equal(resolveVerifiedStarkPackagingHsn(pouch,stock.hsn_code,bag),bag.hsn_code);
+  assert.equal(resolveVerifiedStarkPackagingHsn(pouch,undefined,stock),'');
+  assert.equal(resolveVerifiedStarkPackagingHsn(pouch,'39239090',null),'');
+  const unknownForm=identity({...sample,input_snapshot_json:{...sample.input_snapshot_json,calculation_engine_key:''}},family)!;
+  assert.equal(unknownForm.saleForm,'ambiguous');
+  assert.equal(resolveVerifiedStarkPackagingHsn(unknownForm,bag.hsn_code,stock),'');
+});

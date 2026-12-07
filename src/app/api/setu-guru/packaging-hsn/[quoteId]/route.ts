@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { useStarkReference } from '@/lib/quotes/stark-reference-data';
-import { GST_HSN_SEARCH, normalizeIndianHsn, resolveStarkPackagingIdentity, resolveVerifiedStarkPackagingHsn } from '@/lib/quotes/stark-item-identity';
+import { GST_HSN_SEARCH, isStarkHsnCompatibleWithSaleForm, normalizeIndianHsn, resolveStarkPackagingIdentity, resolveVerifiedStarkPackagingHsn } from '@/lib/quotes/stark-item-identity';
 import { allocateStarkItemCodes, readStarkHsnReviews, starkHsnReviewTable } from '@/lib/quotes/stark-hsn-reviews.server';
 
 export const dynamic = 'force-dynamic';
@@ -84,6 +84,9 @@ export async function POST(request:Request,{params}:{params:{quoteId:string}}) {
   if (!r.review.available) return fail('HSN approval storage is unavailable.',503);
   const row = r.rows.find(line=>line.lineId===body.lineId);
   if (!row || row.itemCode!==body.itemCode || row.key!==body.identityToken) return fail('The packaging line changed. Reload it before approving.',409);
+  if (!isStarkHsnCompatibleWithSaleForm(row,hsn)) {
+    return fail('This HSN does not match the recorded supply form. Use a verified finished-pouch or roll classification, as applicable.',400);
+  }
   const previous = resolveVerifiedStarkPackagingHsn(row,r.review.codes.get(row.key),row.catalog);
   if (previous) return previous === hsn ? NextResponse.json({hsn}) : fail('A verified code already exists. No code was overwritten.',409);
   const table = starkHsnReviewTable();

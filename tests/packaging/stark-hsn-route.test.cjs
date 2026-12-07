@@ -15,7 +15,7 @@ const row={id:lineId,line_type:'packaging',packaging_family_id:'family',input_sn
   input:{width_mm:100,height_mm:200}},pricing_breakdown_json:{construction:{structure_label:'BOPP / PE'}}};
 const post=(body,requestOrigin=origin)=>new Request(origin+'/api/setu-guru/packaging-hsn/'+quoteId,{
   method:'POST',headers:{origin:requestOrigin,'Content-Type':'application/json'},body:JSON.stringify(body)});
-function harness({orgId=org,status='in_review',support=false,role='owner'}={}) {
+function harness({orgId=org,status='in_review',support=false,role='owner',supplyForm}={}) {
   const records=new Map();
   let writes=0;
   const db={from(table){
@@ -26,7 +26,7 @@ function harness({orgId=org,status='in_review',support=false,role='owner'}={}) {
         return {data:{id:quoteId,status},error:null};
       },limit(){
         assert.equal(table,'quote_line_items');assert.equal(filters.quote_id,quoteId);assert.equal(filters.line_type,'packaging');
-        return {data:[row],error:null};
+        return {data:[supplyForm?{...row,input_snapshot_json:{...row.input_snapshot_json,input:{...row.input_snapshot_json.input,supply_form:supplyForm}}}:row],error:null};
       },in(key,ids){
         assert.equal(table,'packaging_service_families');assert.equal(filters.organization_id,org);
         return {data:[{id:ids[0],name:'Stand Up Pouches'}],error:null};
@@ -69,5 +69,18 @@ test('support, non-owner, other tenant and issued quotes cannot approve',async()
     const h=harness(options);
     assert.equal((await h.api.POST(post({lineId,confirmed:true,hsn:'39232100'}),{params})).status,status);
     assert.equal(h.writes(),0);
+  }
+});
+
+
+test('HSN approval refuses a finished-bag HSN on a roll or a film HSN on a pouch before any write',async()=>{
+  for(const [supplyForm,wrong,valid] of [['three_side_seal_roll','39232990','39219099'],['three_side_seal_pouch','39219099','39232990']]){
+    const h=harness({supplyForm});
+    const get=async()=> (await (await h.api.GET(new Request(origin),{params})).json()).lines[0];
+    const line=await get();
+    assert.equal((await h.api.POST(post({...line,confirmed:true,hsn:wrong}),{params})).status,400);
+    assert.equal(h.writes(),0);
+    assert.equal((await h.api.POST(post({...line,confirmed:true,hsn:valid}),{params})).status,200);
+    assert.equal((await get()).hsn,valid);
   }
 });

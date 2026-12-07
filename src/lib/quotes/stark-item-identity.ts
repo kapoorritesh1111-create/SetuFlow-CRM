@@ -42,16 +42,40 @@ export function normalizeIndianHsn(v: unknown) {
   return /^(?:\d{4}|\d{6}|\d{8})$/.test(digits) && !/^0+$/.test(digits) ? digits : '';
 }
 
+type SaleForm = 'pouch' | 'roll' | 'ambiguous' | 'other';
+
+function readSaleForm(value: string): SaleForm {
+  const words = value.replace(/[_-]+/g, ' ');
+  const roll = /\brolls?\b/.test(words);
+  const pouch = /\b(?:pouch(?:es)?|bags?)\b|\bsup formula\b/.test(words);
+  return roll && pouch ? 'ambiguous' : roll ? 'roll' : pouch ? 'pouch' : 'other';
+}
+
+// This is a compatibility veto, not a tariff classifier. An exact code still
+// needs registry, verified catalog, or governed classification evidence.
+export function isStarkHsnCompatibleWithSaleForm(identity: { saleForm?: SaleForm } | null | undefined, input: unknown) {
+  const code = normalizeIndianHsn(input);
+  if (!isFullIndianHsn(code)) return false;
+  const heading = code.slice(0, 4);
+  const isPlasticStock = ['3919', '3920', '3921'].includes(heading);
+  if (identity?.saleForm === 'roll') return heading !== '3923';
+  if (identity?.saleForm === 'pouch') {
+    return !isPlasticStock && (heading !== '3923' || /^3923(?:21|29)/.test(code));
+  }
+  if (identity?.saleForm === 'ambiguous') return !(isPlasticStock || heading === '3923');
+  return true;
+}
+
 // HSN syntax alone is not evidence of classification. Saved quote fields and
 // unreviewed legacy catalog values can still exist in historical records.
 export function resolveVerifiedStarkPackagingHsn(
-  identity: { authoritativeHsn: string } | null | undefined,
+  identity: { authoritativeHsn: string; saleForm?: SaleForm } | null | undefined,
   reviewed: unknown,
   catalog: { hsn_code?: unknown; hsn_review_status?: unknown } | null | undefined,
 ) {
   const verifiedCatalog = catalog?.hsn_review_status === 'verified' ? catalog.hsn_code : '';
   return [reviewed, verifiedCatalog, identity?.authoritativeHsn]
-    .map(normalizeIndianHsn).find(isFullIndianHsn) ?? '';
+    .map(normalizeIndianHsn).find(code => isStarkHsnCompatibleWithSaleForm(identity,code)) ?? '';
 }
 
 export function resolveStarkPackagingIdentity(row: unknown, familyName?: unknown, savedSize?: unknown) {
@@ -91,9 +115,13 @@ export function resolveStarkPackagingIdentity(row: unknown, familyName?: unknown
     : lineId ? digest(JSON.stringify(['stark-line-v1', lineId, ...spec, first(snap.notes), first(input.kld_file_id, input.artwork_id, snap.artwork_id, snap.kld_file_id)])) : '';
   if (!key) return null;
 
-  const isRoll = /\brolls?\b|roll_stock|_roll\b|rolls_/.test([label, form].join(' '));
+  // The recorded supply form wins over an umbrella family name or engine
+  // label, so 3 Side Seal Pouches can still be sold in roll form.
+  const saleForm: SaleForm = [readSaleForm(form), readSaleForm(engine), readSaleForm(label)]
+    .find(value => value !== 'other') ?? 'other';
+  const isRoll = saleForm === 'roll';
   const isLabel = /\blabels?\b|label_/.test([label, form, engine].join(' '));
-  const isPouch = !isRoll && /\bpouch(?:es)?\b|sup_formula|_pouch\b/.test([label, form, engine].join(' '));
+  const isPouch = saleForm === 'pouch';
   const ethylene = /\b(?:pe|hdpe|mdpe|ldpe|lldpe|polyethylene)\b/.test(material);
   const otherPlastic = /\b(?:bopp|mopp|opp|pet|metpet|metbopp|cpp|pp|polypropylene|polyester|pvc|nylon|polyamide|eva)\b/.test(material);
   const plastic = ethylene || otherPlastic;
@@ -123,5 +151,5 @@ export function resolveStarkPackagingIdentity(row: unknown, familyName?: unknown
   const height=dimension(h)||dimension(sizeRow.height_mm);
   const gusset=dimension(g)||dimension(sizeRow.bottom_gusset_each_mm);
   const sizeCode=width&&height ? width+'X'+height+(gusset?'G'+gusset:'') : '';
-  return { key, codePrefix:sizeCode ? prefix+'-'+sizeCode : '', reusable:Boolean(physical), label, candidates, authoritativeHsn, supportedHeading };
+  return { key, saleForm, codePrefix:sizeCode ? prefix+'-'+sizeCode : '', reusable:Boolean(physical), label, candidates, authoritativeHsn, supportedHeading };
 }
