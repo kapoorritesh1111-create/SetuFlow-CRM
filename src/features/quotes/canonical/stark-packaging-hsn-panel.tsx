@@ -42,7 +42,7 @@ export default function StarkPackagingHsnPanel({quoteId}:{quoteId:string}) {
   return <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h3 className="font-bold text-slate-900">Setu Guru · Item codes &amp; HSN</h3>
-        <p className="text-sm text-slate-700">Saved item codes take priority. Guru fills verified HSN matches automatically. Every line needs a verified HSN before customer sharing.</p></div>
+        <p className="text-sm text-slate-700">Saved item codes take priority. Guru fills verified HSN matches automatically. If an HSN is missing, the quotation leaves that cell blank. Verify the code separately for tax invoicing where required.</p></div>
       <button type="button" onClick={()=>void research()} disabled={busy}
         className="rounded-xl bg-white px-3 py-2 text-sm font-bold text-emerald-800 border border-emerald-200 disabled:opacity-50">
         {busy ? 'Checking…' : data ? 'Refresh codes' : 'Find item codes & HSN'}

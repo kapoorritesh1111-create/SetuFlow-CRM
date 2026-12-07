@@ -48,6 +48,8 @@ let saved;
 let inProcessQuoteReads = 0;
 let allowVerifiedCodes = false;
 let registryUnavailable = false;
+let pricingReady = true;
+let issueWrites = 0;
 const client = {
   from(table) {
     if (['quote_line_items','quote_versions','quote_optional_charges','quotes'].includes(table)) inProcessQuoteReads++;
@@ -74,15 +76,16 @@ const client = {
     return {data:new Blob([fs.readFileSync(process.env.S52_STARK_TEST_LOGO)],{type:'image/png'})};
   }})},
   async rpc(name, args){
-    if (name==='app_s52_stark_quote_issue_context') return {data:[{quote_version_id:versionId,valid_until:'2099-12-31',source_fingerprint:fingerprint,source_snapshot:source}]};
+    if (name==='app_s52_stark_quote_issue_context') return {data:pricingReady?[{quote_version_id:versionId,valid_until:'2099-12-31',source_fingerprint:fingerprint,source_snapshot:source}]:[]};
     if (name==='app_stark_allocate_packaging_item_codes') {
       return {data:Object.entries(args.p_items).map(([identity_key,code],i)=>({identity_key,item_code:code+'-0'+(i+1)}))};
     }
     if (name==='app_s52_stark_quote_issue_pdf_with_item_codes') {
+      issueWrites++;
       assert.equal(Object.keys(args.p_item_codes).length,2);
       assert.notEqual(args.p_item_codes[source.lines[0].id].itemCode,args.p_item_codes[source.lines[1].id].itemCode);
-      assert.equal(args.p_item_codes[source.lines[0].id].hsn,'39232100');
-      assert.equal(args.p_item_codes[source.lines[1].id].hsn,'39219099');
+      assert.equal(args.p_item_codes[source.lines[0].id].hsn,allowVerifiedCodes||process.env.S52_STARK_TEST_AUTO_HSN?'39232100':'');
+      assert.equal(args.p_item_codes[source.lines[1].id].hsn,allowVerifiedCodes?'39219099':'');
       assert.equal(args.p_source_fingerprint,fingerprint);
       assert.equal(args.p_quote_id,quoteId);
       assert.equal(args.p_organization_id,orgId);
@@ -103,12 +106,19 @@ const client = {
 };
 (async()=>{
   const packageInput={admin:client,organizationId:orgId,quoteId,leadId,actorId};
-  await assert.rejects(()=>issueStarkQuoteCustomerPackage(packageInput),/verified HSN is required on every line/);
-  assert.equal(saved,undefined,'Never persist a PDF or an online link with unresolved HSN');
+  pricingReady=false;
+  await assert.rejects(()=>issueStarkQuoteCustomerPackage(packageInput),/Confirm pricing approval/);
+  assert.equal(issueWrites,0,'Missing HSN must not bypass the normal approval gate');
+  pricingReady=true;
   registryUnavailable=true;
   await assert.rejects(()=>issueStarkQuoteCustomerPackage(packageInput),/Unable to verify packaging HSN/);
   assert.equal(saved,undefined,'Do not issue using fallback codes when the exact registry is down');
   registryUnavailable=false;
+  const pending=await issueStarkQuoteCustomerPackage(packageInput);
+  const pendingPdf=Buffer.from(pending.bytes).toString('latin1');
+  assert.match(pendingPdf,/\/OnlineQuoteQR Do/,'A complete quote with a missing HSN still carries the online quote QR');
+  assert.doesNotMatch(pendingPdf,/39219099|39239999|Unverified|INTERNAL DRAFT/,'No guessed roll code, stale default or warning on a quote with unresolved HSN');
+  assert.equal(issueWrites,1);
   allowVerifiedCodes=true;
   const pkg=await issueStarkQuoteCustomerPackage(packageInput);
   assert.ok(pkg.reviewUrl.startsWith('https://crm.example.invalid/public/quote-review/starkq1_'));

@@ -1,4 +1,4 @@
-import { isFullIndianHsn, resolveStarkPackagingIdentity, resolveVerifiedStarkPackagingHsn } from '@/lib/quotes/stark-item-identity';
+import { resolveStarkPackagingIdentity, resolveVerifiedStarkPackagingHsn } from '@/lib/quotes/stark-item-identity';
 import { allocateStarkItemCodes, readStarkHsnReviews } from '@/lib/quotes/stark-hsn-reviews.server';
 import { getFrozenStarkRender } from '@/lib/quotes/stark-quote-render-context.server';
 import { isStarkQuoteIssuanceToken, readLatestStarkQuotePdf, readStarkQuotePdf } from '@/lib/quotes/stark-quote-issuance';
@@ -739,7 +739,6 @@ async function buildStarkReferenceData(input: {
       commercialValue(input.currentCustomerMessage,'Lead time') && 'Lead time: ' + input.leadTime,
       input.deliveryTerms, STARK_PACKMATE_POLICY[2].points[0]).join(' | '),
     footer: typeof settings.footer === 'string' ? settings.footer : '',
-    internalDraft: input.rows.some(row=>!isFullIndianHsn(row.hsn)),
     logoImage: input.logoImage, onlineQuoteQrImage: input.reviewQrImage, reviewUrl: input.secureReviewUrl,
   };
 }
@@ -979,9 +978,8 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
     const unitPrice = num(line.unit_price ?? line.catalog_price_amount);
     return { sku: text(variant.sku_code ?? product.sku_code ?? product.sku), itemCode: text(variant.sku_code ?? product.sku_code ?? product.sku, ''), hsn: text(variant.hsn_code ?? product.hsn_code, ''), referenceDetails: [], product: text(product.name ?? variant.name, 'Catalog line'), qty: num(line.quantity, 1), basis: displayBasis, casePrice: unitPrice, total: num(line.quantity, 1) * unitPrice };
   });
-  const incompleteHsn=referenceLayout && rows.some(row=>!isFullIndianHsn(row.hsn));
-  if (frozenRender && incompleteHsn) return NextResponse.json(
-    {error:'A verified HSN is required on every line before this quote can be shared.'},{status:409});
+  // A missing HSN is blank on a quotation. The frozen package path still
+  // requires normal pricing approval and publication checks before issuing.
   if (referenceLayout) {
     const missing = starkIdentities.flatMap((identity,index)=>identity && !rows[index].itemCode ? [identity] : []);
     try {
@@ -1074,7 +1072,7 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
       const reference = await buildStarkReferenceData({
         quote, quoteVersion, db, org, leadRow, creatorProfile: leadOwnerProfile,
         rows, lines, charges: optionalCharges ?? [], tax: v5TaxTotal, logoImage,
-        reviewQrImage: incompleteHsn ? null : reviewQrImage, secureReviewUrl: incompleteHsn ? undefined : secureReviewUrl, currency, currentCustomerMessage,
+        reviewQrImage, secureReviewUrl, currency, currentCustomerMessage,
         volumeSuggestions, leadTime, paymentTerms, deliveryTerms,
         exportDestination: domesticQuote ? '' : text(quote.destination_port ?? freight?.destination_port,''),
       });
