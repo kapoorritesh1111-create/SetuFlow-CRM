@@ -3,8 +3,8 @@ import { createClient } from '@/lib/supabase/server';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { useStarkReference } from '@/lib/quotes/stark-reference-data';
-import { GST_HSN_SEARCH, normalizeIndianHsn, resolveStarkPackagingIdentity } from '@/lib/quotes/stark-item-identity';
-import { readStarkHsnReviews, starkHsnReviewTable } from '@/lib/quotes/stark-hsn-reviews.server';
+import { GST_HSN_SEARCH, isFullIndianHsn, normalizeIndianHsn, resolveStarkPackagingIdentity } from '@/lib/quotes/stark-item-identity';
+import { allocateStarkItemCodes, readStarkHsnReviews, starkHsnReviewTable } from '@/lib/quotes/stark-hsn-reviews.server';
 
 export const dynamic = 'force-dynamic';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -28,31 +28,38 @@ async function readQuote(quoteId: string) {
   const ids = (field:string) => [...new Set((lines.data??[]).map((line:any)=>line[field]).filter(Boolean))];
   const read = (table:string, fields:string, matches:unknown[]) => matches.length ? db.from(table).select(fields)
     .eq('organization_id',STARK_PACKMATE_ID).in('id',matches) : Promise.resolve({data:[],error:null});
-  const [families, variations, variants, products] = await Promise.all([
+  const [families, variations, variants, products, sizes] = await Promise.all([
     read('packaging_service_families','id,name',ids('packaging_family_id')),
-    read('packaging_product_variations','id,sku_code,metadata',ids('packaging_product_variation_id')),
+    read('packaging_product_variations','id,sku_code,metadata,width_mm,height_mm,bottom_gusset_each_mm',ids('packaging_product_variation_id')),
     read('product_variants','id,product_id,sku_code,hsn_code',ids('product_variant_id')),
     read('products','id,sku,sku_code,hsn_code',ids('product_id')),
+    read('packaging_size_profiles_v5','id,width_mm,height_mm,bottom_gusset_each_mm',
+      [...new Set((lines.data??[]).map((line:any)=>line.packaging_size_profile_v5_id ?? line.input_snapshot_json?.input?.size_profile_id).filter(Boolean))]),
   ]);
-  if ([families,variations,variants,products].some(result=>result.error)) return {error:fail('Could not verify existing catalog codes.',503)} as const;
+  if ([families,variations,variants,products,sizes].some(result=>result.error)) return {error:fail('Could not verify existing catalog codes.',503)} as const;
   const find = (source:any,id:string) => source.data?.find((row:any)=>row.id===id);
   const rows = (lines.data??[]).flatMap((line:any)=>{
-    const identity = resolveStarkPackagingIdentity(line,find(families,line.packaging_family_id)?.name);
-    if (!identity) return [];
     const snap = line.input_snapshot_json ?? {};
     const variation = find(variations,line.packaging_product_variation_id);
+    const size = find(sizes,line.packaging_size_profile_v5_id??snap.input?.size_profile_id) ?? variation;
+    const identity = resolveStarkPackagingIdentity(line,find(families,line.packaging_family_id??snap.family_id)?.name,size);
+    if (!identity) return [];
     const possibleVariant = find(variants,line.product_variant_id);
     const variant = possibleVariant?.product_id === line.product_id ? possibleVariant : null;
     const product = find(products,line.product_id);
     const savedItemCode = [snap.item_code,variant?.sku_code,variation?.sku_code,product?.sku_code,product?.sku]
       .find(code=>typeof code==='string'&&code.trim());
     const existingHsn = [snap.hsn_code,snap.hsn_sac,variation?.metadata?.hsn_code,variant?.hsn_code,product?.hsn_code]
-      .map(normalizeIndianHsn).find(Boolean) ?? '';
+      .map(normalizeIndianHsn).find(isFullIndianHsn) ?? '';
     const s = snap.input?.custom_size ?? snap.dimensions_structured ?? snap.input ?? {};
     const dimensions = [s.width_mm,s.height_mm].map(Number);
     const label = identity.label + (dimensions.every(v=>Number.isFinite(v)&&v>0) ? ' · '+dimensions.join(' × ')+' mm' : '');
-    return [{ ...identity, label, lineId:line.id, itemCode:savedItemCode ?? identity.itemCode, existingHsn }];
-  }) as Array<NonNullable<ReturnType<typeof resolveStarkPackagingIdentity>> & {lineId:string;existingHsn:string}>;
+    return [{ ...identity, label, lineId:line.id, itemCode:savedItemCode ?? '', existingHsn }];
+  }) as Array<NonNullable<ReturnType<typeof resolveStarkPackagingIdentity>> & {lineId:string;itemCode:string;existingHsn:string}>;
+  let numbers: Map<string,string>;
+  try { numbers=await allocateStarkItemCodes(rows.filter(row=>!row.itemCode)); }
+  catch { return {error:fail('Packaging item numbering is unavailable.',503)} as const; }
+  rows.forEach(row=>{row.itemCode ||= numbers.get(row.key) || '';});
   const review = await readStarkHsnReviews(rows.map(row=>row.key));
   return {workspace,canApprove,rows,review} as const;
 }

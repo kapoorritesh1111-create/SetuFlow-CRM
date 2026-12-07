@@ -11,7 +11,8 @@ const sample = {
 test('a second quote for the same specification reuses the same generated item code',()=>{
   const a = identity(sample,'Stand Up Pouches')!;
   const b = identity({...sample,id:'line-two',quantity:100000,unit_price:9},'Stand Up Pouches')!;
-  assert.equal(a.itemCode,b.itemCode);
+  assert.equal(a.codePrefix,b.codePrefix);
+  assert.equal(a.codePrefix,'SUP-100X200G20');
   assert.equal(a.key,b.key);
   assert.equal(a.reusable,true);
 });
@@ -23,7 +24,7 @@ test('dimensions, finish, construction and artwork-specific specs do not collaps
   const art = identity({...sample,id:'art-one',input_snapshot_json:{...sample.input_snapshot_json,input:{...sample.input_snapshot_json.input,kld_file_id:'kit'}}},'Stand Up Pouches')!;
   assert.notEqual(a.key,b.key);assert.notEqual(a.key,c.key);assert.notEqual(a.key,art.key);
   assert.equal(art.reusable,false);
-  assert.match(art.itemCode,/^SP-L-/);
+  assert.equal(art.codePrefix,'SUP-100X200G20');
 });
 test('Guru proposes sourced headings, never a fake exact classification',()=>{
   assert.deepEqual(identity(sample,'Stand Up Pouches')!.candidates.map(x=>x.heading),['3923']);
@@ -31,6 +32,7 @@ test('Guru proposes sourced headings, never a fake exact classification',()=>{
   assert.deepEqual(identity(simple,'Stand Up Pouches')!.candidates.map(x=>x.heading),['39232100','3923']);
   assert.equal(identity(simple,'Stand Up Pouches')!.authoritativeHsn,'39232100');
   assert.equal(identity(sample,'Stand Up Pouches')!.authoritativeHsn,'');
+  assert.equal(identity(sample,'Stand Up Pouches')!.supportedHeading,'3923');
   assert.equal(identity({...simple,id:'line-two',input_snapshot_json:{calculation_engine_key:'sup_formula_v5'}},'Stand Up Pouches')!.authoritativeHsn,'');
   const roll = {...sample,input_snapshot_json:{...sample.input_snapshot_json,calculation_engine_key:'centre_roll_formula_v5'}};
   assert.deepEqual(identity(roll,'Centre Seal Rolls')!.candidates.map(x=>x.heading),['3920','3921']);

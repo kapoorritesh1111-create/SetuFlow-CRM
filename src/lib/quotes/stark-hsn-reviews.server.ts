@@ -19,3 +19,12 @@ export async function readStarkHsnReviews(keys: string[], storage = starkHsnRevi
   }
   return { codes, available:!error };
 }
+
+
+export async function allocateStarkItemCodes(items: Array<{key:string;codePrefix:string}>, admin:any = createAdminSupabaseClient()) {
+  const toAllocate=Object.fromEntries(items.filter(x=>x.codePrefix).map(x=>[x.key,x.codePrefix]));
+  if (!Object.keys(toAllocate).length || !admin) return new Map<string,string>();
+  const {data,error}=await admin.rpc('app_stark_allocate_packaging_item_codes',{p_items:toAllocate});
+  if (error) throw new Error('The packaging item code registry is unavailable.');
+  return new Map<string,string>((data??[]).map((x:any)=>[x.identity_key,x.item_code]));
+}

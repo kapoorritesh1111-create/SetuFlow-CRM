@@ -42,6 +42,7 @@ function harness({orgId=org,status='in_review',support=false,role='owner'}={}) {
     '@/lib/quotes/stark-reference-data':require('../../src/lib/quotes/stark-reference-data.ts'),
     '@/lib/quotes/stark-item-identity':identity,
     '@/lib/quotes/stark-hsn-reviews.server':{
+      allocateStarkItemCodes:async items=>new Map(items.map(x=>[x.key,x.codePrefix+'-01'])),
       readStarkHsnReviews:async keys=>({available:true,codes:new Map(keys.filter(key=>records.has(key)).map(key=>[key,records.get(key)]))}),
       starkHsnReviewTable:()=>({async insert(data){assert.equal(data.organization_id,org);assert.equal(data.verified_by,'user');writes++;records.set(data.identity_key,data.hsn_code);return {error:null}}}),
     },

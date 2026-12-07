@@ -33,7 +33,11 @@ export async function issueStarkQuoteCustomerPackage(input: {
       const request = new Request(`${origin}/api/quotes/${encodeURIComponent(scope.quoteId)}/pdf`);
       return withFrozenStarkRender(request, {admin,source:context.source,reviewUrl:reviewUrl(token),itemCodes}, async () => {
         const response = await renderQuotePdf(request, { params: { quoteId: scope.quoteId } });
-        if (!response.ok) throw new Error('Quotation PDF could not be generated. Review the saved prices and settings.');
+        if (!response.ok) {
+          const result=await response.json().catch(()=>null);
+          if (response.status===409 && typeof result?.error==='string') throw new Error(result.error);
+          throw new Error('Quotation PDF could not be generated. Review the saved prices and settings.');
+        }
         return new Uint8Array(await response.arrayBuffer());
       });
     },

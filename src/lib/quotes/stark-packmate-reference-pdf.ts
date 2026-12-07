@@ -23,6 +23,7 @@ export type StarkReferencePdfData = {
     details: string[];
     itemCode?: string;
     hsn?: string;
+    hsnHeading?: string;
     quantity: string;
     rate: string;
     total: string;
@@ -33,6 +34,7 @@ export type StarkReferencePdfData = {
   amountInWords?: string;
   commercialNote?: string;
   footer?: string;
+  internalDraft?: boolean;
   logoImage?: PdfImage | null;
   creatorImage?: PdfImage | null;
   creatorAvatarIsIllustration?: boolean;
@@ -294,6 +296,10 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     page = new Canvas();
     pages.push(page);
     if (quote) {
+      if (data.internalDraft) {
+        page.rect(0, 0, W, 12, RED);
+        print(page, W/2, 9, 'INTERNAL DRAFT - NOT FOR CUSTOMER SHARING', S(7, true, WHITE), 'center');
+      }
       page.rule(568, 13, 568, H - 38);
       page.triangle(568, 7);
     }
@@ -411,6 +417,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     y += 24.4;
   }
 
+  let hasHeadingOnly = false;
   const CELL_LINE = 11.1;
   const MIN_ROW = 47.5;
   const cellWidth = (i: number) => COLUMN[i + 1] - COLUMN[i] - (i < 4 ? 12 : 6);
@@ -422,11 +429,13 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   };
   for (const [i, row] of data.rows.entries()) {
     const product = [clean(row.product), clean(row.size)].filter(Boolean).join(' ');
+    const headingOnly = !clean(row.hsn) && /^\d{4}$/.test(clean(row.hsnHeading)) ? clean(row.hsnHeading) : '';
+    if (headingOnly) hasHeadingOnly = true;
     const cells = [
       wrap(String(i + 1), cellWidth(0), S(8.4, false, BODY_TEXT)),
       [...wrap(product, cellWidth(1), S(8.65, true)), ...row.details.flatMap((line) => wrap(line, cellWidth(1), S(7.1, false, MUTED)))],
-      shortNumber(row.itemCode ?? '', cellWidth(2)),
-      wrap(row.hsn ?? '', cellWidth(3), S(8.35, false, BODY_TEXT)),
+      shortNumber(row.itemCode || 'Add size', cellWidth(2)),
+      wrap(clean(row.hsn) || (headingOnly ? headingOnly + '*' : 'Unverified'), cellWidth(3), S(8.35, false, BODY_TEXT)),
       ...[row.quantity, row.rate, row.total].map((value, index) => shortNumber(value, cellWidth(index + 4))),
     ];
     const count = Math.max(1, ...cells.map((cell) => cell.length));
@@ -444,6 +453,10 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
       cell.forEach((line, j) => page.text(x, y + 15 + CELL_LINE * j, line, column === 1 ? 'left' : 'center'));
     });
     y += fullHeight;
+  }
+
+  if (hasHeadingOnly) {
+    y = emphasize(y + 12, '* HSN heading shown for reference; full tariff code not yet confirmed.', S(7.2, false, MUTED));
   }
 
   if (data.alternatives?.some((value) => clean(value))) {

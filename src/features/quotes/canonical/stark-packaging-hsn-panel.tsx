@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { StarkHsnCandidate } from '@/lib/quotes/stark-item-identity';
 
-type Row = { lineId:string; identityToken:string; label:string; itemCode:string; reusable:boolean; hsn:string|null; candidates:StarkHsnCandidate[] };
+type Row = { lineId:string; identityToken:string; label:string; itemCode:string; reusable:boolean; hsn:string|null; supportedHeading:string; candidates:StarkHsnCandidate[] };
 type Result = { canApprove:boolean; available:boolean; searchUrl:string; lines:Row[] };
 
 export default function StarkPackagingHsnPanel({quoteId}:{quoteId:string}) {
@@ -41,8 +41,8 @@ export default function StarkPackagingHsnPanel({quoteId}:{quoteId:string}) {
   }
   return <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h3 className="font-black text-slate-900">Setu Guru · Item codes &amp; HSN</h3>
-        <p className="text-sm text-slate-700">Saved item codes take priority. Guru fills exact HSN matches automatically and flags anything it cannot establish.</p></div>
+      <div><h3 className="font-bold text-slate-900">Setu Guru · Item codes &amp; HSN</h3>
+        <p className="text-sm text-slate-700">Saved item codes take priority. Guru fills verified HSN matches automatically. Every line needs a verified HSN before customer sharing.</p></div>
       <button type="button" onClick={()=>void research()} disabled={busy}
         className="rounded-xl bg-white px-3 py-2 text-sm font-bold text-emerald-800 border border-emerald-200 disabled:opacity-50">
         {busy ? 'Checking…' : data ? 'Refresh codes' : 'Find item codes & HSN'}
@@ -55,7 +55,7 @@ export default function StarkPackagingHsnPanel({quoteId}:{quoteId:string}) {
       {!data.available && <p className="text-sm text-slate-700">The HSN review registry is unavailable. No new code can be approved right now.</p>}
       {data.lines.map(row=><article key={row.lineId} className="rounded-xl border border-emerald-100 bg-white px-3 py-2">
         <p className="font-bold text-slate-900">{row.label}</p>
-        <p className="text-sm text-slate-700">Item code: <strong>{row.itemCode}</strong> · HSN: <strong>{row.hsn||'Not verified'}</strong></p>
+        <p className="text-sm text-slate-700">Item code: <strong>{row.itemCode||'Add size'}</strong> · HSN: <strong>{row.hsn || (row.supportedHeading ? row.supportedHeading + ' (heading only)' : 'Unverified')}</strong></p>
         {!row.hsn && <>
           {!row.candidates.length && <p className="text-sm text-slate-600">No reliable match from the saved specifications. Check the material and form in the official directory.</p>}
           {row.candidates.map(c=><p key={c.heading} className="mt-1 text-sm text-slate-700">

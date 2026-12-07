@@ -11,6 +11,27 @@ const digest = (v: string) => createHash('sha256').update(v).digest('hex');
 
 const INDIAN_TARIFF_LINES = 'https://commerce.gov.in/wp-content/uploads/2024/03/2.C.2-Appendix-IN-Schedule-of-Tariff-Commitments-on-Goods-to-NO_India-EFTA-TEP-1.pdf#page=177';
 
+// Existing Stark service-family IDs are stable even when a display label is edited.
+const STARK_FAMILY_PREFIX: Record<string,string> = {
+  'f078991a-f806-4e93-a960-f4f70bb1d488':'SUP',
+  '225fc950-713a-400b-a5a6-18d6d83983c1':'CS',
+  '52dd41a6-a4c8-4343-a356-808ea59e7c0d':'3S',
+  'c2644d21-4a4b-4180-9806-b8431a150925':'FBP',
+  '7b368711-a238-4898-834a-cc8f8d7d6713':'SHR',
+  'e31f481e-dd42-4541-8945-ea6174a8322d':'CBG',
+  '04298d84-c590-4515-ac51-af382c289320':'SPT',
+  'ae7085a2-a9dd-4068-b49f-921d0171bb16':'LBL',
+};
+
+function dimension(v: unknown) {
+  const n=Number(v);
+  return Number.isFinite(n) && n>0 && n<=10000 ? String(n).replace('.', 'P') : '';
+}
+
+export function isFullIndianHsn(v: unknown) {
+  return /^(?:\d{6}|\d{8})$/.test(normalizeIndianHsn(v));
+}
+
 export type StarkHsnCandidate = { heading: string; basis: string; url: string };
 
 export function normalizeIndianHsn(v: unknown) {
@@ -21,7 +42,7 @@ export function normalizeIndianHsn(v: unknown) {
   return /^(?:\d{4}|\d{6}|\d{8})$/.test(digits) && !/^0+$/.test(digits) ? digits : '';
 }
 
-export function resolveStarkPackagingIdentity(row: unknown, familyName?: unknown) {
+export function resolveStarkPackagingIdentity(row: unknown, familyName?: unknown, savedSize?: unknown) {
   const line = record(row);
   if (line.line_type !== 'packaging') return null;
   const snap = record(line.input_snapshot_json), input = record(snap.input);
@@ -67,18 +88,28 @@ export function resolveStarkPackagingIdentity(row: unknown, familyName?: unknown
   const mixedOrUnclear = /\b(?:paper|kraft|cellulose|foil|aluminium|aluminum|fabric)\b/.test(material);
   const candidates: StarkHsnCandidate[] = [];
   let authoritativeHsn = '';
+  let supportedHeading = '';
   if (isPouch && plastic && !mixedOrUnclear) {
     const singleEthyleneSpec = ethylene && !otherPlastic && /^(?:[0-9.× x-]+\s*(?:microns?|µm|μm|mic|um|gsm)?\s*)?(?:hdpe|mdpe|ldpe|lldpe|pe|polyethylene)(?:\s+[0-9.]+\s*(?:microns?|µm|μm|mic|um|gsm)?)?$/.test(structure);
     if (singleEthyleneSpec) {
       if (physical) authoritativeHsn = '39232100';
       candidates.push({ heading:'39232100', basis:'Finished bags made of polymers of ethylene. Confirm the saved material represents the entire pouch if the code was not resolved automatically.', url:INDIAN_TARIFF_LINES });
     }
+    supportedHeading = '3923';
     candidates.push({ heading:'3923', basis:'Finished plastic packaging articles. Confirm the exact subheading against the pouch construction and polymer before approval.', url:GST_TARIFF_SOURCE });
   } else if (isLabel && /\b(?:paper|paperboard)\b/.test(material + ' ' + labelSpec) && !plastic) {
+    supportedHeading = '4821';
     candidates.push({ heading:'4821', basis:'Paper or paperboard labels, printed or unprinted. Verify the actual substrate and exact code.', url:GST_TARIFF_SOURCE });
   } else if (isRoll && plastic && !mixedOrUnclear) {
     candidates.push({ heading:'3920', basis:'A candidate only for non-cellular plastic stock that is not reinforced, laminated, supported or similarly combined. Verify before using.', url:GST_TARIFF_SOURCE },
       { heading:'3921', basis:'A different candidate for other plastic film or sheet. Check layers, backing and whether it is self-adhesive before classifying.', url:GST_TARIFF_SOURCE });
   }
-  return { key, itemCode:'SP-' + (physical ? '' : 'L-') + key.slice(0,12).toUpperCase(), reusable:Boolean(physical), label, candidates, authoritativeHsn };
+  const byFamily = STARK_FAMILY_PREFIX[familyId] || (engine.includes('sup_formula') ? 'SUP' : '');
+  const prefix = byFamily==='CS'||byFamily==='3S' ? byFamily + (isRoll?'R':'P') : byFamily || (isLabel?'LBL':isRoll?'ROL':'PKG');
+  const sizeRow=record(savedSize);
+  const width=dimension(w)||dimension(sizeRow.width_mm);
+  const height=dimension(h)||dimension(sizeRow.height_mm);
+  const gusset=dimension(g)||dimension(sizeRow.bottom_gusset_each_mm);
+  const sizeCode=width&&height ? width+'X'+height+(gusset?'G'+gusset:'') : '';
+  return { key, codePrefix:sizeCode ? prefix+'-'+sizeCode : '', reusable:Boolean(physical), label, candidates, authoritativeHsn, supportedHeading };
 }

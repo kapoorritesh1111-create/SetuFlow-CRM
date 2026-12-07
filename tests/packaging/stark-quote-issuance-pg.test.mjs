@@ -136,6 +136,19 @@ test('Postgres persists one exact quote PDF and approves or rejects its pinned c
   );
   await db.exec('create table auth.users(id uuid primary key)');
   await db.exec(readFileSync('supabase/migrations/20261207170000_stark_packaging_hsn_reviews.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261207180000_stark_structured_item_codes.sql','utf8'));
+  const itemKeyA='a'.repeat(64),itemKeyB='b'.repeat(64);
+  const allocate = async entries => (await db.query('select * from app_stark_allocate_packaging_item_codes($1)',[JSON.stringify(entries)])).rows;
+  const numbers = await allocate({[itemKeyA]:'SUP-160X240',[itemKeyB]:'SUP-160X240'});
+  assert.deepEqual(numbers.sort((a,b)=>a.identity_key.localeCompare(b.identity_key)),[
+    {identity_key:itemKeyA,item_code:'SUP-160X240-01'},
+    {identity_key:itemKeyB,item_code:'SUP-160X240-02'},
+  ]);
+  const again = await allocate({[itemKeyA]:'SUP-190X240'});
+  assert.equal(again[0].item_code,'SUP-160X240-01','Existing allocations are immutable');
+  await db.exec('set role authenticated');
+  await assert.rejects(allocate({[itemKeyA]:'SUP-160X240'}),/permission denied/);
+  await db.exec('reset role');
   const catalogId='00000000-0000-0000-0000-0000000000aa';
   await db.query("insert into products(id,organization_id,name,sku_code,hsn_code) values ($1,$2,'Fixture packaging','CATALOG-STALE','39239999')",[catalogId,org]);
   await db.query('update quote_line_items set product_id=$1 where id in ($2,$3)',[catalogId,qi.line,extra.id]);

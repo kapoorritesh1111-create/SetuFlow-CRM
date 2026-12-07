@@ -1,5 +1,5 @@
-import { normalizeIndianHsn, resolveStarkPackagingIdentity } from '@/lib/quotes/stark-item-identity';
-import { readStarkHsnReviews } from '@/lib/quotes/stark-hsn-reviews.server';
+import { isFullIndianHsn, normalizeIndianHsn, resolveStarkPackagingIdentity } from '@/lib/quotes/stark-item-identity';
+import { allocateStarkItemCodes, readStarkHsnReviews } from '@/lib/quotes/stark-hsn-reviews.server';
 import { getFrozenStarkRender } from '@/lib/quotes/stark-quote-render-context.server';
 import { isStarkQuoteIssuanceToken, readLatestStarkQuotePdf, readStarkQuotePdf } from '@/lib/quotes/stark-quote-issuance';
 import { illustratedStarkCreator } from '@/lib/quotes/stark-brand-assets';
@@ -30,7 +30,7 @@ const NL = String.fromCharCode(10);
 const BS = String.fromCharCode(92);
 
 type PdfText = { x: number; y: number; text: string; size: number; bold: boolean; color: string; right: boolean };
-type PdfRow = { sku: string; itemCode?: string; hsn?: string; referenceDetails?: string[]; product: string; family?: string; size?: string; construction?: string; detailLine?: string; specification?: string; specification2?: string; qty: number; basis: string; casePrice: number; total: number };
+type PdfRow = { sku: string; itemCode?: string; hsn?: string; hsnHeading?: string; referenceDetails?: string[]; product: string; family?: string; size?: string; construction?: string; detailLine?: string; specification?: string; specification2?: string; qty: number; basis: string; casePrice: number; total: number };
 type PdfData = {
   quoteNo: string;
   volumeSuggestions?: string[];
@@ -716,7 +716,7 @@ async function buildStarkReferenceData(input: {
     shippingDetails: strings(settings.dispatch_lines, input.exportDestination ? 'Destination: ' + input.exportDestination : ''),
     rows: input.rows.map(row => ({
       product: row.product, size: row.size, details: row.referenceDetails ?? [],
-      itemCode: row.itemCode, hsn: row.hsn,
+      itemCode: row.itemCode, hsn: row.hsn, hsnHeading: row.hsnHeading,
       quantity: row.qty.toLocaleString(currency === 'INR' ? 'en-IN' : 'en-GB', { maximumFractionDigits: 6 }) +
         (['pcs','kg'].includes(row.basis) ? ' ' + row.basis : ''),
       rate: formatMoney(row.casePrice, true) + (['pcs','kg'].includes(row.basis) ? '/' + row.basis : ''),
@@ -739,6 +739,7 @@ async function buildStarkReferenceData(input: {
       commercialValue(input.currentCustomerMessage,'Lead time') && 'Lead time: ' + input.leadTime,
       input.deliveryTerms, STARK_PACKMATE_POLICY[2].points[0]).join(' | '),
     footer: typeof settings.footer === 'string' ? settings.footer : '',
+    internalDraft: input.rows.some(row=>!isFullIndianHsn(row.hsn)),
     logoImage: input.logoImage, onlineQuoteQrImage: input.reviewQrImage, reviewUrl: input.secureReviewUrl,
   };
 }
@@ -907,7 +908,9 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
 
   const starkIdentities = referenceLayout ? lines.map((line) => {
     const family: any = familyMap.get(String(line.packaging_family_id ?? line.input_snapshot_json?.family_id ?? ''));
-    return resolveStarkPackagingIdentity(line, family?.name);
+    const size = sizeProfileMap.get(String(line.packaging_size_profile_v5_id ?? line.input_snapshot_json?.input?.size_profile_id ?? ''))
+      ?? packagingVariationMap.get(String(line.packaging_product_variation_id ?? ''));
+    return resolveStarkPackagingIdentity(line, family?.name, size);
   }) : [];
   const {codes: reviewedHsn} = await readStarkHsnReviews(starkIdentities.flatMap(identity=>identity?[identity.key]:[]), frozenRender?.admin.from('stark_packaging_hsn_reviews'));
 
@@ -961,13 +964,11 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
       const identity = starkIdentities[lineIndex];
       const savedItemCodes = [snapshot.item_code, variant.sku_code, variation.sku_code, product.sku_code, product.sku];
       const savedHsnCodes = [snapshot.hsn_code, snapshot.hsn_sac, variation.metadata?.hsn_code, variant.hsn_code, product.hsn_code];
-      const itemCode = savedItemCodes.map(value=>text(value,'')).find(Boolean) || identity?.itemCode || '';
+      const itemCode = savedItemCodes.map(value=>text(value,'')).find(Boolean) || '';
       const hsn = referenceLayout
-        ? savedHsnCodes.map(normalizeIndianHsn).find(Boolean) || (identity && (reviewedHsn.get(identity.key) || identity.authoritativeHsn)) || ''
+        ? savedHsnCodes.map(normalizeIndianHsn).find(isFullIndianHsn) || (identity && (reviewedHsn.get(identity.key) || identity.authoritativeHsn)) || ''
         : savedHsnCodes.map(value=>text(value,'')).find(Boolean) || '';
-      if (frozenRender?.itemCodes && typeof line.id==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(line.id))
-        frozenRender.itemCodes[line.id]={itemCode,hsn};
-      return { sku: text(product.sku_code ?? product.sku,'PKG'), product: productName, itemCode, hsn,
+      return { sku: text(product.sku_code ?? product.sku,'PKG'), product: productName, itemCode, hsn, hsnHeading: identity && !hsn ? identity.supportedHeading : undefined,
         referenceDetails, family: text(family.name,''), size, construction: constructionName || structureLabel, detailLine, specification: details, specification2: technical, qty: view.isFrame?view.displayQuantity:qty, basis:view.isFrame?(view.unit==='kg'?'kg':'pcs'):'pcs', casePrice:view.isFrame?view.displayPrice:unitPrice, total:qty*unitPrice };
     }
     const product: any = productMap.get(line.product_id) ?? {};
@@ -975,6 +976,27 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
     const unitPrice = num(line.unit_price ?? line.catalog_price_amount);
     return { sku: text(variant.sku_code ?? product.sku_code ?? product.sku), itemCode: text(variant.sku_code ?? product.sku_code ?? product.sku, ''), hsn: text(variant.hsn_code ?? product.hsn_code, ''), referenceDetails: [], product: text(product.name ?? variant.name, 'Catalog line'), qty: num(line.quantity, 1), basis: displayBasis, casePrice: unitPrice, total: num(line.quantity, 1) * unitPrice };
   });
+  const incompleteHsn=referenceLayout && rows.some(row=>!isFullIndianHsn(row.hsn));
+  if (frozenRender && incompleteHsn) return NextResponse.json(
+    {error:'A verified HSN is required on every line before this quote can be shared.'},{status:409});
+  if (referenceLayout) {
+    const missing = starkIdentities.flatMap((identity,index)=>identity && !rows[index].itemCode ? [identity] : []);
+    try {
+      const allocated = await allocateStarkItemCodes(missing,frozenRender?.admin);
+      starkIdentities.forEach((identity,index)=>{
+        if (!identity) return;
+        const row=rows[index], line=lines[index];
+        row.itemCode ||= allocated.get(identity.key);
+        if (frozenRender?.itemCodes && typeof line.id==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(line.id))
+          frozenRender.itemCodes[line.id]={itemCode:row.itemCode||'',hsn:row.hsn||''};
+      });
+    } catch {
+      return NextResponse.json({error:'Could not assign packaging item numbers.'},{status:503});
+    }
+    if (frozenRender && rows.some((row,index)=>lines[index].line_type==='packaging'&&!row.itemCode))
+      return NextResponse.json({error:'Save the packaging size before sharing this quote.'},{status:409});
+  }
+
   for (const charge of (referenceLayout ? [] : optionalCharges ?? []) as any[]) {
     const amount = num(charge.amount);
     if (amount > 0) rows.push({ sku: '—', product: text(charge.label, 'Additional charge'), qty: 1, basis: displayBasis, casePrice: amount, total: amount });
@@ -1049,7 +1071,7 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
       const reference = await buildStarkReferenceData({
         quote, quoteVersion, db, org, leadRow, creatorProfile: leadOwnerProfile,
         rows, lines, charges: optionalCharges ?? [], tax: v5TaxTotal, logoImage,
-        reviewQrImage, secureReviewUrl, currency, currentCustomerMessage,
+        reviewQrImage: incompleteHsn ? null : reviewQrImage, secureReviewUrl: incompleteHsn ? undefined : secureReviewUrl, currency, currentCustomerMessage,
         volumeSuggestions, leadTime, paymentTerms, deliveryTerms,
         exportDestination: domesticQuote ? '' : text(quote.destination_port ?? freight?.destination_port,''),
       });
