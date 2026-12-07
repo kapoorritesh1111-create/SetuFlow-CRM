@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeIndianHsn, resolveStarkPackagingIdentity as identity } from '../../src/lib/quotes/stark-item-identity';
+
+const sample = {
+  id:'line-one', line_type:'packaging', packaging_family_id:'pouch-family',
+  quantity:1, unit_price:5, input_snapshot_json:{calculation_engine_key:'sup_formula_v5',
+    input:{custom_size:{width_mm:100,height_mm:200,bottom_gusset_each_mm:20}, print:'4 colours'}},
+  pricing_breakdown_json:{construction:{id:'material-a',structure_label:'18 BOPP / 60 PE',finish_type:'Matt'}},
+};
+test('a second quote for the same specification reuses the same generated item code',()=>{
+  const a = identity(sample,'Stand Up Pouches')!;
+  const b = identity({...sample,id:'line-two',quantity:100000,unit_price:9},'Stand Up Pouches')!;
+  assert.equal(a.itemCode,b.itemCode);
+  assert.equal(a.key,b.key);
+  assert.equal(a.reusable,true);
+});
+test('dimensions, finish, construction and artwork-specific specs do not collapse into a reusable item',()=>{
+  const a = identity(sample,'Stand Up Pouches')!;
+  const b = identity({...sample,input_snapshot_json:{...sample.input_snapshot_json,input:{...sample.input_snapshot_json.input,
+    custom_size:{...sample.input_snapshot_json.input.custom_size,width_mm:101}}}},'Stand Up Pouches')!;
+  const c = identity({...sample,pricing_breakdown_json:{construction:{...sample.pricing_breakdown_json.construction,finish_type:'Gloss'}}},'Stand Up Pouches')!;
+  const art = identity({...sample,id:'art-one',input_snapshot_json:{...sample.input_snapshot_json,input:{...sample.input_snapshot_json.input,kld_file_id:'kit'}}},'Stand Up Pouches')!;
+  assert.notEqual(a.key,b.key);assert.notEqual(a.key,c.key);assert.notEqual(a.key,art.key);
+  assert.equal(art.reusable,false);
+  assert.match(art.itemCode,/^SP-L-/);
+});
+test('Guru proposes sourced headings, never a fake exact classification',()=>{
+  assert.deepEqual(identity(sample,'Stand Up Pouches')!.candidates.map(x=>x.heading),['3923']);
+  const simple = {...sample,pricing_breakdown_json:{construction:{structure_label:'60 LDPE'}}};
+  assert.deepEqual(identity(simple,'Stand Up Pouches')!.candidates.map(x=>x.heading),['39232100','3923']);
+  assert.equal(identity(simple,'Stand Up Pouches')!.authoritativeHsn,'39232100');
+  assert.equal(identity(sample,'Stand Up Pouches')!.authoritativeHsn,'');
+  assert.equal(identity({...simple,id:'line-two',input_snapshot_json:{calculation_engine_key:'sup_formula_v5'}},'Stand Up Pouches')!.authoritativeHsn,'');
+  const roll = {...sample,input_snapshot_json:{...sample.input_snapshot_json,calculation_engine_key:'centre_roll_formula_v5'}};
+  assert.deepEqual(identity(roll,'Centre Seal Rolls')!.candidates.map(x=>x.heading),['3920','3921']);
+  const foil = {...sample,pricing_breakdown_json:{construction:{structure_label:'paper / foil / PE'}}};
+  assert.equal(identity(foil,'Stand Up Pouches')!.candidates.length,0);
+  assert.equal(normalizeIndianHsn('3923.21.00'),'39232100');
+  assert.equal(normalizeIndianHsn('see 39232100'),'');
+  assert.equal(normalizeIndianHsn('00000000'),'');
+});

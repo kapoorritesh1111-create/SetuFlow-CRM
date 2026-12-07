@@ -1,3 +1,5 @@
+import { normalizeIndianHsn, resolveStarkPackagingIdentity } from '@/lib/quotes/stark-item-identity';
+import { readStarkHsnReviews } from '@/lib/quotes/stark-hsn-reviews.server';
 import { getFrozenStarkRender } from '@/lib/quotes/stark-quote-render-context.server';
 import { isStarkQuoteIssuanceToken, readLatestStarkQuotePdf, readStarkQuotePdf } from '@/lib/quotes/stark-quote-issuance';
 import { illustratedStarkCreator } from '@/lib/quotes/stark-brand-assets';
@@ -903,7 +905,13 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
 
   const v5TaxTotal = lines.reduce((sum, line) => sum + quoteLineGst(line,resolvedOrganizationId), 0);
 
-  const rows: PdfRow[] = lines.map((line) => {
+  const starkIdentities = referenceLayout ? lines.map((line) => {
+    const family: any = familyMap.get(String(line.packaging_family_id ?? line.input_snapshot_json?.family_id ?? ''));
+    return resolveStarkPackagingIdentity(line, family?.name);
+  }) : [];
+  const {codes: reviewedHsn} = await readStarkHsnReviews(starkIdentities.flatMap(identity=>identity?[identity.key]:[]), frozenRender?.admin.from('stark_packaging_hsn_reviews'));
+
+  const rows: PdfRow[] = lines.map((line, lineIndex) => {
     if (line.line_type === 'packaging') {
       const qty = num(line.quantity, 1);
       const view=resolveFrameQuotePresentation(line);
@@ -950,9 +958,16 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
         detailLine,
         snapshot.source === 'manual_packaging_price' ? text(snapshot.notes, '') : '',
       ].filter(Boolean);
-      return { sku: text(product.sku_code ?? product.sku,'PKG'), product: productName,
-        itemCode: text(snapshot.item_code ?? variant.sku_code ?? variation.sku_code ?? product.sku_code ?? product.sku, ''),
-        hsn: text(snapshot.hsn_code ?? snapshot.hsn_sac ?? variation.metadata?.hsn_code ?? variant.hsn_code ?? product.hsn_code, ''),
+      const identity = starkIdentities[lineIndex];
+      const savedItemCodes = [snapshot.item_code, variant.sku_code, variation.sku_code, product.sku_code, product.sku];
+      const savedHsnCodes = [snapshot.hsn_code, snapshot.hsn_sac, variation.metadata?.hsn_code, variant.hsn_code, product.hsn_code];
+      const itemCode = savedItemCodes.map(value=>text(value,'')).find(Boolean) || identity?.itemCode || '';
+      const hsn = referenceLayout
+        ? savedHsnCodes.map(normalizeIndianHsn).find(Boolean) || (identity && (reviewedHsn.get(identity.key) || identity.authoritativeHsn)) || ''
+        : savedHsnCodes.map(value=>text(value,'')).find(Boolean) || '';
+      if (frozenRender?.itemCodes && typeof line.id==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(line.id))
+        frozenRender.itemCodes[line.id]={itemCode,hsn};
+      return { sku: text(product.sku_code ?? product.sku,'PKG'), product: productName, itemCode, hsn,
         referenceDetails, family: text(family.name,''), size, construction: constructionName || structureLabel, detailLine, specification: details, specification2: technical, qty: view.isFrame?view.displayQuantity:qty, basis:view.isFrame?(view.unit==='kg'?'kg':'pcs'):'pcs', casePrice:view.isFrame?view.displayPrice:unitPrice, total:qty*unitPrice };
     }
     const product: any = productMap.get(line.product_id) ?? {};

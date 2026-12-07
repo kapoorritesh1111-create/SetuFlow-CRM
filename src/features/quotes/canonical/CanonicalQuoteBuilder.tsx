@@ -1,3 +1,4 @@
+import StarkPackagingHsnPanel from './stark-packaging-hsn-panel';
 import { quoteLineGst, STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import Link from 'next/link';
 import type { LeadProfileData } from '@/lib/queries/leads';
@@ -128,6 +129,7 @@ function SendGateStep({ data, quote, embedded = false }: { data: LeadProfileData
         :<div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-5"><p className="font-black text-emerald-800">{genericCanSend?"You're good to send!":'Action required before sending'}</p><p className="text-sm font-semibold text-emerald-700">{genericCanSend?'All blockers are cleared.':genericBlockers.join(', ')||'Approval is required.'}</p></div>}
       {approvalRequired?<form action={submitCanonicalQuoteApproval} className="mt-4 flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-bold text-amber-800"><HiddenQuoteFields data={data} quote={quote} approvalRequired={approvalRequired}/><input type="hidden" name="reason" value="Pricing discount threshold requires approval before sending."/><span>Approval required before sharing.</span><button className="rounded-xl border border-blue-200 bg-white px-4 py-2 text-blue-700">Submit for Approval</button></form>:null}
       {legacyStarkQuote?<div className="mt-4"><QuoteDraftForm leadId={data.lead!.id} sourceQuoteId={quote.id} label="Create Revised Quote" /></div>:null}
+      {stark && <StarkPackagingHsnPanel key={quote.id} quoteId={quote.id} />}
       {usesCustomerPackage&&canShare?<div className="mt-4"><PackagingQuoteShareControls key={quote.id} versionBound={stark} leadId={data.lead!.id} quoteId={quote.id} quoteNumber={quote.quote_number||'Quote'} email={data.lead?.email} whatsapp={data.lead?.whatsapp_number||data.lead?.phone} existingUrl={existingUrl}/></div>:null}
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-2"><Link href={`/api/quotes/${quote.id}/pdf`} target="_blank" rel="noopener noreferrer" className="min-h-11 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700">Preview PDF</Link><Link href={`/api/quotes/${quote.id}/pdf?download=1`} className="min-h-11 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm font-bold text-teal-900">Download PDF</Link></div>

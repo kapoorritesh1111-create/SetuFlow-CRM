@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { GET as renderQuotePdf } from '@/app/api/quotes/[quoteId]/pdf/route';
-import { withFrozenStarkRender } from './stark-quote-render-context.server';
+import { withFrozenStarkRender, type StarkPrintedItemCodes } from './stark-quote-render-context.server';
 import { loadStarkQuoteIssueContext, issueStarkQuote, readStarkQuotePdf } from './stark-quote-issuance';
 
 const approvedPolicyRevision = 'stark-client-policy-2026-10-08-e6ade5a4';
@@ -26,11 +26,12 @@ export async function issueStarkQuoteCustomerPackage(input: {
   // for a different host (including a preview sharing the live database).
   const policyRevision = approvedPolicyRevision + '@' + createHash('sha256').update(origin).digest('hex').slice(0, 12);
   const reviewUrl = (token: string) => `${origin}/public/quote-review/${encodeURIComponent(token)}`;
+  const itemCodes: StarkPrintedItemCodes = Object.create(null);
   const issued = await issueStarkQuote(admin, {
-    ...scope, quoteVersionId: context.quoteVersionId, sourceFingerprint: context.sourceFingerprint, policyRevision,
+    ...scope, quoteVersionId: context.quoteVersionId, sourceFingerprint: context.sourceFingerprint, policyRevision, itemCodes,
     render: async (token) => {
       const request = new Request(`${origin}/api/quotes/${encodeURIComponent(scope.quoteId)}/pdf`);
-      return withFrozenStarkRender(request, {admin,source:context.source,reviewUrl:reviewUrl(token)}, async () => {
+      return withFrozenStarkRender(request, {admin,source:context.source,reviewUrl:reviewUrl(token),itemCodes}, async () => {
         const response = await renderQuotePdf(request, { params: { quoteId: scope.quoteId } });
         if (!response.ok) throw new Error('Quotation PDF could not be generated. Review the saved prices and settings.');
         return new Uint8Array(await response.arrayBuffer());

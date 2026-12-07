@@ -425,7 +425,8 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     const cells = [
       wrap(String(i + 1), cellWidth(0), S(8.4, false, BODY_TEXT)),
       [...wrap(product, cellWidth(1), S(8.65, true)), ...row.details.flatMap((line) => wrap(line, cellWidth(1), S(7.1, false, MUTED)))],
-      ...[row.itemCode, row.hsn].map((value, index) => wrap(value ?? '', cellWidth(index + 2), S(8.35, false, BODY_TEXT))),
+      shortNumber(row.itemCode ?? '', cellWidth(2)),
+      wrap(row.hsn ?? '', cellWidth(3), S(8.35, false, BODY_TEXT)),
       ...[row.quantity, row.rate, row.total].map((value, index) => shortNumber(value, cellWidth(index + 4))),
     ];
     const count = Math.max(1, ...cells.map((cell) => cell.length));

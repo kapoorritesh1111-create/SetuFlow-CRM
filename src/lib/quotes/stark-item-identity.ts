@@ -1,0 +1,84 @@
+import { createHash } from 'node:crypto';
+
+export const GST_HSN_SEARCH = 'https://services.gst.gov.in/services/searchhsnsac';
+const GST_TARIFF_SOURCE = 'https://courier.cbic.gov.in/advisory/2025/NOTIFICATION%20NO.%209_2025-INTEGRATED%20TAX%20%28RATE%29%20-1759486719.pdf';
+
+const plain = (v: unknown) => typeof v === 'string' ? v.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ') : '';
+const scalar = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? String(v) : plain(v);
+const record = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
+const first = (...v: unknown[]) => v.map(scalar).find(Boolean) ?? '';
+const digest = (v: string) => createHash('sha256').update(v).digest('hex');
+
+const INDIAN_TARIFF_LINES = 'https://commerce.gov.in/wp-content/uploads/2024/03/2.C.2-Appendix-IN-Schedule-of-Tariff-Commitments-on-Goods-to-NO_India-EFTA-TEP-1.pdf#page=177';
+
+export type StarkHsnCandidate = { heading: string; basis: string; url: string };
+
+export function normalizeIndianHsn(v: unknown) {
+  if (typeof v !== 'string') return '';
+  const trimmed = v.trim();
+  if (!/^[0-9][0-9. ]*[0-9]$/.test(trimmed)) return '';
+  const digits = trimmed.replace(/[ .]/g, '');
+  return /^(?:\d{4}|\d{6}|\d{8})$/.test(digits) && !/^0+$/.test(digits) ? digits : '';
+}
+
+export function resolveStarkPackagingIdentity(row: unknown, familyName?: unknown) {
+  const line = record(row);
+  if (line.line_type !== 'packaging') return null;
+  const snap = record(line.input_snapshot_json), input = record(snap.input);
+  if (['lead_requirement', 'quick_quote_pending_reprice'].includes(plain(snap.source))) return null;
+  const pricing = record(line.pricing_breakdown_json), construction = record(pricing.construction);
+  const requirements = record(pricing.customer_requirement);
+  const custom = record(input.custom_size), manual = record(snap.dimensions_structured);
+  const familyId = first(line.packaging_family_id, snap.family_id);
+  const variation = first(line.packaging_product_variation_id, input.variation_id, snap.variation_id);
+  const profile = first(line.packaging_size_profile_v5_id, input.size_profile_id);
+  const w = first(custom.width_mm, manual.width_mm, input.actual_width_mm, input.width_mm, requirements.width_mm);
+  const h = first(custom.height_mm, manual.height_mm, input.actual_height_mm, input.height_mm, requirements.height_mm);
+  const g = first(custom.bottom_gusset_each_mm, manual.gusset_mm, input.bottom_gusset_each_mm, requirements.bottom_gusset_each_mm);
+  const constructionId = first(construction.id, input.construction_id, snap.construction_id);
+  const structure = first(construction.structure_label, input.material_construction, input.construction, input.substrate, snap.substrate);
+  const finish = first(construction.finish_type, input.finish_type, input.finish);
+  const engine = first(snap.calculation_engine_key);
+  const form = first(input.supply_form, requirements.supply_form, snap.supply_form, engine);
+  const labelSpec = engine.includes('label') ? first(pricing.specification, record(snap.result).specification) : '';
+  const print = first(input.print, input.print_colors);
+  const isCustomArtwork = Boolean(first(input.kld_file_id, input.artwork_id, snap.artwork_id, snap.kld_file_id));
+  const material = [structure, first(construction.name)].filter(Boolean).join(' ');
+  const label = first(familyName, snap.family_name, snap.product_name) || 'packaging item';
+
+  // Deliberately do not use price, quantity, or free-form buyer information in
+  // a reusable identity. Unspecified or artwork-specific jobs stay line-local.
+  const physical = familyId && (profile || (Number(w)>0 && Number(h)>0)) &&
+    (structure || labelSpec) && plain(snap.source) !== 'manual_packaging_price' && !isCustomArtwork;
+  const lineId = first(line.id);
+  const spec = [familyId, first(line.product_id), first(line.product_variant_id), variation, profile,
+    w, h, g, constructionId, structure, finish, form, labelSpec, print];
+  const key = physical
+    ? digest(JSON.stringify(['stark-physical-v1', ...spec]))
+    : lineId ? digest(JSON.stringify(['stark-line-v1', lineId, ...spec, first(snap.notes), first(input.kld_file_id, input.artwork_id, snap.artwork_id, snap.kld_file_id)])) : '';
+  if (!key) return null;
+
+  const isRoll = /\brolls?\b|roll_stock|_roll\b|rolls_/.test([label, form].join(' '));
+  const isLabel = /\blabels?\b|label_/.test([label, form, engine].join(' '));
+  const isPouch = !isRoll && /\bpouch(?:es)?\b|sup_formula|_pouch\b/.test([label, form, engine].join(' '));
+  const ethylene = /\b(?:pe|hdpe|mdpe|ldpe|lldpe|polyethylene)\b/.test(material);
+  const otherPlastic = /\b(?:bopp|mopp|opp|pet|metpet|metbopp|cpp|pp|polypropylene|polyester|pvc|nylon|polyamide|eva)\b/.test(material);
+  const plastic = ethylene || otherPlastic;
+  const mixedOrUnclear = /\b(?:paper|kraft|cellulose|foil|aluminium|aluminum|fabric)\b/.test(material);
+  const candidates: StarkHsnCandidate[] = [];
+  let authoritativeHsn = '';
+  if (isPouch && plastic && !mixedOrUnclear) {
+    const singleEthyleneSpec = ethylene && !otherPlastic && /^(?:[0-9.× x-]+\s*(?:microns?|µm|μm|mic|um|gsm)?\s*)?(?:hdpe|mdpe|ldpe|lldpe|pe|polyethylene)(?:\s+[0-9.]+\s*(?:microns?|µm|μm|mic|um|gsm)?)?$/.test(structure);
+    if (singleEthyleneSpec) {
+      if (physical) authoritativeHsn = '39232100';
+      candidates.push({ heading:'39232100', basis:'Finished bags made of polymers of ethylene. Confirm the saved material represents the entire pouch if the code was not resolved automatically.', url:INDIAN_TARIFF_LINES });
+    }
+    candidates.push({ heading:'3923', basis:'Finished plastic packaging articles. Confirm the exact subheading against the pouch construction and polymer before approval.', url:GST_TARIFF_SOURCE });
+  } else if (isLabel && /\b(?:paper|paperboard)\b/.test(material + ' ' + labelSpec) && !plastic) {
+    candidates.push({ heading:'4821', basis:'Paper or paperboard labels, printed or unprinted. Verify the actual substrate and exact code.', url:GST_TARIFF_SOURCE });
+  } else if (isRoll && plastic && !mixedOrUnclear) {
+    candidates.push({ heading:'3920', basis:'A candidate only for non-cellular plastic stock that is not reinforced, laminated, supported or similarly combined. Verify before using.', url:GST_TARIFF_SOURCE },
+      { heading:'3921', basis:'A different candidate for other plastic film or sheet. Check layers, backing and whether it is self-adhesive before classifying.', url:GST_TARIFF_SOURCE });
+  }
+  return { key, itemCode:'SP-' + (physical ? '' : 'L-') + key.slice(0,12).toUpperCase(), reusable:Boolean(physical), label, candidates, authoritativeHsn };
+}

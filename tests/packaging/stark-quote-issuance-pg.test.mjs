@@ -134,17 +134,31 @@ test('Postgres persists one exact quote PDF and approves or rejects its pinned c
     "insert into quote_line_items (id,quote_id,created_at,quantity,unit_price,currency,input_snapshot_json) values (gen_random_uuid(),$1,now(),100,0,'INR','{\"source\":\"lead_requirement\"}')",
     [qi.quote],
   );
+  await db.exec('create table auth.users(id uuid primary key)');
+  await db.exec(readFileSync('supabase/migrations/20261207170000_stark_packaging_hsn_reviews.sql','utf8'));
+  const catalogId='00000000-0000-0000-0000-0000000000aa';
+  await db.query("insert into products(id,organization_id,name,sku_code,hsn_code) values ($1,$2,'Fixture packaging','CATALOG-STALE','39239999')",[catalogId,org]);
+  await db.query('update quote_line_items set product_id=$1 where id in ($2,$3)',[catalogId,qi.line,extra.id]);
   const multi = await context(qi);
   assert.equal(multi.source_snapshot.lines.length,2);
-  await issue(qi,multi,'I');
+  const expectedCodes = {
+    [qi.line]:{itemCode:'SP-SIZE-75',hsn:'39232100'},
+    [extra.id]:{itemCode:'SP-SIZE-35',hsn:''},
+  };
+  const issueCoded = (c, codes) => db.query('select * from app_s52_stark_quote_issue_pdf_with_item_codes($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+    [org,qi.quote,lead,actor,qi.version,multi.source_fingerprint,'p1',key(c),bytes(c),JSON.stringify(codes)]);
+  await assert.rejects(issueCoded('J',{[catalogId]:expectedCodes[qi.line]}),/Unknown packaging line/);
+  const issuedMulti = (await issueCoded('I',expectedCodes)).rows[0];
+  assert.equal((await issueCoded('K',{[qi.line]:{itemCode:'WRONG',hsn:'39232900'}})).rows[0].issuance_id,issuedMulti.issuance_id);
+  await db.query("update products set sku_code='CATALOG-CHANGED',hsn_code='39232200' where id=$1",[catalogId]);
   const multiOrder = await decide('I');
   const exactLines = (await db.query(
-    'select source_quote_version_line_item_id, ordered_quantity::int from order_lines where order_id=$1 order by ordered_quantity',
+    'select source_quote_version_line_item_id, ordered_quantity::int, sku_code, hs_code, hsn_code from order_lines where order_id=$1 order by ordered_quantity',
     [multiOrder.order_id],
   )).rows;
   assert.deepEqual(exactLines,[
-    {source_quote_version_line_item_id:sized.id,ordered_quantity:35},
-    {source_quote_version_line_item_id:qi.versionLine,ordered_quantity:75},
+    {source_quote_version_line_item_id:sized.id,ordered_quantity:35,sku_code:'SP-SIZE-35',hs_code:null,hsn_code:null},
+    {source_quote_version_line_item_id:qi.versionLine,ordered_quantity:75,sku_code:'SP-SIZE-75',hs_code:'39232100',hsn_code:'39232100'},
   ]);
 
   const qd=await seed(4,'sent'); assert.equal(await context(qd), undefined);

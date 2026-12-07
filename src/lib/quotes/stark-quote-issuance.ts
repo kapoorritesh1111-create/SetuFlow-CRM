@@ -1,6 +1,7 @@
 // Server-side only: the caller supplies its verified service-role connection.
 // Public readers may use an issued token; internal reads must authorize the
 // quote with normal workspace RLS before passing an exact issuance id.
+import type { StarkPrintedItemCodes } from './stark-quote-render-context.server';
 import { createHash, randomBytes } from 'node:crypto';
 
 const STARK_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
@@ -101,7 +102,7 @@ export async function loadStarkQuoteIssueContext(client: unknown, scope: Scope):
 
 export async function issueStarkQuote(
   client: unknown,
-  input: Scope & { actorId: string; quoteVersionId: string; sourceFingerprint: string; policyRevision: string; render: (token: string) => Promise<Uint8Array> },
+  input: Scope & { actorId: string; quoteVersionId: string; sourceFingerprint: string; policyRevision: string; itemCodes?: StarkPrintedItemCodes; render: (token: string) => Promise<Uint8Array> },
 ): Promise<StarkQuoteIssuance> {
   if (input.organizationId !== STARK_ID || !SHA256.test(input.sourceFingerprint) ||
       !input.policyRevision.trim() || input.policyRevision.length > 100) throw new Error('Invalid Stark quote issuance request.');
@@ -112,12 +113,14 @@ export async function issueStarkQuote(
   // after rendering, and the winning artifact is reused if issuance races.
   const pdf = Buffer.from(await input.render(token));
   if (!hasPdfHeader(pdf)) throw new Error('The issued quote renderer did not return a valid PDF.');
-  const row = await call(client, 'app_s52_stark_quote_issue_pdf', {
+  const itemCodes = input.itemCodes && Object.keys(input.itemCodes).length ? input.itemCodes : undefined;
+  const row = await call(client, itemCodes ? 'app_s52_stark_quote_issue_pdf_with_item_codes' : 'app_s52_stark_quote_issue_pdf', {
     ...scoped(input),
     p_actor_id: input.actorId,
     p_quote_version_id: input.quoteVersionId,
     p_source_fingerprint: input.sourceFingerprint,
     p_policy_revision: input.policyRevision,
+    ...(itemCodes ? {p_item_codes:itemCodes} : {}),
     p_review_token: token,
     p_pdf_bytes: '\\x' + pdf.toString('hex'),
   });
