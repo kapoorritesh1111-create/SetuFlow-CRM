@@ -48,6 +48,10 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
   const [members, setMembers] = useState<Member[]>([]);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [conversationType, setConversationType] = useState<string | null>(null);
+  const [loadedThread, setLoadedThread] = useState<{ id: string; guruExpert: boolean } | null>(null);
+  const knownThread = loadedThread?.id === activeConversationId;
+  const guruExpert = knownThread && Boolean(loadedThread?.guruExpert);
+  const allowUpload = knownThread && !guruExpert;
   const [reactions, setReactions] = useState<Record<string, Reaction[]>>({});
   const [mentionIds, setMentionIds] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -73,11 +77,17 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
   const enrollKey = useMemo(() => (autoEnrollUsers ?? []).join("|"), [autoEnrollUsers]);
 
   const mentionQuery = message.match(/@([^@\s]*)$/)?.[1]?.toLowerCase() ?? "";
-  const mentionTargets = useMemo(() => members.filter((m) => m.userId !== currentUserId && (!mentionQuery || m.name.toLowerCase().includes(mentionQuery) || m.initials.toLowerCase().includes(mentionQuery) || (m.email ?? "").toLowerCase().includes(mentionQuery))).slice(0, 8), [members, currentUserId, mentionQuery]);
+  const mentionTargets = useMemo(() => members.filter((m) => m.userId !== currentUserId && (!guruExpert || participants.some((participant) => participant.user_id === m.userId)) && (!mentionQuery || m.name.toLowerCase().includes(mentionQuery) || m.initials.toLowerCase().includes(mentionQuery) || (m.email ?? "").toLowerCase().includes(mentionQuery))).slice(0, 8), [members, currentUserId, mentionQuery, guruExpert, participants]);
   const activeTypers = useMemo(() => Object.entries(typingUsers).filter(([id, t]) => id !== currentUserId && Date.now() - t.at < 3000).map(([, t]) => t.name), [typingUsers, currentUserId]);
 
   useEffect(() => { void fetchMembers(organizationId).then(setMembers); }, [organizationId]);
-  useEffect(() => setActiveConversationId(conversationId ?? null), [conversationId]);
+  useEffect(() => {
+    setActiveConversationId(conversationId ?? null);
+    setLoadedThread(null);
+    setAttachments([]);
+    setMentionIds([]);
+    setTypingUsers({});
+  }, [conversationId]);
   useEffect(() => {
     const messageArea = messageAreaRef.current;
     if (!messageArea) return;
@@ -117,6 +127,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
       if (parentId) params.set("parent_message_id", parentId);
       const res = await fetch(`/api/chat/messages?${params.toString()}`); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Unable to load discussion");
       setMessages(data.messages ?? []); setActiveConversationId(data.conversation_id ?? convId ?? null); setParticipants(data.participants ?? []); setConversationType(data.conversation_type ?? null);
+      setLoadedThread(data.conversation_id ? { id: data.conversation_id, guruExpert: data.guru_expert === true } : null);
       if (data.conversation_id) { void loadReactions(data.conversation_id); void markRead(data.conversation_id); }
     } catch (err) { setMessages([]); setError(err instanceof Error ? err.message : "Unable to load discussion"); } finally { setLoading(false); }
   }
@@ -133,25 +144,35 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
       void markRead(activeConversationId);
     }).on("postgres_changes", { event: "UPDATE", schema: "public", table: "chat_messages", filter: `conversation_id=eq.${activeConversationId}` }, (payload) => { const next = payload.new as Message; setMessages((cur) => cur.map((m) => m.id === next.id ? { ...m, ...next } : m)); }).subscribe();
     const reactionSub = supabase.channel(`chat-reactions-${activeConversationId}`).on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_reactions" }, (payload) => { const next = payload.new as Reaction; setReactions((cur) => ({ ...cur, [next.message_id]: [...(cur[next.message_id] ?? []).filter((r) => r.id !== next.id && !(r.user_id === next.user_id && r.emoji === next.emoji)), next] })); }).on("postgres_changes", { event: "DELETE", schema: "public", table: "chat_reactions" }, (payload) => { const old = payload.old as Partial<Reaction>; if (!old.message_id) return; setReactions((cur) => ({ ...cur, [old.message_id!]: (cur[old.message_id!] ?? []).filter((r) => r.id !== old.id) })); }).subscribe();
-    const typing = supabase.channel(`typing:${activeConversationId}`); typing.on("broadcast", { event: "typing" }, ({ payload }: any) => { if (payload?.user_id) setTypingUsers((cur) => ({ ...cur, [payload.user_id]: { name: payload.user_name ?? "Someone", at: Date.now() } })); }).subscribe(); typingRef.current = typing;
-    return () => { typingRef.current = null; void supabase.removeChannel(msgSub); void supabase.removeChannel(reactionSub); void supabase.removeChannel(typing); };
-  }, [activeConversationId, threadParent?.id, currentUserId]);
+    // Broadcast typing is not restricted by row policies; private Guru cases
+    // use only the authorized database change feed.
+    const typing = knownThread && !guruExpert ? supabase.channel(`typing:${activeConversationId}`) : null;
+    typing?.on("broadcast", { event: "typing" }, ({ payload }: any) => { if (payload?.user_id) setTypingUsers((cur) => ({ ...cur, [payload.user_id]: { name: payload.user_name ?? "Someone", at: Date.now() } })); }).subscribe(); typingRef.current = typing;
+    return () => { typingRef.current = null; void supabase.removeChannel(msgSub); void supabase.removeChannel(reactionSub); if (typing) void supabase.removeChannel(typing); };
+  }, [activeConversationId, threadParent?.id, currentUserId, knownThread, guruExpert]);
 
   function updateInput(value: string) { setMessage(value); setShowMentions(/@[^@\s]*$/.test(value)); if (typingRef.current && Date.now() - lastTypingRef.current > 900) { lastTypingRef.current = Date.now(); void typingRef.current.send({ type: "broadcast", event: "typing", payload: { user_id: currentUserId, user_name: currentUserName } }); } }
   function insertMention(m: Member) { setMessage((cur) => cur.replace(/@[^@\s]*$/, `@${m.name} `)); setMentionIds((cur) => Array.from(new Set([...cur, m.userId]))); setShowMentions(false); }
   function cancelEdit() { setEditingId(null); setEditingContent(""); }
   async function toggleReaction(id: string, emoji: string) { if (id.startsWith("temp-")) return; const already = (reactions[id] ?? []).some((r) => r.user_id === currentUserId && r.emoji === emoji); const local: Reaction = { id: `local-${Date.now()}`, message_id: id, user_id: currentUserId, user_name: currentUserName, emoji, created_at: new Date().toISOString() }; setReactions((cur) => ({ ...cur, [id]: already ? (cur[id] ?? []).filter((r) => !(r.user_id === currentUserId && r.emoji === emoji)) : [...(cur[id] ?? []), local] })); try { const res = await fetch("/api/chat/reactions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message_id: id, emoji, user_name: currentUserName }) }); if (!res.ok) throw new Error("Reaction failed"); } finally { if (activeConversationId) void loadReactions(activeConversationId); } }
   async function saveEdit() { if (!editingId || !editingContent.trim()) return; const id = editingId, content = editingContent.trim(), previous = messages; cancelEdit(); setMessages((cur) => cur.map((m) => m.id === id ? { ...m, content, edited_at: new Date().toISOString() } : m)); try { const res = await fetch("/api/chat/messages", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, content }) }); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Message was not edited"); if (data.message) setMessages((cur) => cur.map((m) => m.id === id ? data.message : m)); } catch (err) { setMessages(previous); setError(err instanceof Error ? err.message : "Message was not edited"); } }
-  async function uploadFiles(files: FileList | File[]) { if (!activeConversationId) return; setUploading(true); setError(null); try { for (const file of Array.from(files)) { if (file.size > MAX_UPLOAD_BYTES) throw new Error(`${file.name} is larger than 10MB`); const form = new FormData(); form.append("file", file); form.append("conversation_id", activeConversationId); const res = await fetch("/api/chat/upload", { method: "POST", body: form }); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Upload failed"); setAttachments((cur) => [...cur, data.attachment]); } } catch (err) { setError(err instanceof Error ? err.message : "Upload failed"); } finally { setUploading(false); if (fileRef.current) fileRef.current.value = ""; } }
+  async function uploadFiles(files: FileList | File[]) { if (!activeConversationId || !allowUpload) return; setUploading(true); setError(null); try { for (const file of Array.from(files)) { if (file.size > MAX_UPLOAD_BYTES) throw new Error(`${file.name} is larger than 10MB`); const form = new FormData(); form.append("file", file); form.append("conversation_id", activeConversationId); const res = await fetch("/api/chat/upload", { method: "POST", body: form }); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Upload failed"); setAttachments((cur) => [...cur, data.attachment]); } } catch (err) { setError(err instanceof Error ? err.message : "Upload failed"); } finally { setUploading(false); if (fileRef.current) fileRef.current.value = ""; } }
   async function send(event: FormEvent) {
     event.preventDefault(); const content = message.trim(); if ((!content && attachments.length === 0) || !activeConversationId || sending) return;
-    const pending = attachments, parentId = replyingTo?.id ?? threadParent?.id ?? null; const optimistic: Message = { id: `temp-${Date.now()}`, content, sender_id: currentUserId, sender_name: currentUserName, created_at: new Date().toISOString(), attachments: pending, parent_message_id: parentId, reply_count: 0 };
+    const pending = allowUpload ? attachments : [], parentId = replyingTo?.id ?? threadParent?.id ?? null; const optimistic: Message = { id: `temp-${Date.now()}`, content, sender_id: currentUserId, sender_name: currentUserName, created_at: new Date().toISOString(), attachments: pending, parent_message_id: parentId, reply_count: 0 };
     setMessage(""); setAttachments([]); setReplyingTo(null); setSending(true); setShowMentions(false); setMessages((cur) => [...cur, optimistic]);
     try { const res = await fetch("/api/chat/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId, conversation_id: activeConversationId, content, sender_name: currentUserName, mentions: mentionIds, attachments: pending, parent_message_id: parentId }) }); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Message was not sent"); if (data.message) setMessages((cur) => [...cur.filter((m) => m.id !== optimistic.id && m.id !== data.message.id), data.message].slice(-50)); }
     catch (err) { setMessages((cur) => cur.filter((m) => m.id !== optimistic.id)); setMessage(content); setAttachments(pending); setError(err instanceof Error ? err.message : "Message was not sent"); }
     finally { setMentionIds([]); setSending(false); }
   }
-  async function removeMessage(id: string) { if (id.startsWith("temp-")) return; setMessages((cur) => cur.filter((m) => m.id !== id)); try { await fetch(`/api/chat/messages?id=${id}`, { method: "DELETE" }); } catch {} }
+  async function removeMessage(id: string) {
+    if (id.startsWith("temp-")) return;
+    try {
+      const response = await fetch(`/api/chat/messages?id=${id}`, { method: "DELETE" });
+      if (!response.ok) throw new Error((await response.json()).error ?? "Unable to delete message.");
+      setMessages((cur) => cur.filter((m) => m.id !== id));
+    } catch (error) { setError(error instanceof Error ? error.message : "Unable to delete message."); }
+  }
   async function pinMessage(id: string) { if (!activeConversationId) return; try { const res = await fetch("/api/chat/pin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message_id: id, conversation_id: activeConversationId }) }); const data = await res.json(); if (res.ok) { setMessages((cur) => cur.map((m) => m.id === id ? { ...m, pinned_at: data.pinned ? new Date().toISOString() : null, pinned_by: data.pinned ? currentUserId : null } : m)); } } catch {} }
   function markUnread(messageId: string) { setUnreadFromId(messageId); const msg = messages.find((m) => m.id === messageId); if (msg && activeConversationId) { const beforeTimestamp = new Date(new Date(msg.created_at).getTime() - 1000).toISOString(); void fetch("/api/chat/read-state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ conversation_id: activeConversationId, timestamp: beforeTimestamp }) }); } }
   function readByOther(m: Message) { const readers = participants.filter((p) => p.user_id !== currentUserId); return conversationType === "dm" && readers.length > 0 && readers.every((p) => p.last_read_at && new Date(p.last_read_at).getTime() > new Date(m.created_at).getTime()); }
@@ -205,7 +226,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
       {/* message area */}
       <div
         ref={messageAreaRef}
-        onDragEnter={(e) => { e.preventDefault(); setDragging(true); }}
+        onDragEnter={(e) => { e.preventDefault(); if (allowUpload) setDragging(true); }}
         onDragOver={(e) => e.preventDefault()}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
@@ -296,6 +317,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
 
         {/* composer form */}
         <form onSubmit={send} style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+          {allowUpload && <>
           <input ref={fileRef} type="file" multiple onChange={(e) => { if (e.target.files) void uploadFiles(e.target.files); }} style={{ display: "none" }} />
 
           {/* attach button */}
@@ -303,6 +325,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
             style={{ ...pill, width: 36, height: 36, padding: 0, flexShrink: 0, fontSize: 16 }}>
             📎
           </button>
+          </>}
 
           {/* emoji picker for composer */}
           <div style={{ position: "relative", flexShrink: 0 }} ref={composerEmojiRef}>

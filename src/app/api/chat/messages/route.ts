@@ -9,6 +9,7 @@ import {
   getConversationByChannel,
   getDisplayName,
   getUserOrganizationId,
+  GURU_EXPERT_ENTITY_TYPE,
 } from "@/lib/chat/api-helpers";
 import { sendWebPushToUsers } from "@/lib/notifications/web-push";
 
@@ -119,7 +120,7 @@ export async function GET(request: NextRequest) {
 
     const { data: conversation } = await admin
       .from("chat_conversations")
-      .select("id, conversation_type")
+      .select("id, conversation_type, entity_type")
       .eq("id", conversationId)
       .eq("organization_id", organizationId)
       .maybeSingle();
@@ -140,7 +141,8 @@ export async function GET(request: NextRequest) {
       messages: messages.map((item: any) => ({ ...item, reply_count: replyCounts[item.id] ?? 0 })),
       conversation_id: conversationId,
       organization_id: organizationId,
-      conversation_type: conversation?.conversation_type ?? null,
+      conversation_type: conversation?.entity_type === GURU_EXPERT_ENTITY_TYPE ? "dm" : conversation?.conversation_type ?? null,
+      guru_expert: conversation?.entity_type === GURU_EXPERT_ENTITY_TYPE,
       participants: participants ?? [],
       parent_message_id: parentMessageId,
     });
@@ -187,10 +189,16 @@ export async function POST(request: NextRequest) {
 
     const { data: conversation } = await admin
       .from("chat_conversations")
-      .select("id, title, conversation_type, channel_key")
+      .select("id, title, conversation_type, channel_key, entity_type")
       .eq("id", convId)
       .eq("organization_id", orgId)
       .maybeSingle();
+
+    if (!conversation) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+    const guruExpert = conversation.entity_type === GURU_EXPERT_ENTITY_TYPE;
+    if (guruExpert && (attachments.length || !trimmedContent || trimmedContent.length > 5000)) {
+      return NextResponse.json({ error: "Private Guru replies require text under 5,001 characters. Use Teach Guru for voice notes." }, { status: 400 });
+    }
 
     const parentId = uuid(parent_message_id ?? null);
     if (parentId) {
@@ -204,11 +212,11 @@ export async function POST(request: NextRequest) {
       if (!parent) return NextResponse.json({ error: "Parent message not found" }, { status: 404 });
     }
 
-    const validMentions = Array.isArray(mentions)
+    const validMentions = !guruExpert && Array.isArray(mentions)
       ? mentions.filter((id: string) => /^[0-9a-fA-F-]{36}$/.test(id))
       : [];
 
-    const displayName = sender_name ?? getDisplayName(user, "Unknown");
+    const displayName = guruExpert ? getDisplayName(user, "Team member") : sender_name ?? getDisplayName(user, "Unknown");
     const { data, error } = await admin
       .from("chat_messages")
       .insert({
@@ -219,7 +227,7 @@ export async function POST(request: NextRequest) {
         content: trimmedContent,
         message_type: "user",
         mentions: validMentions,
-        entity_refs: extractIssueRefs(trimmedContent),
+        entity_refs: guruExpert ? [] : extractIssueRefs(trimmedContent),
         attachments,
         parent_message_id: parentId,
       })
@@ -246,7 +254,7 @@ export async function POST(request: NextRequest) {
 
     const notificationUserIds = new Set<string>(validMentions.filter((id: string) => id !== user.id));
 
-    if (conversation?.conversation_type === "dm") {
+    if (guruExpert || conversation.conversation_type === "dm") {
       const { data: participantRows } = await admin
         .from("chat_participants")
         .select("user_id, muted")
@@ -261,36 +269,40 @@ export async function POST(request: NextRequest) {
 
     if (notificationUserIds.size > 0) {
       const recipientIds = Array.from(notificationUserIds);
-      const notificationBody = trimmedContent ? trimmedContent.slice(0, 140) : "Attachment";
-      const notificationLink = `/dashboard?chat=open&conversation_id=${encodeURIComponent(convId)}`;
+      const notificationBody = guruExpert ? "Open Setu Chat to read the reply." : trimmedContent ? trimmedContent.slice(0, 140) : "Attachment";
+      const notificationLink = guruExpert
+        ? `/setu-guru?chat=open&conversation_id=${encodeURIComponent(convId)}`
+        : `/dashboard?chat=open&conversation_id=${encodeURIComponent(convId)}`;
       const notifs = recipientIds.map((userId) => {
         const isMention = validMentions.includes(userId);
-        const isDm = conversation?.conversation_type === "dm";
+        const isDm = guruExpert || conversation.conversation_type === "dm";
         return {
           organization_id: orgId,
           user_id: userId,
           conversation_id: convId,
           message_id: data.id,
-          type: isDm && !isMention ? "dm" : parentId ? "reply" : "mention",
-          title: isDm ? `${displayName} sent you a direct message` : `${displayName} mentioned you in ${conversation?.channel_key ? `#${conversation.channel_key}` : "chat"}`,
+          type: guruExpert ? "reply" : isDm && !isMention ? "dm" : parentId ? "reply" : "mention",
+          title: guruExpert ? "Private Guru reply" : isDm ? `${displayName} sent you a direct message` : `${displayName} mentioned you in ${conversation?.channel_key ? `#${conversation.channel_key}` : "chat"}`,
           content: notificationBody,
           link: notificationLink,
         };
       });
       try {
         await admin.from("chat_notifications").insert(notifs);
-        const pushResult = await sendWebPushToUsers(admin, recipientIds, {
-          id: data.id,
-          type: "chat_message",
-          title: notifs[0].title,
-          body: notificationBody,
-          action_url: notificationLink,
-          priority: "normal",
-          icon: "/icons/icon-192.png",
-          badge: "/icons/icon-192.png",
-        }, orgId);
-        if (pushResult.sent === 0) {
-          console.warn("Chat push had no device delivery", { organizationId: orgId, recipientCount: recipientIds.length, skipped: pushResult.skipped ?? null, pruned: pushResult.pruned });
+        if (!guruExpert) {
+          const pushResult = await sendWebPushToUsers(admin, recipientIds, {
+            id: data.id,
+            type: "chat_message",
+            title: notifs[0].title,
+            body: notificationBody,
+            action_url: notificationLink,
+            priority: "normal",
+            icon: "/icons/icon-192.png",
+            badge: "/icons/icon-192.png",
+          }, orgId);
+          if (pushResult.sent === 0) {
+            console.warn("Chat push had no device delivery", { organizationId: orgId, recipientCount: recipientIds.length, skipped: pushResult.skipped ?? null, pruned: pushResult.pruned });
+          }
         }
       } catch (notifyErr) {
         // Chat delivery is best-effort and must never roll back the saved message.
@@ -340,6 +352,7 @@ export async function PATCH(request: NextRequest) {
         edited_at: new Date().toISOString(),
       })
       .eq("id", msgId)
+      .eq("organization_id", organizationId).eq("conversation_id", msg.conversation_id)
       .select("*")
       .single();
 
@@ -374,7 +387,10 @@ export async function DELETE(request: NextRequest) {
     const organizationId = await ensureConversationAccess(admin, chatUser.id, msg.conversation_id);
     if (!organizationId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-    await admin.from("chat_messages").delete().eq("id", msgId);
+    const { error: deleteError } = await admin.from("chat_messages").delete()
+      .eq("id", msgId).eq("organization_id", organizationId).eq("conversation_id", msg.conversation_id);
+    if (deleteError?.code === "23503") return NextResponse.json({ error: "This message is still referenced and cannot be deleted." }, { status: 409 });
+    if (deleteError) return NextResponse.json({ error: "Failed to delete message" }, { status: 500 });
     return NextResponse.json({ deleted: true });
   } catch (err) {
     console.error("Chat messages DELETE error:", err);

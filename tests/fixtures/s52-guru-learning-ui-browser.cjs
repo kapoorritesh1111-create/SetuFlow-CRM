@@ -1,0 +1,235 @@
+/* Run: CHROMIUM_EXECUTABLE_PATH=/path/to/chromium node tests/fixtures/s52-guru-learning-ui-browser.cjs
+   Runs the real desktop and mobile React components. All API replies are synthetic. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { build } = require('esbuild');
+const { chromium, devices, expect } = require('@playwright/test');
+
+const orgLesson = '9e0e0e75-49dd-4d53-9d26-5c589ecf74d1';
+const caseId = 'ce0e0e75-49dd-4d53-9d26-5c589ecf74d2';
+const conId = 'ae0e0e75-49dd-4d53-9d26-5c589ecf74d3';
+const pathToFixture = path.resolve(__dirname, '../..');
+const stub = `
+export const useRouter=()=>({push(){},replace(){},refresh(){}});
+export const useSearchParams=()=>new URLSearchParams();
+export const usePathname=()=>'/quotes';
+`;
+
+async function run() {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 's52-guru-ui-'));
+  const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH;
+  let browser;
+  try {
+    const fixture = await build({
+      absWorkingDir: pathToFixture, bundle: true, jsx: 'automatic', write: false, format: 'iife',
+      define: { 'process.env.NODE_ENV': '"production"' },
+      stdin: { resolveDir: pathToFixture, loader: 'tsx', contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { SetuGuruWidget } from './src/features/setu-guru/setu-guru-widget';
+        import MobileGuruPage from './src/app/(mobile)/mobile/guru/page';
+        const root = createRoot(document.getElementById('app'));
+        if ((window as any).small) root.render(<MobileGuruPage />);
+        else root.render(<SetuGuruWidget pathname="/quotes" routeTitle="Quotes" roleLabel="Sales" organizationName="Stark Packmate" />);` },
+      plugins: [{ name: 'next-client-context-fixture', setup(p) {
+        p.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: 'next-navigation', namespace: 'fixture' }));
+        p.onResolve({ filter: /^next\/image$/ }, () => ({ path: 'next-image', namespace: 'fixture' }));
+        p.onLoad({ filter: /.*/, namespace: 'fixture' }, ({path}) => path === 'next-image'
+          ? { loader: 'jsx', resolveDir: pathToFixture, contents: 'export default function Image({priority, ...props}) { return <img {...props} /> }' }
+          : { contents: stub });
+      } }],
+    });
+    fs.writeFileSync(path.join(temp, 'index.html'), '<html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="app"></div></html>');
+    browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-software-rasterizer'] });
+
+    async function mount(profile, actor, small) {
+      const context = await browser.newContext(profile);
+      const page = await context.newPage();
+      const network = [];
+      page.on('request', (request) => network.push(request.url()));
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      await page.goto('file://' + path.join(temp, 'index.html'));
+      await page.evaluate(({ small, actor, orgLesson, caseId, conId }) => {
+        window.small = small;
+        window.apiCalls = [];
+        if (actor === 'teacher') Object.defineProperty(navigator, 'mediaDevices', { configurable:true, value:{
+          getUserMedia: async () => {
+            const context = new AudioContext();
+            await context.resume();
+            const destination = context.createMediaStreamDestination();
+            const oscillator = context.createOscillator();
+            const muted = context.createGain();
+            muted.gain.value = 0;
+            oscillator.connect(muted);
+            muted.connect(destination);
+            oscillator.start();
+            window.mockRecorderContext = context;
+            return destination.stream;
+          },
+        }});
+        const activeKnowledge = [{ id: orgLesson, question: 'How should we check artwork proofs?', answer: 'Confirm the proof against the current artwork checklist.', version: 2, source: 'text' }];
+        window.fetch = async (endpoint, request = {}) => {
+          const url = String(endpoint);
+          const method = request.method || 'GET';
+          const payload = request.body instanceof FormData
+            ? Object.fromEntries(Array.from(request.body.entries(), ([k, v]) => [k, v instanceof File ? {name:v.name,size:v.size,type:v.type} : v]))
+            : request.body ? JSON.parse(request.body) : null;
+          window.apiCalls.push({url, method, payload});
+          const ok = (data) => new Response(JSON.stringify(data), { status: 200, headers: {'Content-Type':'application/json'} });
+          if (url === '/api/setu-guru/health') return new Response(null,{status:200});
+          if (url === '/api/setu-guru/learning' && method === 'GET') return ok({enabled:actor!=='outside', canTeach:actor==='teacher', expertAvailable:actor==='sales', canReviewExpert:actor==='teacher'});
+          if (url.endsWith('/learning/query')) {
+            if (actor==='fallback') return new Response('Unavailable',{status:503});
+            return ok({answer:'Confirm the proof against the current artwork checklist.', citation:{title:'Artwork checks',version:2,knowledgeId:orgLesson}});
+          }
+          if (url === '/api/setu-guru/org-search') return ok({answer:'Existing live workspace response.'});
+          if (url.endsWith('/learning/expert') && method === 'POST') return ok({href:`/dashboard?chat=open&conversation_id=${conId}`, caseId, conversationId:conId});
+          if (url.endsWith('/learning/expert')) return ok({cases:[{caseId,href:`/setu-guru?chat=open&conversation_id=${conId}`, question:'How should we check the artwork proof?', answer:'Akshay says to compare dye lines to the approved dieline.',status:'answered'}]});
+          if (url.endsWith('/learning/voice')) return ok({transcript:'Compare ink references against the approved artwork proof.'});
+          if (url.endsWith('/learning/expert/reply')) return ok({href:`/setu-guru?chat=open&conversation_id=${conId}`,messageId:caseId});
+          if (url.endsWith('manage=1')) return ok({knowledge:activeKnowledge,activity:[{topic:'packaging',outcome:'approved_answer',count:2}],workflow:[{event_type:'generated',count:5}]});
+          if (method === 'DELETE') return ok({retired:true});
+          if (url.endsWith('/learning') && method === 'POST') return ok({id:orgLesson,version:3});
+          throw Error('Unmocked route: '+url);
+        };
+      }, { small, actor, orgLesson, caseId, conId });
+      await page.addScriptTag({ content: fixture.outputFiles[0].text });
+      if (!small) await page.evaluate(() => window.dispatchEvent(new CustomEvent('setu-guru:open')));
+      assert.deepEqual(errors,[]);
+      return { page, context, network, errors, requests: () => page.evaluate(() => window.apiCalls) };
+    }
+
+    const desktop = await mount({ viewport:{width:1440,height:900} }, 'sales', false);
+    const d = desktop.page;
+    await expect(d.getByRole('button',{name:'Ask @Akshay'})).toBeVisible();
+    await expect(d.getByRole('button',{name:'Teach Guru'})).toHaveCount(0);
+    await d.getByRole('textbox',{name:'Ask Setu Guru'}).fill('How do I check the artwork proof?');
+    await d.getByRole('button',{name:'Send message'}).click();
+    await expect(d.getByText('Artwork checks · Version 2')).toBeVisible();
+    await d.getByRole('button',{name:'Missing detail'}).click();
+    await expect(d.getByText('Use Ask @Akshay to report a correction privately.',{exact:false})).toBeVisible();
+    assert.equal(await d.evaluate(() => localStorage.getItem('setu-guru-feedback-log')), null);
+    await d.getByRole('textbox',{name:'Ask Setu Guru'}).fill('@Akshay Could you explain how to align the pouch artwork?');
+    await d.getByRole('button',{name:'Send message'}).click();
+    const draft = d.getByRole('textbox',{name:'Your question for Akshay'});
+    await expect(draft).toHaveValue('Could you explain how to align the pouch artwork?');
+    assert.equal((await desktop.requests()).filter((r) => r.url.endsWith('/expert') && r.method==='POST').length, 0);
+    await d.getByRole('button',{name:'Send private DM'}).click();
+    await expect(d.getByRole('link',{name:'Open Setu Chat'})).toHaveAttribute('href', `/setu-guru?chat=open&conversation_id=${conId}`);
+    const sent = (await desktop.requests()).find((r) => r.url.endsWith('/expert') && r.method==='POST');
+    assert.match(sent.payload.requestId, /^[0-9a-f-]{36}$/i);
+    assert.deepEqual(Object.keys(sent.payload).sort(), ['question','requestId']);
+    await d.getByRole('button',{name:'Private questions'}).click();
+    await expect(d.getByText('Akshay replied')).toBeVisible();
+    await expect(d.getByRole('button',{name:'Use as Guru answer'})).toHaveCount(0);
+    assert.deepEqual(desktop.errors,[]);
+    assert.ok(desktop.network.every(url => /^(?:file|blob):/.test(url)));
+    await desktop.context.close();
+
+    for (const device of ['iPhone 13', 'Pixel 7']) {
+      const mobile = await mount(devices[device], 'teacher', true);
+      const p = mobile.page;
+      await expect(p.getByRole('button',{name:'Teach Guru'})).toBeVisible();
+      await expect(p.getByRole('button',{name:'Ask @Akshay'})).toHaveCount(0);
+      await p.getByRole('button',{name:'Private questions'}).click();
+      await p.getByRole('button',{name:'Use as Guru answer'}).click();
+      await expect(p.getByLabel('Answer others can reuse')).toHaveValue(/Akshay says/);
+      assert.ok(!(await mobile.requests()).some((r) => r.url.endsWith('/learning') && r.method==='POST'));
+      await expect(p.getByRole('button',{name:'Publish to Guru'})).toBeDisabled();
+      await p.getByLabel('Answer others can reuse').fill('Compare the dye lines to the approved artwork dieline.');
+      await p.getByRole('checkbox',{name:/I reviewed the answer/}).check();
+      await p.getByRole('button',{name:'Publish to Guru'}).click();
+      await expect(p.getByText(/Published to Stark Packmate/)).toBeVisible();
+      const forwarded = (await mobile.requests()).find((r) => r.url.endsWith('/learning') && r.method==='POST');
+      assert.equal(forwarded.payload.sourceCaseId, caseId);
+      assert.equal(forwarded.payload.source, 'expert');
+      assert.equal(forwarded.payload.answer, 'Compare the dye lines to the approved artwork dieline.');
+
+      await p.getByLabel('Upload voice note',{exact:false}).setInputFiles({ name:'pilot.webm', mimeType:'audio/webm', buffer:Buffer.from('synthetic bytes') });
+      await expect(p.getByRole('button',{name:'Transcribe voice note'})).toBeDisabled();
+      await p.getByRole('checkbox',{name:/Send this audio to OpenAI/}).check();
+      await p.getByRole('button',{name:'Transcribe voice note'}).click();
+      await expect(p.getByLabel('Answer others can reuse')).toHaveValue('Compare ink references against the approved artwork proof.');
+      const audio = (await mobile.requests()).find((r) => r.url.endsWith('/voice'));
+      assert.equal(audio.payload.consent,'true');
+      assert.equal(audio.payload.audio.name,'pilot.webm');
+      await expect(p.getByRole('button',{name:'Publish to Guru'})).toBeDisabled();
+
+      await p.getByRole('button',{name:'Record voice note'}).click();
+      await expect(p.getByRole('button',{name:'Stop recording'})).toBeVisible();
+      await p.waitForFunction(() => window.mockRecorderContext?.currentTime > .5);
+      await p.getByRole('button',{name:'Stop recording'}).click();
+      await expect(p.getByLabel('Preview voice note')).toBeVisible();
+      await expect(p.getByRole('button',{name:'Transcribe voice note'})).toBeDisabled();
+      await p.getByRole('button',{name:'Remove audio'}).click();
+      assert.equal((await mobile.requests()).filter((r) => r.url.endsWith('/voice')).length,1);
+
+      await p.getByRole('button',{name:'Private questions'}).click();
+      await p.getByRole('button',{name:'Reply by text or voice'}).click();
+      await p.getByLabel('Upload voice note',{exact:false}).setInputFiles({ name:'reply.m4a', mimeType:'audio/mp4', buffer:Buffer.from('synthetic reply bytes') });
+      await p.getByRole('checkbox',{name:/Send this audio to OpenAI/}).check();
+      await p.getByRole('button',{name:'Transcribe voice note'}).click();
+      await expect(p.getByLabel('Your private reply')).toHaveValue('Compare ink references against the approved artwork proof.');
+      assert.ok(!(await mobile.requests()).some(r => r.url.endsWith('/expert/reply')));
+      await p.getByLabel('Your private reply').fill('Confirm the swatch before artwork approval.');
+      await p.getByRole('button',{name:'Send private reply'}).click();
+      await expect(p.getByText(/Private reply sent to the original asker/)).toBeVisible();
+      const reply = (await mobile.requests()).find((r) => r.url.endsWith('/expert/reply'));
+      assert.equal(reply.payload.caseId, caseId);
+      assert.equal(reply.payload.answer, 'Confirm the swatch before artwork approval.');
+      await p.getByRole('button',{name:'Draft a reusable answer'}).click();
+      await expect(p.getByLabel('Answer others can reuse')).toHaveValue('Confirm the swatch before artwork approval.');
+      await expect(p.getByRole('button',{name:'Publish to Guru'})).toBeDisabled();
+
+      await p.getByRole('button',{name:'Guru knowledge',exact:true}).click();
+      await p.getByText('Learning signals (last 30 days)',{exact:true}).click();
+      await expect(p.getByText('packaging · approved answer: 2')).toBeVisible();
+      await p.getByRole('button',{name:'Publish a new version'}).click();
+      await expect(p.getByRole('button',{name:'Publish new version'})).toBeDisabled();
+      await p.getByRole('checkbox',{name:/I reviewed the answer/}).check();
+      await p.getByRole('button',{name:'Publish new version'}).click();
+      await expect(p.getByText(/Published to Stark Packmate/)).toBeVisible();
+      assert.equal((await mobile.requests()).filter((r) => r.url.endsWith('/learning') && r.method==='POST').at(-1).payload.replacesKnowledgeId,orgLesson);
+      await p.getByRole('button',{name:'Guru knowledge',exact:true}).click();
+      await p.getByRole('button',{name:'Retire answer'}).click();
+      assert.ok(!(await mobile.requests()).some((r) => r.method==='DELETE'));
+      await p.getByRole('button',{name:'Confirm retirement'}).click();
+      await expect(p.getByText(/Answer retired/)).toBeVisible();
+
+      await p.getByRole('textbox',{name:'Ask Setu Guru'}).fill('How do I check the artwork proof?');
+      await p.getByRole('button',{name:'Send message'}).click();
+      await expect(p.getByText('Artwork checks · Version 2')).toBeVisible();
+      await p.getByRole('textbox',{name:'Ask Setu Guru'}).fill('What is the HSN code for a printed pouch?');
+      await p.getByRole('button',{name:'Send message'}).click();
+      await expect(p.getByText('Existing live workspace response.')).toBeVisible();
+      assert.equal((await mobile.requests()).filter((r) => r.url.endsWith('/query')).length,1);
+      assert.equal((await mobile.requests()).find((r) => r.url.endsWith('/org-search')).payload.mode,undefined);
+      assert.deepEqual(mobile.errors,[]);
+      assert.ok(mobile.network.every(url => /^(?:file|blob):/.test(url)));
+      await mobile.context.close();
+      console.log(`PASS ${device} emulation: private answer review, voice consent, publication, versions, retire, citations and governed HSN path.`);
+    }
+
+    for (const actor of ['outside','fallback']) {
+      const state = await mount(devices['Pixel 7'], actor, true);
+      await state.page.waitForFunction(() => window.apiCalls.some(r => r.url === '/api/setu-guru/learning'));
+      await expect(state.page.getByRole('button',{name:'Teach Guru'})).toHaveCount(0);
+      await state.page.getByRole('textbox',{name:'Ask Setu Guru'}).fill('How do I check the artwork proof?');
+      await state.page.getByRole('button',{name:'Send message'}).click();
+      await expect(state.page.getByText('Existing live workspace response.')).toBeVisible();
+      const calls = await state.requests();
+      assert.equal(calls.filter((r) => r.url.endsWith('/query')).length,actor === 'outside' ? 0 : 1);
+      assert.equal(calls.find((r) => r.url.endsWith('/org-search')).payload.mode,'page_help');
+      assert.deepEqual(state.errors,[]);
+      await state.context.close();
+    }
+    console.log('PASS desktop and mobile: opt-in @Akshay handoff, no auto-send, safe Chat link, teacher-only controls, legacy fallback for non-pilot and API failure.');
+  } finally {
+    await browser?.close();
+    fs.rmSync(temp, {recursive:true,force:true});
+  }
+}
+run().catch((error) => { console.error(error); process.exitCode=1; });

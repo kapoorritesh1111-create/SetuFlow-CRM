@@ -10,6 +10,8 @@ import { useTrialTour } from '@/features/trial/tour-provider';
 import { getBestSetuGuruHelpTopic, getRouteHelpSummary, getSetuGuruActionHref, getSetuGuruRouteTopics, SETU_GURU_DISPATCH_CHECKLIST, type SetuGuruHelpTopic } from '@/lib/setu-guru/help-registry';
 import { isSetuGuruComplianceQuestion, isSetuGuruOrgSearchQuestion, isSetuGuruPricingDefaultQuestion } from '@/lib/setu-guru/guru-response-policy';
 import { SetuGuruFab } from '@/features/setu-guru/setu-guru-fab';
+import { askGuruKnowledge, getGuruExpertMention, shouldUseGuruLearning, useGuruLearningCapabilities, type GuruKnowledgeCitation } from './guru-learning-client';
+import { GuruLearningCitation, GuruLearningTools } from './guru-learning-tools';
 
 type HsnCatalogReview = {
   productId?: string;
@@ -33,6 +35,7 @@ type ChatMessage = {
   rows?: Array<Record<string, unknown>>;
   hsnCatalogReview?: HsnCatalogReview | null;
   sourceQuestion?: string;
+  knowledgeCitation?: GuruKnowledgeCitation;
   tone?: 'normal' | 'loading' | 'error' | 'success';
   /** S24-TRIAL-205: registry-validated guided-tour step suggested by the trial coach. */
   trialAction?: TrialShowStepAction | null;
@@ -204,6 +207,10 @@ function ResultRows({ rows }: { rows: Array<Record<string, unknown>> }) {
 
 export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLabel }: { pathname: string; routeTitle: string; organizationName?: string | null; roleLabel: string }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const pilot = useGuruLearningCapabilities(drawerOpen, organizationName ?? '');
+  const [requestedAsk, setRequestedAsk] = useState<{ version: number; question: string } | null>(null);
+  const pilotAnswerRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => pilotAnswerRequest.current?.abort(), [pathname, organizationName]);
   const router = useRouter();
   const trialTour = useTrialTour();
 
@@ -244,8 +251,9 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
     const content = isPackagingPricingRoute(pathname)
       ? 'Hi, I’m Setu Guru. I can explain how this Packaging Pricing Template calculates material, print, add-ons, MOQ tiers, setup, rush, Flexo cylinder charges, and the final price per pouch / piece.'
       : `Hi, I’m Setu Guru. I can help with ${routeHelp.routeTitle || routeTitle}: ${routeHelp.summary} Ask me about blockers, missing data, pricing defaults, HS codes, compliance, or what to do next.`;
+    setRequestedAsk(null);
     setMessages([{ id: `welcome-${pathname}`, role: 'assistant', content }]);
-  }, [pathname, routeHelp.routeTitle, routeHelp.summary, routeTitle]);
+  }, [pathname, organizationName, routeHelp.routeTitle, routeHelp.summary, routeTitle]);
   useEffect(() => { const target = scrollRef.current; if (!target) return; requestAnimationFrame(() => target.scrollTo({ top: target.scrollHeight, behavior: 'smooth' })); }, [messages, isThinking, drawerOpen]);
 
   function appendAssistant(content: string, tone: ChatMessage['tone'] = 'normal', extra?: Partial<ChatMessage>) {
@@ -336,12 +344,7 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
     setMessages((current) => [...current, { id: `user-${topic.id}-${Date.now()}`, role: 'user', content: topic.title }, answer]);
   }
 
-  function handleAsk(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const question = inputValue.trim();
-    if (!question || isThinking) return;
-    setInputValue('');
-    setMessages((current) => [...current, { id: `user-${Date.now()}`, role: 'user', content: question }]);
+  function runExistingAnswer(question: string) {
     if (isPackagingPricingRoute(pathname) && isPackagingPricingQuestion(question)) {
       setMessages((current) => [...current, packagingPricingMessage(question)]);
       requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
@@ -352,6 +355,38 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
     if (isPageHelpQuestion(question)) { void runOrgSearch(question, 'page_help'); return; }
     setMessages((current) => [...current, topicMessage(getBestSetuGuruHelpTopic(question, pathname), routeHelp.routeTitle || routeTitle)]);
     requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+  }
+
+  async function handleAsk(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const question = inputValue.trim();
+    if (!question || isThinking) return;
+    setInputValue('');
+    const mention = pilot.expertAvailable ? getGuruExpertMention(question) : null;
+    if (mention !== null) {
+      setRequestedAsk({ version: Date.now(), question: mention });
+      return;
+    }
+    setMessages((current) => [...current, { id: `user-${Date.now()}`, role: 'user', content: question }]);
+    if (pilot.enabled && shouldUseGuruLearning(question)
+      && !isPageHelpQuestion(question) && !(isPackagingPricingRoute(pathname) && isPackagingPricingQuestion(question))) {
+      const controller = new AbortController();
+      pilotAnswerRequest.current?.abort();
+      pilotAnswerRequest.current = controller;
+      setIsThinking(true);
+      const loadingId = `stark-knowledge-${Date.now()}`;
+      appendAssistant('Checking approved Stark Packmate knowledge…', 'loading', { id: loadingId });
+      const learned = await askGuruKnowledge(question, pathname, controller.signal);
+      setMessages((current) => current.filter((message) => message.id !== loadingId));
+      setIsThinking(false);
+      if (controller.signal.aborted) return;
+      if (learned) {
+        appendAssistant(learned.answer, 'normal', { knowledgeCitation: learned.citation, sourceQuestion: question });
+        requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+        return;
+      }
+    }
+    runExistingAnswer(question);
   }
 
   function handleAction(message: ChatMessage, action: string) {
@@ -377,6 +412,14 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
   }
 
   function saveFeedback(label: 'helpful' | 'missing') {
+    const last = messages[messages.length - 1];
+    if (last?.knowledgeCitation) {
+      // Never send tenant-only lessons through the legacy cross-workspace localStorage bridge.
+      appendAssistant(label === 'missing'
+        ? 'Use Ask @Akshay to report a correction privately. Only an authorized teacher can change the approved answer.'
+        : 'This answer is from your Stark Packmate knowledge. It is not sent through the general feedback log.');
+      return;
+    }
     const feedback = { label, lastMessage: messages[messages.length - 1]?.content ?? '', pathname, routeTitle, helpFile: routeHelp.helpFile, createdAt: new Date().toISOString() };
     const existingRaw = localStorage.getItem('setu-guru-feedback-log');
     const existing = existingRaw ? (JSON.parse(existingRaw) as unknown[]) : [];
@@ -417,6 +460,13 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
               <p className="mt-1 text-xs leading-5 text-slate-500">{routeHelp.summary}</p>
               <div className="mt-3 grid grid-cols-2 gap-2">{quickPrompts.map((topic) => <button key={topic.id} type="button" onClick={() => askTopic(topic)} className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3 text-left text-xs font-medium text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-900">{topic.title}</button>)}</div>
             </div>
+            {drawerOpen && <GuruLearningTools
+              key={organizationName ?? ''}
+              capabilities={pilot}
+              route={pathname}
+              lastQuestion={[...messages].reverse().find((message) => message.role === 'user')?.content}
+              requestedAsk={requestedAsk}
+            />}
             <div className="mt-4 space-y-3 pb-2">
               {messages.map((message) => (
                 <div key={message.id} className={cn('flex', message.role === 'user' ? 'justify-end' : 'justify-start')}>
@@ -424,6 +474,7 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
                     {message.role === 'assistant' ? <div className="mb-1 flex items-center gap-2 pl-1"><div className="grid h-6 w-6 place-items-center rounded-full bg-slate-950 p-[2px]"><img src="/setu-guru/guru-avatar-128.png" alt="Setu Guru" className="h-full w-full rounded-full object-contain" /></div><span className="text-[11px] font-semibold text-slate-500">Setu Guru</span></div> : null}
                     <div className={cn('rounded-panel px-4 py-3 text-sm leading-6 shadow-[0_8px_24px_rgba(15,23,42,0.04)]', message.role === 'user' ? 'rounded-br-md bg-sky-600 text-white' : message.tone === 'error' ? 'rounded-bl-md border border-rose-200 bg-rose-50 text-rose-900' : message.tone === 'success' ? 'rounded-bl-md border border-emerald-200 bg-emerald-50 text-emerald-900' : 'rounded-bl-md border border-slate-200 bg-white text-slate-700')}>
                       {message.content.split('\n\n').map((paragraph) => <p key={paragraph} className="mb-2 last:mb-0">{paragraph}</p>)}
+                      {message.knowledgeCitation && <GuruLearningCitation citation={message.knowledgeCitation} />}
                       <ResultRows rows={message.rows ?? []} />
                       {message.trialAction && trialTour ? <div className="mt-3 border-t border-slate-100 pt-3"><button type="button" onClick={() => handleShowStep(message.trialAction!)} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-700"><FaIcon icon="hand-o-right" fixedWidth />Show me: {message.trialAction.title}</button></div> : null}
                       {message.actions?.length ? <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">{message.actions.map((action) => <button key={action} type="button" onClick={() => handleAction(message, action)} className="rounded-full bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-sky-700">{action}</button>)}</div> : null}
@@ -435,7 +486,7 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
           </div>
           <footer className="shrink-0 border-t border-slate-200 bg-white px-4 pb-4 pt-3">
             <div className="mb-3 flex items-center justify-between gap-2"><div className="flex gap-2"><button type="button" onClick={() => saveFeedback('helpful')} className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">Helpful</button><button type="button" onClick={() => saveFeedback('missing')} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">Missing detail</button></div><span className="text-[11px] text-slate-400">{feedbackSaved ? 'Saved' : 'Live org search ready'}</span></div>
-            <form onSubmit={handleAsk} className="flex items-end gap-2 rounded-panel border border-slate-200 bg-brand-50 p-2 focus-within:border-sky-300 focus-within:ring-4 focus-within:ring-sky-100"><textarea ref={inputRef} value={inputValue} onChange={(event) => setInputValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={1} placeholder={isPackagingPricingRoute(pathname) ? 'Ask how material, add-ons, MOQ or the pouch price is calculated…' : 'Ask about this page, products, pricing defaults, buyers, HSN codes…'} className="max-h-28 min-h-11 flex-1 resize-none bg-transparent px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400" /><button type="submit" disabled={isThinking} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-600 text-white shadow-[0_10px_24px_rgba(2,132,199,0.24)] transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60" aria-label="Send message"><FaIcon icon={isThinking ? 'circle-o-notch' : 'send'} className={isThinking ? 'animate-spin' : undefined} /></button></form>
+            <form onSubmit={handleAsk} className="flex items-end gap-2 rounded-panel border border-slate-200 bg-brand-50 p-2 focus-within:border-sky-300 focus-within:ring-4 focus-within:ring-sky-100"><textarea aria-label="Ask Setu Guru" ref={inputRef} value={inputValue} onChange={(event) => setInputValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={1} placeholder={isPackagingPricingRoute(pathname) ? 'Ask how material, add-ons, MOQ or the pouch price is calculated…' : 'Ask about this page, products, pricing defaults, buyers, HSN codes…'} className="max-h-28 min-h-11 flex-1 resize-none bg-transparent px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400" /><button type="submit" disabled={isThinking} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-600 text-white shadow-[0_10px_24px_rgba(2,132,199,0.24)] transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60" aria-label="Send message"><FaIcon icon={isThinking ? 'circle-o-notch' : 'send'} className={isThinking ? 'animate-spin' : undefined} /></button></form>
             <p className="mt-2 px-1 text-center text-[11px] text-slate-400">Setu Guru checks page context, the help registry, and live organization data. Humans approve prices, compliance, sends, and write-backs.</p>
           </footer>
         </div>

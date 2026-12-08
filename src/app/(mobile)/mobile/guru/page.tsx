@@ -1,10 +1,16 @@
 "use client";
 import { useState, useRef, useEffect } from 'react';
 import { GuruAvatar } from '@/components/ui/guru-avatar';
+import { askGuruKnowledge, getGuruExpertMention, useGuruLearningCapabilities, type GuruKnowledgeCitation } from '@/features/setu-guru/guru-learning-client';
+import { GuruLearningCitation, GuruLearningTools } from '@/features/setu-guru/guru-learning-tools';
+import { isSetuGuruOrgSearchQuestion } from '@/lib/setu-guru/guru-response-policy';
 
-interface Message { role: 'user' | 'assistant'; content: string; }
+interface Message { role: 'user' | 'assistant'; content: string; citation?: GuruKnowledgeCitation; }
+const route = '/mobile/guru';
 
 export default function MobileGuruPage() {
+  const pilot = useGuruLearningCapabilities(true);
+  const [requestedAsk, setRequestedAsk] = useState<{version: number; question: string} | null>(null);
   const [messages, setMessages] = useState<Message[]>([
     { role: 'assistant', content: "Hi! I'm Setu Guru. I can help with your leads, pipeline, quotes, and pricing. What do you need?" }
   ]);
@@ -38,12 +44,25 @@ export default function MobileGuruPage() {
     if (!input.trim() || loading) return;
     const question = input.trim();
     setInput('');
+    const mention = pilot.expertAvailable ? getGuruExpertMention(question) : null;
+    if (mention !== null) {
+      setRequestedAsk({version: Date.now(), question: mention});
+      return;
+    }
     setMessages(m => [...m, { role: 'user', content: question }]);
     setLoading(true);
     try {
+      const useLiveData = pilot.enabled && isSetuGuruOrgSearchQuestion(question);
+      if (pilot.enabled && !useLiveData) {
+        const learned = await askGuruKnowledge(question, route);
+        if (learned) {
+          setMessages(m => [...m, { role: 'assistant', content: learned.answer, citation: learned.citation }]);
+          return;
+        }
+      }
       const res = await fetch('/api/setu-guru/org-search', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question, route: '/mobile/guru', pageText: '', mode: 'page_help' }),
+        body: JSON.stringify({ question, route, pageText: '', mode: useLiveData ? undefined : 'page_help' }),
       });
       if (!res.ok) throw new Error('Guru request failed');
       const data = await res.json();
@@ -74,6 +93,9 @@ export default function MobileGuruPage() {
         </div>
       </section>
 
+      <GuruLearningTools capabilities={pilot} route={route} requestedAsk={requestedAsk}
+        lastQuestion={[...messages].reverse().find((message) => message.role === 'user')?.content} />
+
       {/* Quick prompts */}
       {messages.length === 1 && (
         <div className="grid grid-cols-2 gap-2 mb-4">
@@ -92,7 +114,8 @@ export default function MobileGuruPage() {
           <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'} gap-2`}>
             {m.role === 'assistant' && <GuruAvatar size="sm" className="mt-1 flex-shrink-0" />}
             <div className={`max-w-[85%] rounded-panel px-4 py-3 text-sm leading-relaxed shadow-sm ${m.role === 'user' ? 'rounded-br-md bg-blue-600 text-white' : 'rounded-bl-md bg-white/95 text-slate-800 border border-slate-200/80'}`}>
-              {m.content}
+              <p className="whitespace-pre-wrap">{m.content}</p>
+              {m.citation && <GuruLearningCitation citation={m.citation} />}
             </div>
           </div>
         ))}
@@ -110,12 +133,12 @@ export default function MobileGuruPage() {
       {/* Review dictated text before sending; voice never submits autonomously. */}
       {voiceState === 'unavailable' ? <p role="status" className="mb-2 text-xs text-slate-600 dark:text-slate-300">Microphone transcription is unavailable. Use your phone keyboard microphone or type your question.</p> : null}
       <div className="flex gap-2 sticky bottom-0 bg-transparent pb-2">
-        <input value={input} onChange={e => setInput(e.target.value)}
+        <input aria-label="Ask Setu Guru" value={input} onChange={e => setInput(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && send()}
           placeholder="Ask Setu Guru anything…"
-          className="flex-1 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 text-sm outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100" />
+          className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 text-sm outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100" />
         <button type="button" onClick={toggleVoice} aria-pressed={voiceState === 'listening'} aria-label={voiceState === 'listening' ? 'Stop dictation' : 'Dictate question'} className="h-12 w-12 shrink-0 rounded-2xl border border-slate-200 bg-white text-slate-800 dark:bg-slate-900 dark:text-white">{voiceState === 'listening' ? '■' : '🎙'}</button>
-        <button type="button" onClick={send} disabled={loading || !input.trim()}
+        <button type="button" aria-label="Send message" onClick={send} disabled={loading || !input.trim()}
           className="h-12 w-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center text-lg font-black disabled:opacity-50 shadow-lg active:scale-[.95] transition">
           →
         </button>

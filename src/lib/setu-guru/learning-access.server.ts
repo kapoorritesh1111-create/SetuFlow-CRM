@@ -1,0 +1,37 @@
+import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { createClient } from '@/lib/supabase/server';
+import { getWorkspaceAccess } from '@/lib/workspace/auth';
+
+export const GURU_STARK_ORG = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
+export const GURU_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export type GuruLearningAccess = {
+  userId: string;
+  organizationId: string;
+  expertUserId: string;
+  canPublish: boolean;
+  db: Awaited<ReturnType<typeof createClient>>;
+  service: NonNullable<ReturnType<typeof createAdminSupabaseClient>>;
+};
+
+export async function getGuruLearningAccess(): Promise<GuruLearningAccess | null> {
+  // The integrated test environment uses the same database as production.
+  // Production is opt-in, regardless of the contents of the preview config.
+  if (process.env.VERCEL_ENV !== 'preview' && process.env.SETU_GURU_LEARNING_ENABLED !== '1') return null;
+  const workspace = await getWorkspaceAccess();
+  const userId = workspace.user?.id;
+  if (!userId || workspace.organization?.id !== GURU_STARK_ORG || workspace.membership?.is_active !== true) return null;
+  const service = createAdminSupabaseClient();
+  if (!service) return null;
+  // These narrowly scoped RPCs are service-role only. Database checks below
+  // independently verify the actor before every read/write.
+  const { data, error } = await (service as any).rpc('app_s52_guru_pilot_access', { p_actor: userId });
+  const row = Array.isArray(data) ? data[0] : null;
+  if (error || !row || !GURU_UUID.test(String(row.expert_user_id))) return null;
+  return { userId, organizationId: GURU_STARK_ORG, expertUserId: row.expert_user_id,
+    canPublish: row.can_publish === true, db: await createClient(), service };
+}
+
+export function guruRequestOriginOk(request: Request) {
+  const origin = request.headers.get('origin');
+  return origin === null || origin === new URL(request.url).origin;
+}

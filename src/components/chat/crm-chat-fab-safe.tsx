@@ -11,7 +11,7 @@ interface CrmChatFabProps {
   orgMembers?: { id: string; name: string; role: string }[];
 }
 
-type Conv = { id: string; channel_key?: string; conversation_type: string; title?: string; unread_count?: number; last_message_at?: string; last_message_preview?: string };
+type Conv = { id: string; channel_key?: string; conversation_type: string; entity_type?: string; title?: string; unread_count?: number; last_message_at?: string; last_message_preview?: string };
 type DmRecord = { id: string; name: string; initials: string; unread: number; lastMsg?: string; lastAt?: string };
 type Pref = { conversation_id: string; is_favorite: boolean; is_muted: boolean };
 type View = "chat" | "dm-picker" | "dm-chat";
@@ -76,12 +76,12 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
         const rows = (d.conversations ?? []) as Conv[];
         if (rows.length === 0) { fetch("/api/chat/conversations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId, provision_defaults: true }) }).catch(() => {}); }
         setConvs(rows);
-        const dms = rows.filter((c) => c.conversation_type === "dm" && c.title);
+        const dms = rows.filter((c) => (c.conversation_type === "dm" || c.entity_type === "guru_expert") && c.title);
         setActiveDms(dms.map((c) => ({ id: c.id, name: c.title ?? "Team Member", initials: gi(c.title ?? "TM"), unread: c.unread_count ?? 0, lastMsg: c.last_message_preview, lastAt: c.last_message_at })));
         const linked = deepLinkedConversationId ? rows.find((c) => c.id === deepLinkedConversationId) : null;
         if (linked) {
           setActiveConvId(linked.id);
-          if (linked.conversation_type === "dm") {
+          if (linked.conversation_type === "dm" || linked.entity_type === "guru_expert") {
             setView("dm-chat");
             setDmTarget({ name: linked.title ?? "Team Member", convId: linked.id });
           } else {

@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 
 export type ChatAdmin = NonNullable<ReturnType<typeof createServiceRoleClient>>;
+export const GURU_EXPERT_ENTITY_TYPE = "guru_expert";
 export type ChatUser = { id: string; email?: string | null; user_metadata?: Record<string, any> | null };
 
 export async function getAuthenticatedChatUser() {
@@ -38,7 +39,13 @@ export async function ensureConversationAccess(admin: ChatAdmin, userId: string,
     .maybeSingle();
 
   if (error || !data?.organization_id) return null;
-  return data.organization_id as string;
+  const orgId = data.organization_id as string;
+  // Only the new private Guru conversations use this additional membership gate.
+  const { data: conversation, error: conversationError } = await admin.from("chat_conversations")
+    .select("entity_type").eq("id", conversationId).eq("organization_id", orgId).maybeSingle();
+  if (conversationError || !conversation) return null;
+  if (conversation.entity_type !== GURU_EXPERT_ENTITY_TYPE) return orgId;
+  return getUserOrganizationId(admin, userId, orgId);
 }
 
 export async function ensureParticipant(admin: ChatAdmin, conversationId: string, organizationId: string, userId: string, role = "member") {
@@ -74,6 +81,10 @@ export async function createEntityConversation(admin: ChatAdmin, opts: {
   createdBy: string;
   autoEnrollUsers?: string[];
 }) {
+  // This namespace is reserved for the participant-locked Guru issue RPC.
+  if (opts.entityType.toLowerCase().trim() === GURU_EXPERT_ENTITY_TYPE) {
+    throw new Error("Private Guru conversations cannot be auto-created or enrolled.");
+  }
   const { data: existing } = await admin
     .from("chat_conversations")
     .select("*")

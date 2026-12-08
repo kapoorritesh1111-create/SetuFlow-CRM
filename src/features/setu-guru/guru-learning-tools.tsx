@@ -1,0 +1,560 @@
+'use client';
+
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import {
+  getGuruExpertHref, guruLearningJson, guruLearningRequest, readGuruExpertCases, readGuruLearningSummary,
+  type GuruExpertCase, type GuruKnowledgeCitation, type GuruLearningCapabilities, type GuruKnowledgeEntry, type GuruLearningSummary,
+} from './guru-learning-client';
+
+const maxAudioBytes = 3 * 1024 * 1024;
+const maxAudioMs = 2 * 60 * 1000;
+const maxQuestion = 500;
+const safeContextRoutes = new Set(['/setu-guru','/dashboard','/leads','/leads/inbound','/quotes','/orders','/reports','/analytics']);
+const maxAnswer = 4000;
+const fieldClass = 'w-full min-w-0 rounded-ctl border border-line bg-surface-1 px-3 py-2 text-sm text-content-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500';
+const buttonClass = 'inline-flex min-h-11 items-center justify-center rounded-ctl border border-line bg-surface-1 px-3 py-2 text-sm font-semibold text-content-primary hover:bg-brand-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50';
+const primaryClass = 'inline-flex min-h-11 items-center justify-center rounded-ctl bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50';
+
+type Panel = 'ask' | 'teach' | 'cases' | 'manage';
+type AskDraft = { version: number; question: string };
+type Status = { text: string; error?: boolean };
+
+export function GuruLearningCitation({ citation }: { citation: GuruKnowledgeCitation }) {
+  return (
+    <aside aria-label="Guru answer source" className="mt-3 break-words rounded-ctl border border-info-border bg-info-bg px-3 py-2 text-xs text-info-fg">
+      <span className="font-semibold">Approved Stark Packmate knowledge</span>
+      <p className="mt-0.5">{citation.title} · Version {citation.version}</p>
+    </aside>
+  );
+}
+
+function messageOf(error: unknown, fallback: string) { return error instanceof Error ? error.message : fallback; }
+
+function useLocalVoiceNote(active: boolean, setStatus: (status: Status) => void) {
+  const [audio, setAudio] = useState<File | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [openingMicrophone, setOpeningMicrophone] = useState(false);
+  const [recordSupported, setRecordSupported] = useState(false);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const generation = useRef(0);
+  const requesting = useRef(false);
+
+  function releaseCapture(keepRecording: boolean) {
+    const current = recorder.current;
+    if (!keepRecording) {
+      generation.current += 1;
+      requesting.current = false;
+      if (current) { current.ondataavailable = null; current.onstop = null; current.onerror = null; }
+    }
+    if (timeout.current) { clearTimeout(timeout.current); timeout.current = null; }
+    if (current && current.state !== 'inactive') {
+      try { current.stop(); } catch { /* Hardware can disappear while recording. */ }
+    }
+    stream.current?.getTracks().forEach((track) => track.stop());
+    recorder.current = null;
+    stream.current = null;
+  }
+
+  useEffect(() => {
+    setRecordSupported(typeof window.MediaRecorder === 'function' && Boolean(navigator.mediaDevices?.getUserMedia));
+  }, []);
+
+  useEffect(() => {
+    if (!active) { setAudio(null); setOpeningMicrophone(false); setRecording(false); }
+    return () => releaseCapture(false);
+  }, [active]);
+
+  useEffect(() => {
+    if (!audio) { setUrl(null); return; }
+    const next = URL.createObjectURL(audio);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [audio]);
+
+  function useFile(file: File | null) {
+    if (!file?.size) return;
+    if (file.size > maxAudioBytes) { setStatus({ text: 'Choose a voice note no larger than 3 MB.', error: true }); return; }
+    setAudio(file);
+    setStatus({ text: 'Voice note ready. Check it before transcription.' });
+  }
+
+  async function start() {
+    if (!active || !recordSupported || requesting.current || recorder.current) return;
+    const ticket = ++generation.current;
+    requesting.current = true;
+    setOpeningMicrophone(true);
+    let input: MediaStream | undefined;
+    try {
+      input = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (ticket !== generation.current) { input.getTracks().forEach((track) => track.stop()); return; }
+      stream.current = input;
+      const next = new MediaRecorder(input);
+      recorder.current = next;
+      const chunks: Blob[] = [];
+      let length = 0;
+      next.ondataavailable = (event) => {
+        if (!event.data.size || ticket !== generation.current) return;
+        length += event.data.size;
+        if (length <= maxAudioBytes) chunks.push(event.data);
+        else releaseCapture(true);
+      };
+      next.onerror = () => {
+        if (ticket !== generation.current) return;
+        releaseCapture(false);
+        setRecording(false);
+        setStatus({ text: 'Recording stopped unexpectedly. Try recording again or upload an audio file.', error: true });
+      };
+      next.onstop = () => {
+        if (ticket !== generation.current) return;
+        const mime = chunks[0]?.type || next.mimeType || 'audio/webm';
+        const extension = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : mime.includes('wav') ? 'wav' : 'webm';
+        releaseCapture(true);
+        setRecording(false);
+        if (length > maxAudioBytes) { setStatus({ text: 'The recording ran past 3 MB. Try a shorter note.', error: true }); return; }
+        if (!chunks.length) { setStatus({ text: 'No audio was recorded. Check microphone access or upload an audio file.', error: true }); return; }
+        useFile(new File(chunks, `guru-voice-note.${extension}`, { type: mime }));
+      };
+      next.start(250);
+      setAudio(null);
+      setRecording(true);
+      setStatus({ text: 'Recording locally. Stop when ready, or recording ends at two minutes.' });
+      timeout.current = setTimeout(() => releaseCapture(true), maxAudioMs);
+    } catch {
+      if (ticket !== generation.current) return;
+      input?.getTracks().forEach((track) => track.stop());
+      recorder.current = null;
+      stream.current = null;
+      setStatus({ text: 'Microphone access was unavailable. Check your permission, upload a note, or type the lesson.', error: true });
+    } finally {
+      if (ticket === generation.current) { requesting.current = false; setOpeningMicrophone(false); }
+    }
+  }
+
+  return { audio, url, useFile, clear: () => setAudio(null), recordSupported, recording, openingMicrophone, start, stop: () => releaseCapture(true) };
+}
+
+export function GuruLearningTools({ capabilities, route, lastQuestion, requestedAsk }: {
+  capabilities: GuruLearningCapabilities;
+  route: string;
+  lastQuestion?: string;
+  requestedAsk?: AskDraft | null;
+}) {
+  const { enabled, canTeach, expertAvailable, canReviewExpert } = capabilities;
+  const canOpenCases = expertAvailable || canReviewExpert;
+  const canShareContext = safeContextRoutes.has(route);
+  const id = useId();
+  const askRef = useRef<HTMLTextAreaElement | null>(null);
+  const requestId = useRef<{ key: string; id: string } | null>(null);
+  const requestPending = useRef(false);
+  const replyRequestId = useRef<{key: string; id: string} | null>(null);
+  const previousAsk = useRef<number | undefined>(undefined);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [question, setQuestion] = useState('');
+  const [includeRoute, setIncludeRoute] = useState(false);
+  const [lessonQuestion, setLessonQuestion] = useState('');
+  const [lessonAnswer, setLessonAnswer] = useState('');
+  const [lessonSource, setLessonSource] = useState<'text' | 'voice' | 'expert'>('text');
+  const [reusable, setReusable] = useState(false);
+  const [sourceCaseId, setSourceCaseId] = useState<string | null>(null);
+  const [replaces, setReplaces] = useState<GuruKnowledgeEntry | null>(null);
+  const [activeReply, setActiveReply] = useState<GuruExpertCase | null>(null);
+  const [shownReply, setShownReply] = useState<{entry: GuruExpertCase; answer: string; href: string} | null>(null);
+  const [summary, setSummary] = useState<GuruLearningSummary | null>(null);
+  const [retireId, setRetireId] = useState<string | null>(null);
+  const [audioConsent, setAudioConsent] = useState(false);
+  const [cases, setCases] = useState<GuruExpertCase[]>([]);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [busy, setBusy] = useState<false | 'ask' | 'voice' | 'publish' | 'cases' | 'manage' | 'retire' | 'reply'>(false);
+  const [sentHref, setSentHref] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const voice = useLocalVoiceNote(enabled && panel === 'teach', setStatus);
+
+  useEffect(() => {
+    if (!enabled || !expertAvailable || !requestedAsk || requestPending.current || previousAsk.current === requestedAsk.version) return;
+    previousAsk.current = requestedAsk.version;
+    setQuestion(requestedAsk.question.slice(0, maxQuestion));
+    setStatus(null);
+    setSentHref(null);
+    setPanel('ask');
+    const frame = requestAnimationFrame(() => { askRef.current?.focus(); askRef.current?.scrollIntoView({ block: 'nearest' }); });
+    return () => cancelAnimationFrame(frame);
+  }, [enabled, expertAvailable, requestedAsk]);
+
+  useEffect(() => {
+    if (!enabled || !canOpenCases || panel !== 'cases') return;
+    const controller = new AbortController();
+    setBusy('cases');
+    setStatus(null);
+    void guruLearningRequest('/expert', { signal: controller.signal }).then((data) => {
+      if (!controller.signal.aborted) setCases(readGuruExpertCases(data));
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        setCases([]);
+        setStatus({ text: messageOf(error, 'Could not load your private questions.'), error: true });
+      }
+    }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    return () => { controller.abort(); };
+  }, [enabled, canOpenCases, panel, refresh]);
+
+  useEffect(() => {
+    if (!enabled || !canTeach || panel !== 'manage') return;
+    const controller = new AbortController();
+    setBusy('manage');
+    void guruLearningRequest('?manage=1', { signal: controller.signal }).then((data) => {
+      if (!controller.signal.aborted) setSummary(readGuruLearningSummary(data));
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        setSummary(null);
+        setStatus({ text: messageOf(error, 'Could not load Guru knowledge.'), error: true });
+      }
+    }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    return () => { controller.abort(); };
+  }, [enabled, canTeach, panel, refresh]);
+
+  useEffect(() => {
+    if (enabled) return;
+    requestId.current = null;
+    replyRequestId.current = null;
+    setActiveReply(null);
+    setShownReply(null);
+    setPanel(null);
+    setQuestion('');
+    setLessonQuestion('');
+    setLessonAnswer('');
+    setCases([]);
+    setSentHref(null);
+    setIncludeRoute(false);
+    setLessonSource('text');
+    setSourceCaseId(null);
+    setReplaces(null);
+    setSummary(null);
+    setRetireId(null);
+    setReusable(false);
+    setAudioConsent(false);
+    setStatus(null);
+    setBusy(false);
+  }, [enabled]);
+
+  if (!enabled || (!canTeach && !canOpenCases)) return null;
+
+  function setMode(next: Panel) {
+    const active = panel !== next;
+    setStatus(null);
+    setSentHref(null);
+    setShownReply(null);
+    if (busy === 'cases' || busy === 'manage') setBusy(false);
+    setRetireId(null);
+    if (active && next === 'ask' && !question.trim()) setQuestion(lastQuestion?.slice(0, maxQuestion) ?? '');
+    if (panel === 'teach' && (next !== 'teach' || !active)) {
+      setAudioConsent(false);
+      if (activeReply) {
+        setActiveReply(null); setLessonQuestion(''); setLessonAnswer(''); setLessonSource('text'); setSourceCaseId(null); setReusable(false);
+      }
+    }
+    setPanel(active ? next : null);
+    if (active && next === 'ask') requestAnimationFrame(() => askRef.current?.focus());
+  }
+
+  async function sendExpert(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = question.trim();
+    if (!expertAvailable || requestPending.current || sentHref || text.length < 5) return;
+    requestPending.current = true;
+    setBusy('ask');
+    setStatus(null);
+    const contextPath = includeRoute && canShareContext ? route : undefined;
+    const key = JSON.stringify([text, contextPath]);
+    try {
+      const previous = requestId.current;
+      const pending = previous?.key === key ? previous : { key, id: window.crypto.randomUUID() };
+      requestId.current = pending;
+      const data = await guruLearningRequest('/expert', guruLearningJson({ requestId: pending.id, question: text, contextPath }));
+      const href = getGuruExpertHref(data.href);
+      if (!href) throw new Error('Could not verify the DM link. Check Private questions before sending again.');
+      setSentHref(href);
+      setStatus({ text: 'Sent privately to Akshay. His reply will appear in Setu Chat and here under Private questions.' });
+      setQuestion('');
+      setIncludeRoute(false);
+      requestId.current = null;
+    } catch (error) {
+      setStatus({ text: messageOf(error, 'Could not send this question. Please try again.'), error: true });
+    } finally { setBusy(false); requestPending.current = false; }
+  }
+
+  async function transcribe() {
+    if (!canTeach || !voice.audio || !audioConsent || requestPending.current) return;
+    requestPending.current = true;
+    setBusy('voice');
+    setStatus(null);
+    const form = new FormData();
+    form.set('audio', voice.audio, voice.audio.name);
+    form.set('consent', 'true');
+    try {
+      const data = await guruLearningRequest('/voice', { method: 'POST', body: form });
+      if (typeof data.transcript !== 'string' || !data.transcript.trim()) throw new Error('There was no transcript to review. Try a clearer note or type the lesson.');
+      setLessonAnswer(data.transcript);
+      setLessonSource('voice');
+      setSourceCaseId(null);
+      setReusable(false);
+      setStatus({ text: activeReply ? 'Transcript ready. Review the reply before sending it privately.' : 'Transcript ready. Check packaging terms and remove any customer details before publishing.' });
+      setAudioConsent(false);
+      voice.clear();
+    } catch (error) {
+      setStatus({ text: messageOf(error, 'The voice note could not be transcribed.'), error: true });
+    } finally { setBusy(false); requestPending.current = false; }
+  }
+
+  async function publish(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canTeach || !reusable || requestPending.current
+      || lessonQuestion.trim().length < 8 || lessonAnswer.trim().length < 10 || lessonAnswer.trim().length > maxAnswer) return;
+    requestPending.current = true;
+    setBusy('publish');
+    setStatus(null);
+    try {
+      const result = await guruLearningRequest('', guruLearningJson({ question: lessonQuestion.trim(), answer: lessonAnswer.trim(), source: lessonSource, ...(sourceCaseId ? {sourceCaseId} : {}), ...(replaces ? {replacesKnowledgeId: replaces.id} : {}) }));
+      if (typeof result.id !== 'string' || typeof result.version !== 'number') throw new Error('Could not confirm publication. Check the knowledge entry before retrying.');
+      setLessonQuestion('');
+      setLessonAnswer('');
+      setLessonSource('text');
+      setSourceCaseId(null);
+      setReplaces(null);
+      setReusable(false);
+      setAudioConsent(false);
+      voice.clear();
+      setStatus({ text: `Published to Stark Packmate’s Guru knowledge (version ${result.version}).` });
+    } catch (error) {
+      setStatus({ text: messageOf(error, 'Could not publish the lesson.'), error: true });
+    } finally { setBusy(false); requestPending.current = false; }
+  }
+
+  function beginReply(entry: GuruExpertCase) {
+    if (!canTeach || !canReviewExpert) return;
+    replyRequestId.current = null;
+    setActiveReply(entry);
+    setShownReply(null);
+    setLessonQuestion(entry.question);
+    setLessonAnswer('');
+    setLessonSource('text');
+    setReplaces(null);
+    setSourceCaseId(null);
+    setAudioConsent(false);
+    setReusable(false);
+    setBusy(false);
+    setPanel('teach');
+    setStatus(null);
+    voice.clear();
+  }
+
+  async function sendReply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const answer = lessonAnswer.trim();
+    if (!canTeach || !canReviewExpert || !activeReply || requestPending.current || answer.length < 2 || answer.length > maxAnswer) return;
+    requestPending.current = true;
+    setBusy('reply');
+    setStatus(null);
+    const key = JSON.stringify([activeReply.caseId, answer]);
+    try {
+      const previous = replyRequestId.current;
+      const pending = previous?.key === key ? previous : { key, id: window.crypto.randomUUID() };
+      replyRequestId.current = pending;
+      const data = await guruLearningRequest('/expert/reply', guruLearningJson({caseId:activeReply.caseId, requestId:pending.id, answer}));
+      const href = getGuruExpertHref(data.href);
+      if (!href) throw new Error('Could not verify the reply link. Check the conversation before trying again.');
+      setShownReply({entry:activeReply,answer,href});
+      setActiveReply(null);
+      setLessonQuestion('');
+      setLessonAnswer('');
+      setLessonSource('text');
+      setAudioConsent(false);
+      voice.clear();
+      replyRequestId.current = null;
+      setStatus({text:'Private reply sent to the original asker. It has not been published to Guru.'});
+    } catch(error) {
+      setStatus({text:messageOf(error,'Could not send the private reply.'),error:true});
+    } finally { setBusy(false); requestPending.current = false; }
+  }
+
+  function prepareExpertLesson(entry: GuruExpertCase) {
+    if (!canTeach || !entry.answer) return;
+    setActiveReply(null);
+    setShownReply(null);
+    setLessonQuestion(entry.question.slice(0, maxQuestion));
+    setLessonAnswer(entry.answer);
+    setLessonSource('expert');
+    setSourceCaseId(entry.caseId);
+    setReplaces(null);
+    setReusable(false);
+    setBusy(false);
+    setPanel('teach');
+    setStatus({ text: 'Private reply copied into an editable draft. Nothing is shared until you publish.' });
+  }
+
+  function revise(entry: GuruKnowledgeEntry) {
+    setActiveReply(null);
+    setShownReply(null);
+    setLessonQuestion(entry.question);
+    setLessonAnswer(entry.answer);
+    setLessonSource(entry.source);
+    setSourceCaseId(null);
+    setReplaces(entry);
+    setReusable(false);
+    setBusy(false);
+    setPanel('teach');
+    setStatus({ text: `Editing version ${entry.version}. The current version stays live until you publish.` });
+  }
+
+  async function retire(entry: GuruKnowledgeEntry) {
+    if (!canTeach || requestPending.current || retireId !== entry.id) return;
+    requestPending.current = true;
+    setBusy('retire');
+    setStatus(null);
+    try {
+      const result = await guruLearningRequest(`?id=${encodeURIComponent(entry.id)}`, { method: 'DELETE' });
+      if (result.retired !== true) throw new Error('Could not confirm retirement.');
+      setRetireId(null);
+      setSummary((current) => current ? {...current, knowledge: current.knowledge.filter((row) => row.id !== entry.id)} : null);
+      setStatus({ text: 'Answer retired. Guru will no longer use it for future replies.' });
+    } catch (error) {
+      setStatus({ text: messageOf(error, 'Could not retire the answer.'), error: true });
+    } finally { setBusy(false); requestPending.current = false; }
+  }
+
+  const locked = Boolean(busy && busy !== 'cases' && busy !== 'manage') || voice.recording || voice.openingMicrophone;
+  return (
+    <section aria-label="Stark Packmate Guru learning" className="my-3 min-w-0 rounded-panel border border-line bg-surface-1 p-3 text-content-primary">
+      <div className="flex flex-wrap items-center gap-2">
+        {expertAvailable && <button type="button" className={buttonClass} aria-expanded={panel === 'ask'} aria-controls={`${id}-ask`} disabled={locked} onClick={() => setMode('ask')}>Ask @Akshay</button>}
+        {canOpenCases && <button type="button" className={buttonClass} aria-expanded={panel === 'cases'} aria-controls={`${id}-cases`} disabled={locked} onClick={() => setMode('cases')}>Private questions</button>}
+        {canTeach && <button type="button" className={buttonClass} aria-expanded={panel === 'manage'} aria-controls={`${id}-manage`} disabled={locked} onClick={() => setMode('manage')}>Guru knowledge</button>}
+        {canTeach && <button type="button" className={buttonClass} aria-expanded={panel === 'teach'} aria-controls={`${id}-teach`} disabled={locked} onClick={() => setMode('teach')}>Teach Guru</button>}
+      </div>
+
+      {panel === 'ask' && expertAvailable && (
+        <form id={`${id}-ask`} onSubmit={sendExpert} className="mt-3 space-y-3 border-t border-line pt-3">
+          <label className="block text-sm font-semibold" htmlFor={`${id}-ask-question`}>Your question for Akshay</label>
+          <textarea ref={askRef} dir="auto" id={`${id}-ask-question`} className={fieldClass} value={question} rows={3} maxLength={maxQuestion} required onChange={(event) => { setQuestion(event.target.value); setSentHref(null); }} />
+          <p className="text-xs text-content-muted">This opens a private Setu Chat DM. Only what you enter here is sent; Guru does not publish the chat.</p>
+          {canShareContext && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={includeRoute} onChange={(event) => setIncludeRoute(event.target.checked)} /> Include a link to this workspace page</label>}
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className={primaryClass} disabled={locked || Boolean(sentHref) || question.trim().length < 5}>{busy === 'ask' ? 'Sending…' : 'Send private DM'}</button>
+            {sentHref && <a className={buttonClass} href={sentHref}>Open Setu Chat</a>}
+          </div>
+        </form>
+      )}
+
+      {panel === 'cases' && canOpenCases && (
+        <div id={`${id}-cases`} className="mt-3 space-y-3 border-t border-line pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Private questions</h3>
+            <button type="button" className={buttonClass} disabled={busy === 'cases'} onClick={() => setRefresh((value) => value + 1)}>Refresh replies</button>
+          </div>
+          <p className="text-xs text-content-muted">In Setu Chat, reply directly to the original question so Guru can match the answer.</p>
+          {busy === 'cases' && <p role="status" className="text-sm text-content-muted">Loading private questions…</p>}
+          {busy !== 'cases' && !cases.length && !status?.error && <p className="text-sm text-content-muted">No private questions yet.</p>}
+          {cases.map((entry) => (
+            <article key={entry.caseId} className="break-words rounded-ctl border border-line p-3 text-sm">
+              <p className="font-semibold">{entry.question}</p>
+              <p className="mt-1 text-xs text-content-muted">{entry.status === 'answered' ? 'Akshay replied' : 'Waiting for Akshay’s reply'}</p>
+              {entry.answer && <p className="mt-2 whitespace-pre-wrap">{entry.answer}</p>}
+              <div className="mt-2 flex flex-wrap gap-2">
+                <a className={buttonClass} href={entry.href}>Open Setu Chat</a>
+                {canTeach && canReviewExpert && <button type="button" className={buttonClass} onClick={() => beginReply(entry)}>Reply by text or voice</button>}
+                {canTeach && entry.answer && <button type="button" className={buttonClass} onClick={() => prepareExpertLesson(entry)}>Use as Guru answer</button>}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {panel === 'manage' && canTeach && (
+        <div id={`${id}-manage`} className="mt-3 space-y-3 border-t border-line pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Guru knowledge</h3>
+            <button type="button" className={buttonClass} disabled={Boolean(busy)} onClick={() => { setStatus(null); setRefresh((value) => value + 1); }}>Refresh knowledge</button>
+          </div>
+          {busy === 'manage' && <p role="status" className="text-sm text-content-muted">Loading Guru knowledge…</p>}
+          {summary && <>
+            <details className="rounded-ctl border border-line p-3 text-sm">
+              <summary className="cursor-pointer font-semibold">Learning signals (last 30 days)</summary>
+              <p className="mt-2 text-xs text-content-muted">Counts only. Private questions and customer conversations are not shown here.</p>
+              {summary.activity.length > 0 && <ul aria-label="Guru question topics" className="mt-2 space-y-1">{summary.activity.map((row) => <li key={`${row.topic}-${row.outcome}`}>{row.topic.replaceAll('_', ' ')} · {row.outcome.replaceAll('_', ' ')}: {row.count}</li>)}</ul>}
+              {summary.workflow.length > 0 && <ul aria-label="Workflow signals" className="mt-2 space-y-1">{summary.workflow.map((row) => <li key={row.event}>{row.event.replaceAll('_', ' ')}: {row.count}</li>)}</ul>}
+              {!summary.activity.length && !summary.workflow.length && <p className="mt-2 text-content-muted">No signals yet.</p>}
+            </details>
+            {!summary.knowledge.length && <p className="text-sm text-content-muted">No answers have been published yet.</p>}
+            {summary.knowledge.map((entry) => (
+              <article key={entry.id} className="space-y-2 break-words rounded-ctl border border-line p-3 text-sm">
+                <div><p className="font-semibold">{entry.question}</p><p className="text-xs text-content-muted">Version {entry.version} · {entry.source === 'expert' ? 'Expert reply' : entry.source === 'voice' ? 'Voice lesson' : 'Written lesson'}</p></div>
+                <details><summary className="cursor-pointer">Read current answer</summary><p className="mt-1 whitespace-pre-wrap">{entry.answer}</p></details>
+                {retireId === entry.id ? <>
+                  <p>Retire this answer from future Guru replies?</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={buttonClass} disabled={locked} onClick={() => void retire(entry)}>{busy === 'retire' ? 'Retiring…' : 'Confirm retirement'}</button>
+                    <button type="button" className={buttonClass} disabled={locked} onClick={() => setRetireId(null)}>Keep answer</button>
+                  </div>
+                </> : <div className="flex flex-wrap gap-2">
+                  <button type="button" className={buttonClass} disabled={Boolean(busy)} onClick={() => revise(entry)}>Publish a new version</button>
+                  <button type="button" className={buttonClass} disabled={Boolean(busy)} onClick={() => setRetireId(entry.id)}>Retire answer</button>
+                </div>}
+              </article>
+            ))}
+          </>}
+        </div>
+      )}
+
+      {panel === 'teach' && canTeach && (
+        <form id={`${id}-teach`} className="mt-3 space-y-3 border-t border-line pt-3" onSubmit={activeReply ? sendReply : publish}>
+          <div>
+            <h3 className="text-sm font-semibold">{activeReply ? 'Reply privately' : replaces ? 'Revise Guru knowledge' : 'Teach Guru'}</h3>
+            <p className="mt-1 text-xs text-content-muted">{activeReply ? 'Type a reply or record/upload a voice note. Review the transcript before sending this private DM.' : 'Type a lesson, record up to two minutes, or upload a voice note. Nothing is published until you review the answer.'}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {voice.recordSupported && <button type="button" className={buttonClass} aria-pressed={voice.recording} disabled={Boolean(busy) || voice.openingMicrophone} onClick={() => { if (voice.recording) voice.stop(); else { setAudioConsent(false); void voice.start(); } }}>
+              {voice.recording ? 'Stop recording' : voice.openingMicrophone ? 'Opening microphone…' : 'Record voice note'}
+            </button>}
+            <label className="block w-full text-sm font-semibold" htmlFor={`${id}-audio`}>Upload voice note <span className="font-normal text-content-muted">(up to 3 MB)</span></label>
+            <input id={`${id}-audio`} className="w-full min-w-0 text-sm file:mr-2 file:rounded-ctl file:border file:border-line file:bg-surface-1 file:px-3 file:py-2 file:text-content-primary" type="file" accept="audio/*,video/mp4,.webm,.mp4,.m4a,.ogg,.mp3,.wav,.flac" disabled={locked} onChange={(event) => { voice.useFile(event.target.files?.[0] ?? null); setAudioConsent(false); event.currentTarget.value = ''; }} />
+          </div>
+          {voice.audio && (
+            <div className="space-y-2 rounded-ctl border border-line p-3">
+              <p className="break-all text-sm font-semibold">{voice.audio.name}</p>
+              {voice.url && <audio aria-label="Preview voice note" src={voice.url} controls className="w-full" />}
+              <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={audioConsent} disabled={Boolean(busy)} onChange={(event) => setAudioConsent(event.target.checked)} /> Send this audio to OpenAI for transcription. Setu Guru does not retain the audio.</label>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={buttonClass} onClick={() => void transcribe()} disabled={locked || !audioConsent}>{busy === 'voice' ? 'Transcribing…' : 'Transcribe voice note'}</button>
+                <button type="button" className={buttonClass} onClick={() => { voice.clear(); setAudioConsent(false); }} disabled={locked}>Remove audio</button>
+              </div>
+            </div>
+          )}
+          {shownReply && <div className="flex flex-wrap gap-2 rounded-ctl border border-info-border bg-info-bg p-2">
+            <a className={buttonClass} href={shownReply.href}>Open Setu Chat</a>
+            <button type="button" className={buttonClass} onClick={() => prepareExpertLesson({...shownReply.entry, answer: shownReply.answer})}>Draft a reusable answer</button>
+          </div>}
+          {activeReply ? <p className="break-words rounded-ctl border border-line p-3 text-sm"><strong>Original question:</strong> {activeReply.question}</p> : <label className="block space-y-1 text-sm font-semibold">
+            <span>Reusable question</span>
+            <input className={fieldClass} maxLength={maxQuestion} value={lessonQuestion} required onChange={(event) => { setLessonQuestion(event.target.value); setReusable(false); }} />
+          </label>}
+          <label className="block space-y-1 text-sm font-semibold">
+            <span>{activeReply ? 'Your private reply' : 'Answer others can reuse'}</span>
+            <textarea className={fieldClass} dir="auto" rows={5} value={lessonAnswer} required onChange={(event) => { setLessonAnswer(event.target.value); setReusable(false); }} />
+          </label>
+          {lessonAnswer.trim().length > maxAnswer && <p className="text-xs text-danger-fg">Edit the answer down to {maxAnswer.toLocaleString()} characters or fewer before {activeReply ? 'sending' : 'publishing'}.</p>}
+          {activeReply ? <div className="flex flex-wrap gap-2">
+            <button type="submit" className={primaryClass} disabled={locked || lessonAnswer.trim().length < 2 || lessonAnswer.trim().length > maxAnswer}>{busy === 'reply' ? 'Sending…' : 'Send private reply'}</button>
+            <button type="button" className={buttonClass} disabled={locked} onClick={() => { setActiveReply(null); setLessonQuestion(''); setLessonAnswer(''); setLessonSource('text'); setSourceCaseId(null); setReusable(false); setMode('cases'); }}>Cancel reply</button>
+          </div> : <>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={reusable} onChange={(event) => setReusable(event.target.checked)} /> I reviewed the answer for accuracy and removed customer details, private information, and one-off prices.</label>
+          {replaces && <button type="button" className={buttonClass} disabled={locked} onClick={() => { setReplaces(null); setLessonQuestion(''); setLessonAnswer(''); setLessonSource('text'); setSourceCaseId(null); setReusable(false); setMode('manage'); }}>Cancel revision</button>}
+          <button type="submit" className={primaryClass} disabled={locked || !reusable || lessonQuestion.trim().length < 8 || lessonAnswer.trim().length < 10 || lessonAnswer.trim().length > maxAnswer}>{busy === 'publish' ? 'Publishing…' : replaces ? 'Publish new version' : 'Publish to Guru'}</button>
+          </>}
+        </form>
+      )}
+
+      {status && <p role={status.error ? 'alert' : 'status'} className={`mt-3 break-words rounded-ctl px-3 py-2 text-sm ${status.error ? 'bg-danger-bg text-danger-fg' : 'bg-info-bg text-info-fg'}`}>{status.text}</p>}
+    </section>
+  );
+}
