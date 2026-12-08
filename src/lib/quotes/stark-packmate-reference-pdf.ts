@@ -442,7 +442,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     }
   }
   title(y);
-  y += 53;
+  y += 47;
 
   const savedParties = [
     { label: 'Billed to:', values: data.billedTo },
@@ -471,7 +471,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     parties.forEach((party, j) => { if (party[i]) page.text(partyX[j], y, party[i]); });
     y += 11.75;
   }
-  y += 13;
+  y += 10;
   if (y + 78 > BOTTOM) continuation('items');
   else jobHeading('Job Details:');
 
@@ -537,7 +537,8 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     const right = wrap(value, R - financeX - 146, style);
     return { left, right, emphasis, lineHeight, height: Math.max(1, left.length, right.length) * lineHeight + 6.2 };
   });
-  const financeHeight = Math.max(72, overviewHeight, bankOffset + bankLines.length * 11.45 + 9, totalLayouts.reduce((sum, row) => sum + row.height, 13));
+  const financeMin = overviewHeight || 62;
+  const financeHeight = Math.max(financeMin, overviewHeight, bankOffset + bankLines.length * 11.45 + 9, totalLayouts.reduce((sum, row) => sum + row.height, 13));
   const amountText = clean(data.amountInWords);
   const noteText = clean(data.commercialNote);
   // Keep the selected-price block and its QR together. Do not preflight
@@ -583,13 +584,13 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
       totalAt++;
       totalY += 6.2;
     }
-    y = Math.max(bankY, totalY, top + extra, top + (firstFinance ? 74 : 0));
+    y = Math.max(bankY, totalY, top + extra, top + (firstFinance ? financeMin : 0));
     if (totalY > top + 13) page.roundedRect(financeX, top, R - financeX, Math.min(BOTTOM, totalY) - top, 6, undefined, RULE);
     firstFinance = false;
     if (bankAt < bankLines.length || totalAt < totalLayouts.length) { continuation('summary'); top = y; }
   } while (bankAt < bankLines.length || totalAt < totalLayouts.length);
 
-  y += 10;
+  y += 8;
   function labeledParagraph(label: string, text: string, bold = false) {
     if (!text) return;
     const style = S(7.75, bold);
@@ -602,11 +603,13 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     print(page, L, y, label, labelStyle);
     if (used) print(page, L + labelWidth, y, words.slice(0, used).join(' '), style);
     y += 12;
-    y = emphasize(y, words.slice(used).join(' '), style) + 5;
+    y = emphasize(y, words.slice(used).join(' '), style) + 3;
   }
   labeledParagraph('Amount in Words:', amountText);
   labeledParagraph('NOTE:', noteText, true);
 
+  let hasOptionContinuation = false;
+  const continueOptions = () => { continuation('options'); hasOptionContinuation = true; };
   const options = (data.alternatives ?? []).filter(value => clean(value));
   if (options.length) {
     const style = S(7.85, false, BODY_TEXT);
@@ -615,18 +618,18 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
       print(page, L, y + 9, continued ? 'Suggested quantities (continued)' : 'Suggested quantities', S(8.5, true, BLUE));
       print(page, R, y + 9, 'Optional alternatives, not included in Net Total', S(7.7, false, MUTED), 'right');
       page.rule(L, y + 14, R, y + 14);
-      y += 25;
+      y += 22;
     };
-    y += 4;
-    if (y + 25 + Math.min(wrap(options[0], BODY, style).length, 3) * optionLine > BOTTOM) continuation('options');
+    y += 2;
+    if (y + 22 + Math.min(wrap(options[0], BODY, style).length, 3) * optionLine > BOTTOM) continueOptions();
     heading(false);
     for (const value of options) {
       const lines = wrap(value, BODY, style);
       if (y + lines.length * optionLine > BOTTOM && lines.length * optionLine < BOTTOM - continuationBodyTop - 26) {
-        continuation('options'); heading(true);
+        continueOptions(); heading(true);
       }
       for (const line of lines) {
-        if (y + 4 > BOTTOM) { continuation('options'); heading(true); }
+        if (y + 4 > BOTTOM) { continueOptions(); heading(true); }
         page.text(L, y, line);
         y += optionLine;
       }
@@ -665,6 +668,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   const POLICY_TOP = 108;
   const POLICY_BOTTOM = 690;
   let col = 0;
+  let policyColumnTop = POLICY_TOP;
   function policyPage(continued: boolean) {
     addPage(false);
     logo(15, 165, 33);
@@ -676,14 +680,28 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
       for (const [i, line] of wrap(STARK_PACKMATE_POLICY_INTRO, BODY, S(8.2, false, MUTED)).entries()) page.text(L, 93 + i * 10.5, line);
     }
     col = 0;
-    y = POLICY_TOP + (!continued && wrap(STARK_PACKMATE_POLICY_INTRO, BODY, S(8.2)).length > 1 ? 10 : 0);
+    policyColumnTop = POLICY_TOP + (!continued && wrap(STARK_PACKMATE_POLICY_INTRO, BODY, S(8.2)).length > 1 ? 10 : 0);
+    y = policyColumnTop;
   }
   function nextPolicyColumn() {
-    if (col === 0) { col = 1; y = POLICY_TOP + (pages.length && policyStart === page ? 10 : 0); }
+    if (col === 0) { col = 1; y = policyColumnTop; }
     else policyPage(true);
   }
-  policyPage(false);
-  const policyStart = page;
+  // If only the final quantity options spilled, use the balance of that
+  // continuation for the start of the policy instead of leaving it blank.
+  if (hasOptionContinuation && y + 250 < POLICY_BOTTOM) {
+    const top = y + 15;
+    page.rule(L, top, R, top);
+    const titleLines = wrap(STARK_PACKMATE_POLICY_TITLE, BODY, S(15, true));
+    titleLines.forEach((line, i) => page.text(L, top + 20 + i * 18, line));
+    const intro = wrap(STARK_PACKMATE_POLICY_INTRO, BODY, S(8.2, false, MUTED));
+    const introTop = top + 20 + titleLines.length * 18;
+    intro.forEach((line, i) => page.text(L, introTop + i * 10.5, line));
+    policyColumnTop = introTop + intro.length * 10.5 + 7;
+    y = policyColumnTop;
+  } else {
+    policyPage(false);
+  }
   for (const section of STARK_PACKMATE_POLICY) {
     const heading = wrap(section.title, COL_W, S(9.05, true, BLUE));
     const paragraphs = section.points.map((p) => wrap(p, COL_W - 10, S(8.25)));

@@ -160,3 +160,40 @@ test('short quotes keep selected items, QR, net and saved quantity options on pa
   assert.match(pages[0], /Item 3:/);
   assert.doesNotMatch(pages[0], /Shipped to:|Shipping Details:/);
 });
+
+test('live-shaped three-item pouch quote keeps all nine volume offers on the commercial page', async () => {
+  // Same line lengths and layout as the reported split, without buyer PII.
+  const rows = ['185mm x 270mm (50mm + 50mm bg)', '200mm x 300mm (55mm + 55mm bg)', '260mm x 340mm (60mm + 60mm bg)'].map((size, i) => ({
+    product:'Stand Up Pouches', size, itemCode:'SUP-185X270G50-'+i, quantity:'5,000 pcs',
+    rate:'₹17.497559/pcs', total:'₹1,42,649.09',
+    details:['Matt Finish With Metpet (Silver film) / PE95','18μ Matt BOPP / 12μ MetPET / 95μ PE 95μ','Finish: Matte | Print: CMYK/W'],
+  }));
+  const alternatives = [0,1,2].map((_, i) => `Item ${i+1}: 10,000 pcs @ INR 27.31/pc · INR 273,116.73 order (4.3% lower/pc) | 20,000 pcs @ INR 26.81/pc · INR 536,437.33 order (6.0% lower/pc) | 30,000 pcs @ INR 25.83/pc · INR 774,828.03 order (9.5% lower/pc)`);
+  const data = {...base, quoteNo:'TEST-20969', createdAt:'08/12/2026, 16:54 IST', validUntil:'15/12/2026',
+    seller:['STARK PACKMATE PRIVATE LIMITED','TEST ROAD, phase 2, industrial area','New Delhi, 110064, India','GSTIN: TEST TAX ID','commercial@example.invalid | +91 90000 00000'],
+    creator:['TEST Representative','seller@example.invalid'], billedTo:['TEST Global Foods Private Limited','TEST Buyer','+910000000000'],
+    totals:[{label:'Subtotal',value:'₹3,47,441.08'},{label:'GST',value:'₹62,539.40'},{label:'Net Total',value:'₹4,09,980.48',emphasis:true}],
+    amountInWords:'Four lakh nine thousand nine hundred eighty rupees and forty-eight paise only',
+    commercialNote:'Due to the nature of flexible packaging manufacturing, actual production quantities may vary by up to ±20% from the ordered quantity.',
+    rows, alternatives,
+  };
+  for (const issued of [false,true]) {
+    const reviewUrl = issued ? 'https://example.invalid/public/quote-review/TEST-THREE-ITEMS-ISSUED' : undefined;
+    const onlineQuoteQrImage = reviewUrl ? parsePdfImage(await QRCode.toBuffer(reviewUrl, { margin:4,width:512 }), 'image/png') : undefined;
+    const pages = quotePageStreams(renderStarkReferencePdf({...data,reviewUrl,onlineQuoteQrImage}).toString('latin1'));
+    assert.equal(pages.length,3,issued?'issued quote':'draft quote');
+    assert.match(pages[0],/Item 3:/);
+    assert.equal(pages[0].includes('/OnlineQuoteQR Do'),issued);
+    assert.ok(pages[0].indexOf('Net Total') < pages[0].indexOf('Suggested quantities'));
+  }
+});
+
+test('short option overflow flows into the full policy rather than producing a mostly empty options page', () => {
+  const options = Array.from({length:25}, (_,i) => 'TEST volume option '+i+' at a quoted rate, separate from selected net total');
+  const rows = Array.from({length:3}, (_,i)=>({...row,product:'TEST full row '+i,details:Array.from({length:6},(_,j)=>'TEST product detail '+j)}));
+  const pages = quotePageStreams(renderStarkReferencePdf({...base,rows,alternatives:options}).toString('latin1'));
+  assert.ok(options.every(option=>pages.some(p=>p.includes(option))));
+  const continuation = pages.find(p=>p.includes('Suggested quantities \\050continued\\051'));
+  assert.ok(continuation?.includes('Client Order, Delivery & Rejection Policy'),'policy starts after the remaining options');
+  assert.ok(pages.some(p=>p.includes('Samples & Subsequent Changes')),'complete final section retained');
+});
