@@ -375,7 +375,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     return top + Math.max(1, styled.length) * 14.6;
   }
 
-  function continuation(kind: 'items' | 'details' | 'summary') {
+  function continuation(kind: 'items' | 'details' | 'summary' | 'options') {
     addPage();
     logo(16, 165, 42);
     const top = meta(29, 'Quotation ID:', data.quoteNo);
@@ -444,29 +444,34 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   title(y);
   y += 53;
 
-  const partyX = [L, 221, 400];
-  const partyNames = ['Billed to:', 'Shipped to:', 'Shipping Details:'];
-  const parties = [data.billedTo, data.shippedTo, data.shippingDetails].map((values, i) => linesFrom(values, (partyX[i + 1] ?? R + 15) - partyX[i] - 15));
+  const savedParties = [
+    { label: 'Billed to:', values: data.billedTo },
+    { label: 'Shipped to:', values: data.shippedTo },
+    { label: 'Shipping Details:', values: data.shippingDetails },
+  ].filter(({ values }) => values.some(value => clean(value)));
+  const partyWidth = BODY / Math.max(1, savedParties.length);
+  const partyX = savedParties.map((_, i) => L + partyWidth * i);
+  const parties = savedParties.map(({ values }) => linesFrom(values, partyWidth - 15));
   const partyRows = Math.max(0, ...parties.map((party) => party.length));
   const partiesHeading = (remaining: number) => {
     // Draw the frame only for address lines that will actually appear on this
     // page; keep the existing row spacing and continuation thresholds.
     const availableRows = Math.max(0, Math.floor((BOTTOM - y - 30 - 12) / 11.75) + 1);
     const cardHeight = 30 + Math.max(0, Math.min(remaining, availableRows) - 1) * 11.75 + 9;
-    for (let i = 0; i < 3; i++) {
-      const right = i < 2 ? partyX[i + 1] - 10 : R + 4;
+    for (let i = 0; i < savedParties.length; i++) {
+      const right = partyX[i + 1] === undefined ? R + 4 : partyX[i + 1] - 10;
       page.rect(partyX[i] - 5, y - 4, right - partyX[i] + 5, cardHeight, PARTY_CARD, RULE);
-      tab(page, partyX[i], y, partyNames[i]);
+      tab(page, partyX[i], y, savedParties[i].label);
     }
     y += 30;
   };
-  partiesHeading(partyRows);
+  if (partyRows) partiesHeading(partyRows);
   for (let i = 0; i < partyRows; i++) {
     if (y + 12 > BOTTOM) { continuation('details'); partiesHeading(partyRows - i); }
     parties.forEach((party, j) => { if (party[i]) page.text(partyX[j], y, party[i]); });
     y += 11.75;
   }
-  y += 18;
+  y += 13;
   if (y + 78 > BOTTOM) continuation('items');
   else jobHeading('Job Details:');
 
@@ -514,17 +519,11 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     y += fullHeight;
   }
 
-  if (data.alternatives?.some((value) => clean(value))) {
-    y += 10;
-    y = emphasize(y + 7, 'Suggested quantities:', S(8.2, true, BLUE));
-    for (const option of data.alternatives) y = emphasize(y, option, S(7.7, false, MUTED));
-  }
-
   y += 9;
   const financeX = 350;
-  const footerText = clean(data.footer) || POLICY_FOOTER;
-  const footerLines = wrap(footerText, BODY - 24, S(8, true, NAVY));
-  const footerHeight = Math.max(32, footerLines.length * 11 + 16);
+  const customFooter = clean(data.footer);
+  const footerLines = wrap(customFooter, BODY - 24, S(8, true, NAVY));
+  const footerHeight = footerLines.length ? Math.max(28, footerLines.length * 11 + 12) : 0;
   const overviewHeight = images.OnlineQuoteQR ? 88 : 0;
   const bankX = images.OnlineQuoteQR ? L + 95 : L + 4;
   const bankOffset = images.OnlineQuoteQR ? 48 : 11;
@@ -538,12 +537,12 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     const right = wrap(value, R - financeX - 146, style);
     return { left, right, emphasis, lineHeight, height: Math.max(1, left.length, right.length) * lineHeight + 6.2 };
   });
-  const financeHeight = Math.max(72, overviewHeight, bankOffset + bankLines.length * 11.45 + 9, totalLayouts.reduce((sum, row) => sum + row.height, 6));
+  const financeHeight = Math.max(72, overviewHeight, bankOffset + bankLines.length * 11.45 + 9, totalLayouts.reduce((sum, row) => sum + row.height, 13));
   const amountText = clean(data.amountInWords);
   const noteText = clean(data.commercialNote);
-  const extrasHeight = 26 + (amountText ? wrap('Amount in Words: ' + amountText, BODY, S(7.8)).length * 12 : 0)
-    + (noteText ? wrap('NOTE: ' + noteText, BODY, S(7.8, true)).length * 12 : 0) + footerHeight;
-  if ((y + financeHeight + extrasHeight > BOTTOM && financeHeight + extrasHeight < 610) || y + 78 > BOTTOM) continuation('summary');
+  // Keep the selected-price block and its QR together. Do not preflight
+  // optional quantities, notes or footer against the space needed by totals.
+  if (y + financeHeight > BOTTOM) continuation('summary');
 
   let top = y;
   let bankAt = 0;
@@ -608,7 +607,34 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   labeledParagraph('Amount in Words:', amountText);
   labeledParagraph('NOTE:', noteText, true);
 
-  if (footerHeight <= 485) {
+  const options = (data.alternatives ?? []).filter(value => clean(value));
+  if (options.length) {
+    const style = S(7.85, false, BODY_TEXT);
+    const optionLine = 10.4;
+    const heading = (continued: boolean) => {
+      print(page, L, y + 9, continued ? 'Suggested quantities (continued)' : 'Suggested quantities', S(8.5, true, BLUE));
+      print(page, R, y + 9, 'Optional alternatives, not included in Net Total', S(7.7, false, MUTED), 'right');
+      page.rule(L, y + 14, R, y + 14);
+      y += 25;
+    };
+    y += 4;
+    if (y + 25 + Math.min(wrap(options[0], BODY, style).length, 3) * optionLine > BOTTOM) continuation('options');
+    heading(false);
+    for (const value of options) {
+      const lines = wrap(value, BODY, style);
+      if (y + lines.length * optionLine > BOTTOM && lines.length * optionLine < BOTTOM - continuationBodyTop - 26) {
+        continuation('options'); heading(true);
+      }
+      for (const line of lines) {
+        if (y + 4 > BOTTOM) { continuation('options'); heading(true); }
+        page.text(L, y, line);
+        y += optionLine;
+      }
+      y += 1.5;
+    }
+  }
+
+  if (footerHeight && footerHeight <= 485) {
     y += 10;
     if (y + footerHeight + 25 > BOTTOM) continuation('summary');
     page.rect(L, y + 4, BODY, footerHeight - 8, QUOTE_CARD);
@@ -616,7 +642,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     const firstBaseline = y + (footerHeight - footerLines.length * 11) / 2 + 8.5;
     footerLines.forEach((line, i) => page.text(L + 12, firstBaseline + i * 11, line));
     y += footerHeight + 9;
-  } else {
+  } else if (footerHeight) {
     for (const line of footerLines) {
       if (y + 25 > BOTTOM) continuation('summary');
       page.rect(L, y, BODY, 12, QUOTE_CARD);
@@ -626,8 +652,10 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     y += 10;
   }
 
-  if (y + 14 > BOTTOM) continuation('summary');
-  print(page, R, y + 11, 'This is a computer-generated quotation.', S(7.55, true, BODY_TEXT), 'right');
+  // The approved policy teaser and computer-generated notice belong in the
+  // footer, not on a nearly empty extra page.
+  print(page, L, 795, POLICY_FOOTER, S(7.4, true, NAVY));
+  print(page, R, 795, 'This is a computer-generated quotation.', S(7.4, true, BODY_TEXT), 'right');
 
   // Policy is assembled from the approved module, without copying reference
   // business terms. Two continuous editorial columns and an approval-only

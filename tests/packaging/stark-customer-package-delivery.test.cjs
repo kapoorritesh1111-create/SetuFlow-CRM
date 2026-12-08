@@ -12,7 +12,7 @@ const issuedToken = 'starkq1_' + 'a'.repeat(43);
 const pdfBytes = Buffer.from('%PDF-1.4\nexact stored customer artifact\n%%EOF');
 const issued = {
   token: issuedToken, reviewUrl: `https://quote-preview.example/public/quote-review/${issuedToken}`,
-  bytes: Uint8Array.from(pdfBytes), issuanceId: 'issued-fixture', quoteVersionId: 'version-fixture',
+  bytes: Uint8Array.from(pdfBytes), issuanceId: '31ea71ba-57a0-466e-9fd5-de5f42513baa', quoteVersionId: 'version-fixture',
 };
 const scopedAdmin = { admin: 'mock' };
 const persisted = { quote: {
@@ -125,6 +125,7 @@ test('preparing a TEST package never marks a communication sent or calls the pro
   state.events = [];
   assert.deepEqual(await actions.preparePackagingQuoteCustomerShare(quoteInput), {
     ok: true, reviewUrl: issued.reviewUrl, testOnly: true,
+    pdfUrl: `/api/quotes/${quoteId}/pdf?issuance=${issued.issuanceId}&download=1`,
   });
   assert.deepEqual(state.events.map(([name]) => name), ['issue']);
   assert.equal(persisted.quote.status, 'draft');

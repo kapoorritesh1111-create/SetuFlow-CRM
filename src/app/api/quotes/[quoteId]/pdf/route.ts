@@ -711,7 +711,7 @@ async function buildStarkReferenceData(input: {
       legal.cin ? 'CIN: ' + legal.cin : '',
       [org.tax_id ? 'GSTIN: ' + org.tax_id : '', legal.pan ? 'PAN: ' + legal.pan : ''].filter(Boolean).join(' | '),
       strings(org.contact_email, org.contact_phone).join(' | ')),
-    creator, creatorImage, creatorAvatarIsIllustration: Boolean(!photo && creatorImage), billedTo: billing.length ? billing : strings(leadRow?.company_name, leadRow?.contact_name, leadRow?.email, leadRow?.phone),
+    creator, creatorImage, creatorAvatarIsIllustration: Boolean(!photo && creatorImage), billedTo: [...new Set(strings(leadRow?.company_name, ...billing, leadRow?.contact_name, leadRow?.email, leadRow?.phone))],
     shippedTo: shipping,
     shippingDetails: strings(settings.dispatch_lines, input.exportDestination ? 'Destination: ' + input.exportDestination : ''),
     rows: input.rows.map(row => ({
@@ -896,7 +896,7 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
     const reviewUrl=frozenRender?.reviewUrl ?? `${reviewOrigin}/quote-review/${encodeURIComponent(shareToken)}`;
     secureReviewUrl = reviewUrl;
     try{
-      reviewQrImage=parsePdfImage(await QRCode.toBuffer(reviewUrl,{type:'png',margin:1,width:256,errorCorrectionLevel:'M'}),'image/png');
+      reviewQrImage=parsePdfImage(await QRCode.toBuffer(reviewUrl,{type:'png',margin:referenceLayout ? 4 : 1,width:referenceLayout ? 512 : 256,errorCorrectionLevel:'M'}),'image/png');
     }catch{reviewQrImage=null;}
     if (frozenRender && !reviewQrImage) return NextResponse.json({error:'Unable to create the online quotation QR.'},{status:503});
   }

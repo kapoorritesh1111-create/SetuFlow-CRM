@@ -5,8 +5,10 @@ import { loadStarkQuoteIssueContext, issueStarkQuote, readStarkQuotePdf } from '
 
 const approvedPolicyRevision = 'stark-client-policy-2026-10-08-e6ade5a4';
 const packageOrigin = () => {
+  // Match the exact protected preview hostname used for approval testing.
+  // Its share-link session is hostname-scoped; do not embed a bypass in the QR.
   const preview = process.env.VERCEL_ENV === 'preview' &&
-    (process.env.VERCEL_BRANCH_URL || process.env.VERCEL_URL);
+    (process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL);
   const url = new URL(preview ? `https://${preview}` : process.env.NEXT_PUBLIC_APP_URL || 'https://setuflowcrm.com');
   if (url.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && url.hostname === 'localhost')) {
     throw new Error('A secure quotation review URL is required.');

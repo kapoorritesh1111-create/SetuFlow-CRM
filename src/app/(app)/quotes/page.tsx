@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { useStarkReference } from '@/lib/quotes/stark-reference-data';
 import Link from 'next/link';
 import { SupplierCostRequestsWorkspace } from '@/features/leads/components/supplier-cost-requests-workspace';
 import { MobileQuotesList } from '@/features/mobile/components/mobile-quotes-list';
@@ -491,7 +492,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
 
   const quotesResult = await db
     .from('quotes')
-    .select('id, lead_id, status, currency, notes, quote_number, created_at, updated_at, current_version_id, approval_required, approved_at, approved_by, notes_internal, archived_at, archive_reason, lifecycle_outcome, follow_up_at, last_customer_response_at')
+    .select('id, lead_id, status, currency, display_currency, notes, quote_number, created_at, updated_at, current_version_id, approval_required, approved_at, approved_by, notes_internal, archived_at, archive_reason, lifecycle_outcome, follow_up_at, last_customer_response_at')
     .eq('organization_id', organizationId)
     .order('updated_at', { ascending: false })
     .limit(500);
@@ -563,6 +564,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
 
   const baseViewModelInput = {
     quotes,
+    organizationId,
     leads: Array.isArray(leadsResult.data) ? leadsResult.data : [],
     versions: Array.isArray(versionsResult.data) ? versionsResult.data : [],
     negotiations: Array.isArray(negotiationsResult.data) ? negotiationsResult.data : [],
@@ -944,7 +946,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
                       <Link href={selectedSendHref} style={secondaryLink('#334155','#dbe4ef')}>Open send / response workflow</Link>
                     </>
                   )}
-                  <Link href={`/api/quotes/${selected.id}/pdf`} target="_blank" style={secondaryLink('#334155','#dbe4ef')}>Customer PDF</Link>
+                  <Link href={`/api/quotes/${selected.id}/pdf`} target="_blank" style={secondaryLink('#334155','#dbe4ef')}>{useStarkReference(organizationId, selected.status) ? 'Preview PDF' : 'Customer PDF'}</Link>
                   <Link href={buildLeadQuoteHref(selected.leadId,selected.id,selectedMode,{handoff:'quote-revise'})} style={secondaryLink('#334155','#dbe4ef')}>Edit / revise quote</Link>
                   <DiscussionButton entityType="quote" entityId={selected.id} organizationId={organizationId} currentUserId={workspace?.user?.id ?? ''} currentUserName={workspace?.profile?.full_name ?? workspace?.user?.email ?? 'User'} title={`Quote ${selected.quoteNumber ?? selected.id.slice(0,8)} discussion`} autoEnrollUsers={[workspace?.user?.id ?? ''].filter(Boolean)} />
                 </div>

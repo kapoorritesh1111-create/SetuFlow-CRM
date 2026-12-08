@@ -13,7 +13,7 @@ import { isPackagingOrganization } from '@/lib/verticals/capability';
 const RESEND_API = 'https://api.resend.com/emails';
 
 type ShareError = { ok: false; error: string };
-type ShareResult = ShareError | { ok: true; reviewUrl: string; sentAt?: string; testOnly?: boolean };
+type ShareResult = ShareError | { ok: true; reviewUrl: string; pdfUrl?: string; sentAt?: string; testOnly?: boolean };
 type PackageEmailResult = ShareError | { ok: true; email: string; reviewUrl: string; sentAt: string; warning?: string | null };
 type ProviderResult = ShareError | { ok: true; id: string | null };
 
@@ -190,7 +190,10 @@ export async function preparePackagingQuoteCustomerShare(input: { leadId: string
         admin: createAdminSupabaseClient(), organizationId, quoteId: quote.id, leadId: input.leadId, actorId: userId,
       });
       // Issuance does not mark the quote or a timeline communication as sent.
-      return { ok: true, reviewUrl: issued.reviewUrl, testOnly: isStarkCommercialPreview() };
+      return {
+        ok: true, reviewUrl: issued.reviewUrl, testOnly: isStarkCommercialPreview(),
+        pdfUrl: `/api/quotes/${encodeURIComponent(quote.id)}/pdf?issuance=${encodeURIComponent(issued.issuanceId)}&download=1`,
+      };
     }
 
     const {data:versionLines,error:lineError}=await supabase.from('quote_version_line_items')

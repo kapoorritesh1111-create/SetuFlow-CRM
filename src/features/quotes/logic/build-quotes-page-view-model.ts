@@ -2,6 +2,8 @@ import type { QuoteHistoryItem, QuoteWorkspaceListItem, QuotesWorkspaceViewModel
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
 import { buildApprovalSendHref, buildLeadQuoteHref, buildLeadWorkflowHref, buildOrdersHref } from '@/lib/workflow/handoffs';
 import { getQuoteFxLockFromNotes } from '@/lib/quote-fx';
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
+import { summarizeStarkQuotePreview } from '@/lib/quotes/stark-reference-data';
 
 type LeadRow = { id: string; company_name: string | null; contact_name: string | null; lead_type?: 'buyer' | 'supplier' | null };
 type QuoteRow = {
@@ -9,6 +11,7 @@ type QuoteRow = {
   lead_id: string;
   status: string | null;
   currency: string | null;
+  display_currency?: string | null;
   notes: string | null;
   quote_number: string | null;
   created_at: string;
@@ -136,7 +139,7 @@ function getNextStep({ status, hasAcceptedContract, leadId, quoteId, leadType }:
   return { label: 'Continue quote build', detail: 'Finish pricing, terms, and readiness before approval or sending.', href: buildLeadQuoteHref(leadId, quoteId, mode, { handoff: 'quote-build' }), tone: 'quote' as const };
 }
 
-export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations, communications, contracts, lineItems = [], products = [], selectedQuoteId }: {
+export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations, communications, contracts, lineItems = [], products = [], selectedQuoteId, organizationId }: {
   quotes: QuoteRow[];
   leads: LeadRow[];
   versions: QuoteVersionRow[];
@@ -146,6 +149,7 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
   lineItems?: QuoteLineItemRow[];
   products?: ProductRow[];
   selectedQuoteId: string | null;
+  organizationId?: string;
 }): QuotesWorkspaceViewModel {
   const leadMap = new Map(leads.map((lead) => [lead.id, lead]));
   const productMap = new Map(products.map((product) => [product.id, product]));
@@ -204,7 +208,16 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
         notes: line.notes,
       };
     });
-    const subtotal = quoteLines.reduce((sum, line) => sum + line.quantity * (line.unitPrice ?? 0), 0);
+    const savedLines = lineItemsByQuote.get(quote.id) ?? [];
+    const starkCurrency = quote.display_currency ?? quote.currency ?? 'INR';
+    const governedSubtotal = organizationId === STARK_PACKMATE_ID && !hasAcceptedContract &&
+      !['sent', 'accepted', 'rejected', 'expired', 'converted'].includes(rawStatus) &&
+      savedLines.every(line => line.quantity != null && line.unit_price != null)
+      ? summarizeStarkQuotePreview(starkCurrency, savedLines.map(line => ({
+          quantity: line.quantity ?? 0, unit_price: line.unit_price, currency: line.currency,
+        })), [], 0)?.subtotal
+      : undefined;
+    const subtotal = governedSubtotal ?? quoteLines.reduce((sum, line) => sum + line.quantity * (line.unitPrice ?? 0), 0);
 
     return {
       id: quote.id,
@@ -213,7 +226,7 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
       leadType,
       contactName: lead?.contact_name ?? null,
       status,
-      currency: quote.currency,
+      currency: governedSubtotal == null ? quote.currency : starkCurrency,
       quoteNumber: quote.quote_number,
       notes: quote.notes,
       createdAt: quote.created_at,

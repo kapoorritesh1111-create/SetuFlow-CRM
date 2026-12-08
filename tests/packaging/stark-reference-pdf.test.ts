@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import QRCode from 'qrcode';
+import { buildQuotesPageViewModel } from '../../src/features/quotes/logic/build-quotes-page-view-model';
 import { parsePdfImage } from '../../src/lib/pdf/organization-logo';
 import { renderStarkReferencePdf, type StarkReferencePdfData } from '../../src/lib/quotes/stark-packmate-reference-pdf';
 import { starkAmountInWords, summarizeStarkQuote, summarizeStarkQuotePreview, useStarkReference } from '../../src/lib/quotes/stark-reference-data';
@@ -131,4 +132,31 @@ test('long quotes keep artwork on page one, repeat table headings, and place QR 
   if (qrPage === lastItemPage) assert.ok(pages[qrPage].indexOf('/OnlineQuoteQR Do') > pages[qrPage].indexOf('(TEST product 16)'));
   assert.ok(pages.some((p,i) => i >= lastItemPage && p.includes('Net Total')));
   assert.match(pages[0], /Printed Packaging for Modern Brands/);
+});
+
+test('Stark staff Quotes list rounds saved draft lines exactly like the customer PDF', async () => {
+  const quote = { id: 'q', lead_id: 'l', status: 'in_review', currency: 'INR', notes: null, quote_number: 'TEST',
+    created_at: '2026-12-08', updated_at: '2026-12-08', current_version_id: null };
+  const lineItems = [17.49755889, 23.46084055, 28.5298181].map((unit_price, index) => ({
+    id: String(index), quote_id: 'q', product_id: null, quantity: 5000, unit_price, currency: 'INR',
+    catalog_price_amount: null, catalog_price_currency: null, is_price_overridden: false, override_reason: null, notes: null,
+  }));
+  const input = { quotes:[quote], leads:[], versions:[], negotiations:[], communications:[], contracts:[], lineItems, selectedQuoteId:'q' };
+  assert.equal(buildQuotesPageViewModel({ ...input, organizationId:STARK_PACKMATE_ID }).items[0].subtotal, 347441.08);
+  assert.equal(buildQuotesPageViewModel({ ...input, organizationId:'other-workspace' }).items[0].subtotal.toFixed(2), '347441.09');
+});
+
+test('short quotes keep selected items, QR, net and saved quantity options on page one', async () => {
+  const reviewUrl = 'https://example.invalid/public/quote-review/TEST-THREE-ITEMS';
+  const onlineQuoteQrImage = parsePdfImage(await QRCode.toBuffer(reviewUrl, { margin: 4, width: 512 }), 'image/png');
+  const rows = Array.from({length:3}, (_,i) => ({...row, product:'TEST Stand Up Pouches', size:'185 × 270 mm with bottom gusset', itemCode:'TEST-PACKAGE-'+i}));
+  const alternatives = rows.map((_, i) => `Item ${i+1}: 10,000 pcs @ INR 16.39/pc · INR 163,915.43 order (6.3% lower/pc) | 20,000 pcs @ INR 16.12/pc · INR 322,377.20 order (7.9% lower/pc) | 30,000 pcs @ INR 15.65/pc · INR 469,475.55 order (10.6% lower/pc)`);
+  const pages = quotePageStreams(renderStarkReferencePdf({ ...base, seller:['Stark Packmate','TEST Address','New Delhi','GSTIN example','TEST Phone'], rows, alternatives, onlineQuoteQrImage, reviewUrl }).toString('latin1'));
+  assert.equal(pages.length,3);
+  assert.match(pages[0], /\/OnlineQuoteQR Do/);
+  assert.ok(pages[0].indexOf('TEST-PACKAGE-2') < pages[0].indexOf('Net Total'));
+  assert.ok(pages[0].indexOf('Net Total') < pages[0].indexOf('Suggested quantities'));
+  assert.match(pages[0], /Optional alternatives, not included in Net Total/);
+  assert.match(pages[0], /Item 3:/);
+  assert.doesNotMatch(pages[0], /Shipped to:|Shipping Details:/);
 });

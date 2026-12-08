@@ -26,7 +26,7 @@ export default function PackagingQuoteShareControls({
   }
 
   async function ensureLink(){
-    if(!versionBound&&url)return {reviewUrl:url,testOnly:false};
+    if(!versionBound&&url)return {reviewUrl:url,testOnly:false,pdfUrl:undefined};
     // The active editor can change between clicks; always resolve Stark links
     // against the current package instead of forwarding a cached legacy URL.
     if(versionBound)setUrl('');
@@ -36,7 +36,7 @@ export default function PackagingQuoteShareControls({
       return null;
     }
     setUrl(response.reviewUrl);
-    return {reviewUrl:response.reviewUrl,testOnly:response.testOnly===true};
+    return {reviewUrl:response.reviewUrl,testOnly:response.testOnly===true,pdfUrl:response.pdfUrl};
   }
 
   function copy(){
@@ -45,6 +45,20 @@ export default function PackagingQuoteShareControls({
       if(!share)return;
       try{await navigator.clipboard.writeText(share.reviewUrl);setNotice('Customer link copied.');}
       catch{setNotice('Select and copy the customer link below.');}
+    });
+  }
+
+  function downloadPdf(){
+    void run(async()=>{
+      const share=await ensureLink();
+      if(!share)return;
+      if(!share.pdfUrl){setError('The approved PDF is not available.');return;}
+      const anchor=document.createElement('a');
+      anchor.href=share.pdfUrl;
+      anchor.download='';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
     });
   }
 
@@ -96,6 +110,7 @@ export default function PackagingQuoteShareControls({
       <button type="button" disabled={pending} onClick={()=>openShare('review')} className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-black text-white disabled:opacity-50">{pending&&!url?'Preparing…':'Open Customer View'}</button>
       <button type="button" disabled={pending} onClick={copy} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-black text-slate-700 disabled:opacity-50">Copy Link</button>
       <button type="button" disabled={pending} onClick={()=>openShare('whatsapp')} className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-black text-emerald-800 disabled:opacity-50">WhatsApp</button>
+      {versionBound?<button type="button" disabled={pending} onClick={downloadPdf} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:opacity-50">Download approved PDF with QR</button>:null}
       {email?<button type="button" disabled={pending} onClick={emailFromSetu} className="rounded-xl border border-blue-300 bg-blue-50 px-4 py-2.5 text-sm font-black text-blue-700 disabled:opacity-50">Email from Setu</button>:null}
     </div>
     {url?<a href={url} target="_blank" rel="noopener noreferrer" className="mt-3 block break-all rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-500 underline">{url}</a>:null}

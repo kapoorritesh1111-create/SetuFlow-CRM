@@ -36,7 +36,7 @@ const source = {
   version:{id:versionId,valid_until:'2099-12-31',created_at:'2026-12-07T08:00:00Z',customer_message:'Payment terms: Net 15'},
   lines:[{id:'5a0524e7-4787-47ca-9df9-491d782f5176',quantity:3000,unit_price:15,currency:'INR',line_type:'packaging',calculation_version:5,packaging_family_id:familyId,
     input_snapshot_json:{hsn_code:'39239999',calculation_engine_key:'sup_formula_v5',input:{width_mm:160,height_mm:240,sku_count:6,quantity_per_sku:500}},
-    pricing_breakdown_json:{construction:{name:'TEST Construction',structure_label:process.env.S52_STARK_TEST_AUTO_HSN?'60 LDPE':'18 BOPP / 12 PET / 60 PE',finish_type:'matte'},selling_price:{gst:8100}}},
+    pricing_breakdown_json:{construction:{name:'TEST Construction',structure_label:process.env.S52_STARK_TEST_AUTO_HSN?'60 LDPE':'18 BOPP / 12 PET / 60 PE',finish_type:'matte'},selling_price:{gst:8100},suggested_quantities:[{quantity:6000,unit_price:14,product_total:84000},{quantity:9000,unit_price:13,product_total:117000}]}},
     {id:'d5000ea7-b71e-4d87-b192-467f427c162b',quantity:2000,unit_price:18.5,currency:'INR',line_type:'packaging',calculation_version:5,
       input_snapshot_json:{calculation_engine_key:'frame_formula_v5',product_name:'TEST Centre Seal Roll',
         input:{width_mm:300,height_mm:200,supply_form:'centre_seal_roll'}},
@@ -137,6 +137,12 @@ const client = {
   assert.equal(pdf.includes('(39219099) Tj'),true);
   assert.match(pdf,/Client Order, Delivery & Rejection Policy follows/);
   assert.match(pdf,/Scan or tap to review and approve/);
+  assert.match(pdf,/TEST Buyer/,'The buyer name survives a saved billing address');
+  assert.match(pdf,/TEST Bill Road/);
+  assert.match(pdf,/TEST Ship Road/);
+  assert.match(pdf,/6,000 pcs/);
+  assert.match(pdf,/9,000 pcs/);
+  assert.ok(pdf.indexOf('Net Total') < pdf.indexOf('Suggested quantities'));
   assert.doesNotMatch(pdf,/\(Illustration\) Tj/);
   assert.match(pdf,/Printed Packaging for Modern Brands/);
   assert.equal((pdf.match(/\/OnlineQuoteQR Do/g)??[]).length, 1);

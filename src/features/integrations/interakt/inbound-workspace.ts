@@ -40,8 +40,8 @@ function clean(value: unknown) { return String(value ?? '').trim(); }
 function safeSearch(value: unknown) { return clean(value).replace(/[,%()]/g, ' ').replace(/\s+/g, ' ').slice(0, 80); }
 function providerLabel(value: unknown) { return clean(value).toLowerCase() === 'indiamart' ? 'IndiaMART' : 'Interakt'; }
 
-async function requireStark(): Promise<StarkWorkspace> {
-  const workspace = await requireWorkspace();
+async function requireStark(verifiedWorkspace?: WorkspaceAccess): Promise<StarkWorkspace> {
+  const workspace = verifiedWorkspace ?? await requireWorkspace();
   const organization = workspace.organization;
   const user = workspace.user;
   const isStark = organization?.id === STARK_PACKMATE_ORG_ID || String(organization?.slug ?? '').toLowerCase() === STARK_PACKMATE_SLUG;
@@ -184,8 +184,10 @@ export async function readInboundActionCounts() {
   return { ...summary, workload };
 }
 
-export async function readInboundWorkCounts() {
-  const workspace = await requireStark();
+export async function readInboundWorkCounts(verifiedWorkspace?: WorkspaceAccess) {
+  // A route that already authenticated this request can reuse that server-only
+  // resolution rather than serially repeating auth, membership and role reads.
+  const workspace = await requireStark(verifiedWorkspace);
   const payload = await readInboundRpcCached('stark_inbound_workspace_page',
     workspace.organization.id, inboundAssignmentScope(workspace), null, 'all', 'all', 'all', 'all', null, 'recent', 1, 0);
   return {

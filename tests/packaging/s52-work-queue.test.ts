@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 import { inboundWorkStatus, starkCrmFollowUpQuery, starkMeetingQuery, starkWorkBounds } from '../../src/features/sales-meetings/stark-work-queue';
+import { loadStarkWorkQueueCounts } from '../../src/features/sales-meetings/stark-work-queue-counts';
 
 const orgId = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const userId = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
@@ -121,4 +122,63 @@ test('fictional meeting counts and rows agree for distinct owners, cancelled sta
     assert.equal(badge.count, expected.length);
     assert.deepEqual(list.data.map((row: { id: string }) => row.id), expected);
   }
+});
+
+const allCounts = { followUpsToday: 0, overdue: 3, meetingsToday: 1, upcomingMeetings: 2 };
+const noRetryWait = async () => {};
+
+test('work-queue counts recover after a transient 503 and preserve an exact zero', async () => {
+  const calls: string[] = [];
+  const result = await loadStarkWorkQueueCounts('inbound', new AbortController().signal, async (input, options) => {
+    calls.push(String(input));
+    assert.equal(options?.cache, 'no-store');
+    assert.equal(options?.credentials, 'same-origin');
+    return calls.length === 1 ? new Response(null, { status: 503 }) : Response.json(allCounts);
+  }, noRetryWait);
+  assert.deepEqual(calls, ['/api/stark/work-queue-summary?surface=inbound', '/api/stark/work-queue-summary?surface=inbound']);
+  assert.deepEqual(result, { state: 'loaded', counts: allCounts });
+});
+
+test('one valid count remains visible if unavailable siblings cannot be confirmed', async () => {
+  let calls = 0;
+  const result = await loadStarkWorkQueueCounts('leads', new AbortController().signal, async () => {
+    return ++calls === 1
+      ? Response.json({ followUpsToday: 0, overdue: '3', meetingsToday: -1, upcomingMeetings: 1.5 })
+      : new Response(null, { status: 504 });
+  }, noRetryWait);
+  assert.equal(calls, 2);
+  assert.deepEqual(result, { state: 'loaded', counts: { followUpsToday: 0, overdue: null, meetingsToday: null, upcomingMeetings: null } });
+});
+
+test('retry discards previously verified counts immediately if the next request loses access', async () => {
+  for (const status of [401, 403]) {
+    let calls = 0;
+    const result = await loadStarkWorkQueueCounts('leads', new AbortController().signal, async () => {
+      return ++calls === 1 ? Response.json({ meetingsToday: 6 }) : new Response(null, { status });
+    }, noRetryWait);
+    assert.equal(calls, 2);
+    assert.deepEqual(result, { state: 'forbidden' });
+  }
+});
+
+test('network errors retry once, permanent access denials do not, and abort prevents the second read', async () => {
+  let calls = 0;
+  const controller = new AbortController();
+  assert.deepEqual(await loadStarkWorkQueueCounts('leads', controller.signal, async () => {
+    calls++;
+    throw new TypeError('network unavailable');
+  }, noRetryWait), { state: 'unavailable' });
+  assert.equal(calls, 2);
+  calls = 0;
+  assert.deepEqual(await loadStarkWorkQueueCounts('leads', controller.signal, async () => {
+    calls++;
+    return new Response(null, { status: 403 });
+  }, noRetryWait), { state: 'forbidden' });
+  assert.equal(calls, 1);
+  calls = 0;
+  await loadStarkWorkQueueCounts('leads', controller.signal, async () => {
+    calls++;
+    return new Response(null, { status: 503 });
+  }, async () => { controller.abort(); });
+  assert.equal(calls, 1);
 });
