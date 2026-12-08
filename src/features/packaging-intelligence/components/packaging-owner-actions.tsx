@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { cache } from 'react';
 import { ChartColumn, GitBranch } from 'lucide-react';
 import { workspacePanelClass } from '@/components/ui/workspace-surfaces';
 import { readInboundActionCounts } from '@/features/integrations/interakt/inbound-workspace';
@@ -10,7 +9,7 @@ import type { loadPackagingReport } from '@/lib/reporting/packaging-kpi-source';
 type Report = NonNullable<Awaited<ReturnType<typeof loadPackagingReport>>>;
 const number = new Intl.NumberFormat('en-IN');
 const count = (value?: number | null) => typeof value === 'number' ? number.format(value) : 'Unavailable';
-const inboundActionCounts = cache(() => readInboundActionCounts().catch(() => null));
+const inboundActionCounts = () => readInboundActionCounts().catch(() => null);
 
 export async function PackagingOwnerDailyReview({
   report, periodLabel, reportParams, compact,

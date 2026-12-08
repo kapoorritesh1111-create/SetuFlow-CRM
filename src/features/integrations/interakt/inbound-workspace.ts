@@ -1,4 +1,5 @@
 import { unstable_cache } from 'next/cache';
+import * as React from 'react';
 import { inboundWorkCacheTag } from './inbound-work-cache';
 
 import { assessInteraktContact } from '@/features/integrations/interakt/qualification';
@@ -179,7 +180,9 @@ function nonnegativeCount(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-export async function readInboundActionCounts() {
+// Report data and multiple Owner widgets share this request-scoped
+// lookup; the persistent RPC cache still keys on the authorized tenant and role scope.
+async function loadScopedInboundActionCounts() {
   const workspace = await requireStark();
   const payload = await readInboundSummaryCached('stark_inbound_workspace_action_page',
     workspace.organization.id, inboundAssignmentScope(workspace), null, 'all', 'all', 'all', 'all', null, 'recent', 1, 0, null, true);
@@ -193,6 +196,11 @@ export async function readInboundActionCounts() {
   const workload = rows?.reduce((sum, row) => sum + row.assigned, 0) === summary.total ? rows : null;
   return { ...summary, workload, overdue: nonnegativeCount(payload.stats?.overdue) };
 }
+
+// Non-RSC consumers (for example isolated handlers) can use the same authorized
+// reader without requiring the React server renderer's request-local cache.
+export const readInboundActionCounts = typeof React.cache === 'function'
+  ? React.cache(loadScopedInboundActionCounts) : loadScopedInboundActionCounts;
 
 export async function readInboundWorkCounts(verifiedWorkspace?: WorkspaceAccess) {
   // A route that already authenticated this request can reuse that server-only
