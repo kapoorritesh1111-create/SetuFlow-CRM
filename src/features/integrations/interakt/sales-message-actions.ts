@@ -158,8 +158,8 @@ async function loadInboundRow(db: any, organizationId: string, rowId: string) {
 }
 
 async function loadLeadInboundRow(db: any, organizationId: string, leadId: string) {
-  const { data: row, error } = await db.from('lead_intake_staging').select('*').eq('organization_id', organizationId).in('source_provider', SUPPORTED_INBOUND_PROVIDERS).eq('qualified_lead_id', leadId).order('last_inbound_at', { ascending: false }).limit(1).maybeSingle();
-  if (error || !row?.id) throw new Error('This lead does not have a linked inbound conversation.');
+  const { data: row, error } = await db.from('lead_intake_staging').select('*').eq('organization_id', organizationId).eq('source_provider', 'interakt').eq('qualified_lead_id', leadId).order('last_inbound_at', { ascending: false }).order('id', { ascending: true }).limit(1).maybeSingle();
+  if (error || !row?.id) throw new Error('This lead does not have a linked WhatsApp conversation.');
   return row;
 }
 

@@ -26,9 +26,102 @@ async function recoverIncompleteMeeting(db:any,eventId:string,userId:string){
   },{status:409});
 }
 async function oversightEmail(event:any,creatorName:string){const apiKey=text(process.env.RESEND_API_KEY),from=text(process.env.RESEND_FROM_EMAIL||process.env.SETU_NOTIFICATION_FROM_EMAIL);if(!apiKey||!from)return false;const when=new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}).format(new Date(event.starts_at));const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify({from,to:[SURBHI_EMAIL],subject:'Customer meeting scheduled: '+(event.meeting_metadata?.company_name||event.title),html:'<div style="font-family:Arial,sans-serif;max-width:620px"><h2>Customer meeting scheduled</h2><p><strong>'+(event.meeting_metadata?.company_name||event.title)+'</strong></p><p>'+when+' IST</p><p>'+(event.location||'Location to be confirmed')+'</p><p>Purpose: '+(event.meeting_metadata?.purpose||'Customer relationship meeting')+'</p><p>Scheduled by '+creatorName+'</p></div>'}),signal:AbortSignal.timeout(15000)});return response.ok;}
-async function authorized(db:any,workspace:any,user:any,kind:string,id:string){const manager=workspace.currentRoles.some((role:string)=>['owner','admin','manager'].includes(role));if(kind==='lead'){const {data}=await db.from('leads').select('owner_user_id,created_by').eq('organization_id',STARK).eq('id',id).maybeSingle();return !!data&&(manager||data.owner_user_id===user.id||data.created_by===user.id);}const {data}=await db.from('lead_intake_staging').select('setu_assigned_user_id').eq('organization_id',STARK).eq('id',id).maybeSingle();return !!data&&(manager||data.setu_assigned_user_id===user.id);}
+const canManageMeetings = (workspace: any) => workspace.currentRoles.some(
+  (role: string) => ['owner','admin','manager'].includes(role),
+);
+async function meetingAccess(db: any, workspace: any, user: any, kind: string, id: string) {
+  const manager = canManageMeetings(workspace);
+  if (kind === 'lead') {
+    const {data} = await db.from('leads').select('owner_user_id,created_by,coordinator_user_id')
+      .eq('organization_id', STARK).eq('id', id).maybeSingle();
+    return {
+      allowed: !!data && (manager || data.owner_user_id === user.id || data.created_by === user.id),
+      // Creating a CRM lead does not itself grant access to newly linked inbound history.
+      canReadHandoff: !!data && (manager || data.owner_user_id === user.id || data.coordinator_user_id === user.id),
+    };
+  }
+  const {data} = await db.from('lead_intake_staging').select('setu_assigned_user_id')
+    .eq('organization_id', STARK).eq('id', id).maybeSingle();
+  return {allowed: !!data && (manager || data.setu_assigned_user_id === user.id), canReadHandoff: false};
+}
+async function authorized(db: any, workspace: any, user: any, kind: string, id: string) {
+  return (await meetingAccess(db, workspace, user, kind, id)).allowed;
+}
+
+const MEETING_READ_PAGE = 100;
+async function readMeetingRows<T>(makeQuery: () => any): Promise<T[]> {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += MEETING_READ_PAGE) {
+    const {data, error} = await makeQuery().order('id').range(offset, offset + MEETING_READ_PAGE - 1);
+    if (error) throw new Error('Unable to load linked meetings.');
+    const page: T[] = data ?? [];
+    rows.push(...page);
+    if (page.length < MEETING_READ_PAGE) return rows;
+  }
+}
+
+async function linkedInboundMeetingSources(db: any, leadId: string) {
+  // Calendar links use the intake staging ID, not a historical inquiry ID.
+  const intakes = await readMeetingRows<{id: string}>(() => db.from('lead_intake_staging').select('id')
+    .eq('organization_id', STARK).eq('qualified_lead_id', leadId));
+  const sources = new Map<string, Set<string>>();
+  for (let i = 0; i < intakes.length; i += MEETING_READ_PAGE) {
+    const ids = intakes.slice(i, i + MEETING_READ_PAGE).map(row => row.id);
+    const links = await readMeetingRows<{event_id: string; entity_id: string}>(() => db.from('calendar_event_links')
+      .select('event_id,entity_id').eq('organization_id', STARK).eq('entity_type', 'inbound_lead').in('entity_id', ids));
+    for (const link of links) {
+      const eventSources = sources.get(link.event_id) ?? new Set<string>();
+      eventSources.add(link.entity_id);
+      sources.set(link.event_id, eventSources);
+    }
+  }
+  return sources;
+}
+
+async function isLinkedInboundMeeting(db: any, leadId: string, eventId: string, intakeId: string) {
+  if (!intakeId) return false;
+  const {data: intake, error: intakeError} = await db.from('lead_intake_staging').select('id')
+    .eq('organization_id', STARK).eq('id', intakeId).eq('qualified_lead_id', leadId).maybeSingle();
+  if (intakeError) throw new Error('Unable to verify the meeting link.');
+  if (!intake) return false;
+  const {data: link, error: linkError} = await db.from('calendar_event_links').select('id')
+    .eq('organization_id', STARK).eq('event_id', eventId).eq('entity_type', 'inbound_lead').eq('entity_id', intakeId).maybeSingle();
+  if (linkError) throw new Error('Unable to verify the meeting link.');
+  return !!link;
+}
 async function activity(db:any,entityType:string,entityId:string,userId:string,kind:string,message:string){const now=new Date().toISOString();if(entityType==='lead'){const {error}=await db.from('lead_activities').insert({organization_id:STARK,lead_id:entityId,actor_user_id:userId,kind,message,occurred_at:now});if(error)throw new Error('Meeting activity was not saved.');}else{const {data:intake}=await db.from('lead_intake_staging').select('source_provider').eq('organization_id',STARK).eq('id',entityId).maybeSingle();const {error}=await db.from('lead_intake_messages').insert({organization_id:STARK,intake_id:entityId,provider:intake?.source_provider||'interakt',external_message_id:'setu-meeting:'+crypto.randomUUID(),event_type:kind,direction:'system',actor_type:'agent',actor_name:'Setu Flow',message_type:'Meeting',message_text:message,message_payload:{actor_user_id:userId},sent_at:now,status:'logged',updated_at:now});if(error)throw new Error('Meeting activity was not saved.');}}
-export async function GET(req:NextRequest){try{const {db,workspace,user}=await context(),entityType=text(req.nextUrl.searchParams.get('entityType')),entityId=text(req.nextUrl.searchParams.get('entityId'));if(!['lead','inbound_lead'].includes(entityType)||!entityId)return NextResponse.json({error:'Meeting context required.'},{status:400});if(!await authorized(db,workspace,user,entityType,entityId))return NextResponse.json({error:'Meeting not found.'},{status:404});const {data:links}=await db.from('calendar_event_links').select('event_id').eq('organization_id',STARK).eq('entity_type',entityType).eq('entity_id',entityId).limit(50);const ids=(links??[]).map((x:any)=>x.event_id);if(!ids.length)return NextResponse.json({meetings:[]});const {data,error}=await db.from('calendar_events').select('id,title,starts_at,ends_at,location,meeting_metadata,status').eq('organization_id',STARK).in('id',ids).order('starts_at',{ascending:false});if(error)throw error;return NextResponse.json({meetings:data??[]});}catch(error){return NextResponse.json({error:error instanceof Error?error.message:'Unable to load meetings.'},{status:500});}}
+export async function GET(req: NextRequest) {
+  try {
+    const {db, workspace, user} = await context();
+    const entityType = text(req.nextUrl.searchParams.get('entityType'));
+    const entityId = text(req.nextUrl.searchParams.get('entityId'));
+    if (!['lead','inbound_lead'].includes(entityType) || !entityId) return NextResponse.json({error:'Meeting context required.'},{status:400});
+    const access = await meetingAccess(db, workspace, user, entityType, entityId);
+    if (!access.allowed) return NextResponse.json({error:'Meeting not found.'},{status:404});
+    const {data: links, error: linksError} = await db.from('calendar_event_links').select('event_id')
+      .eq('organization_id', STARK).eq('entity_type', entityType).eq('entity_id', entityId).limit(50);
+    if (linksError) throw new Error('Unable to load meetings.');
+    const directIds = new Set<string>((links ?? []).map((link: {event_id: string}) => link.event_id));
+    const handoffSources = entityType === 'lead' && access.canReadHandoff
+      ? await linkedInboundMeetingSources(db, entityId) : new Map<string, Set<string>>();
+    const ids = [...new Set([...directIds, ...handoffSources.keys()])];
+    const meetings: any[] = [];
+    for (let i = 0; i < ids.length; i += MEETING_READ_PAGE) {
+      const {data,error} = await db.from('calendar_events').select('id,title,starts_at,ends_at,location,meeting_metadata,status')
+        .eq('organization_id', STARK).in('id', ids.slice(i, i + MEETING_READ_PAGE));
+      if (error) throw new Error('Unable to load meetings.');
+      for (const event of data ?? []) {
+        const meta = event.meeting_metadata;
+        if (directIds.has(event.id) || (meta?.sales_meeting === true && meta.entity_type === 'inbound_lead'
+          && handoffSources.get(event.id)?.has(text(meta.entity_id)))) meetings.push(event);
+      }
+    }
+    meetings.sort((a,b) => String(b.starts_at).localeCompare(String(a.starts_at)) || String(a.id).localeCompare(String(b.id)));
+    return NextResponse.json({meetings});
+  } catch(error) {
+    return NextResponse.json({error:error instanceof Error?error.message:'Unable to load meetings.'},{status:500});
+  }
+}
 export async function POST(req:NextRequest){try{const {workspace,db,user}=await context(),body=await req.json().catch(()=>({}));const entityType=text(body.entityType),entityId=text(body.entityId);if(!['lead','inbound_lead'].includes(entityType)||!entityId)return NextResponse.json({error:'Meeting context required.'},{status:400});if(!await authorized(db,workspace,user,entityType,entityId))return NextResponse.json({error:'Lead not available.'},{status:403});
 const inquiry = entityType === 'inbound_lead'
   ? await db.from('lead_intake_staging').select('external_contact_id,company_name,contact_name,person_name,email,full_phone_number').eq('organization_id',STARK).eq('id',entityId).maybeSingle()
@@ -67,13 +160,19 @@ export async function PATCH(req:NextRequest){
     const action=text(body.action)|| (text(body.outcome)==='no_show'?'no_show':'completed');
     if(!eventId||!entityId||!['lead','inbound_lead'].includes(entityType))return NextResponse.json({error:'Meeting context required.'},{status:400});
     if(!['completed','no_show','cancelled','rescheduled'].includes(action))return NextResponse.json({error:'Invalid meeting action.'},{status:400});
-    if(!await authorized(db,workspace,user,entityType,entityId))return NextResponse.json({error:'Meeting not found.'},{status:404});const {data:event,error:loadError}=await db.from('calendar_events').select('id,owner_user_id,starts_at,ends_at,meeting_metadata,title').eq('organization_id',STARK).eq('id',eventId).maybeSingle();
+    const access = await meetingAccess(db, workspace, user, entityType, entityId);
+    if (!access.allowed) return NextResponse.json({error:'Meeting not found.'},{status:404});
+    const {data:event,error:loadError}=await db.from('calendar_events').select('id,owner_user_id,starts_at,ends_at,meeting_metadata,title').eq('organization_id',STARK).eq('id',eventId).maybeSingle();
     if(loadError)throw loadError;
-    if(!event||event.meeting_metadata?.sales_meeting!==true||event.meeting_metadata?.entity_id!==entityId||event.meeting_metadata?.entity_type!==entityType)return NextResponse.json({error:'Meeting not found.'},{status:404});
-    const isTest = event.meeting_metadata.stark_test_notification === true;
+    if(event?.meeting_metadata?.sales_meeting!==true)return NextResponse.json({error:'Meeting not found.'},{status:404});
+    const source = event.meeting_metadata;
+    const direct = source.entity_id === entityId && source.entity_type === entityType;
+    const inherited = !direct && entityType === 'lead' && access.canReadHandoff && source.entity_type === 'inbound_lead'
+      && await isLinkedInboundMeeting(db, entityId, eventId, text(source.entity_id));
+    if (!direct && !inherited) return NextResponse.json({error:'Meeting not found.'},{status:404});
+    const isTest = source.stark_test_notification === true;
     if (isTest && process.env.VERCEL_ENV !== 'preview') return NextResponse.json({error:'Update test meetings from the protected preview only.'},{status:403});
-    const manager=workspace.currentRoles.some(role=>['owner','admin','manager'].includes(String(role)));
-    if(!manager&&event.owner_user_id!==user.id)return NextResponse.json({error:'You cannot change this meeting.'},{status:403});
+    if(!canManageMeetings(workspace)&&event.owner_user_id!==user.id)return NextResponse.json({error:'You cannot change this meeting.'},{status:403});
     const previous=text(event.meeting_metadata.meeting_status)||'scheduled';
     if(previous!=='scheduled')return NextResponse.json({error:'This meeting has already been closed.'},{status:409});
     const note=text(body.note).slice(0,2000),outcome=text(body.outcome)||'neutral',now=new Date().toISOString();

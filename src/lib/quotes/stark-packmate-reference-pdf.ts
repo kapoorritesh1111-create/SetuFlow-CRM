@@ -53,12 +53,13 @@ const BOTTOM = 785;
 const INK = '#222c3a';
 const BODY_TEXT = '#394657';
 const MUTED = '#606673';
-const RULE = '#d3d5d8';
-const TAB = '#f6dfa0';
-const BLUE = '#17516e';
-const RED = '#ec1417';
-const GREEN = '#326f1d';
-const QUOTE_CARD = '#f4f7f8';
+const RULE = '#c3d3e8';
+const TAB = '#eef4fc';
+const BLUE = '#1b416d';
+const NAVY = '#183b6d';
+const RED = '#ec1417'; // Keep the internal-only warning conspicuous.
+const QUOTE_CARD = '#f0f5fc';
+const PARTY_CARD = '#f9fbff';
 const POLICY_FOOTER = 'Stark Packmate | Client Order, Delivery & Rejection Policy follows.';
 const WHITE = '#ffffff';
 const COLUMN = [42, 85, 282, 374, 435, 473, 512, 562];
@@ -173,12 +174,49 @@ class Canvas {
     if (border) this.ops.push(`${rgb(border)} RG 0.65 w ${shape} S`);
   }
 
-  rule(x: number, y: number, x2: number, y2: number, stroke = RULE) {
-    this.ops.push(`${rgb(stroke)} RG 0.65 w ${n(x)} ${n(H - y)} m ${n(x2)} ${n(H - y2)} l S`);
+  roundedRect(x: number, y: number, w: number, h: number, radius: number, fill?: string, border?: string) {
+    const r = Math.min(radius, w / 2, h / 2);
+    const k = r * 0.55228475;
+    const point = (a: number, b: number) => `${n(a)} ${n(H - b)}`;
+    const left = x, right = x + w, top = y, bottom = y + h;
+    const path = [
+      `${point(left + r, top)} m`,
+      `${point(right - r, top)} l`,
+      `${point(right - r + k, top)} ${point(right, top + r - k)} ${point(right, top + r)} c`,
+      `${point(right, bottom - r)} l`,
+      `${point(right, bottom - r + k)} ${point(right - r + k, bottom)} ${point(right - r, bottom)} c`,
+      `${point(left + r, bottom)} l`,
+      `${point(left + r - k, bottom)} ${point(left, bottom - r + k)} ${point(left, bottom - r)} c`,
+      `${point(left, top + r)} l`,
+      `${point(left, top + r - k)} ${point(left + r - k, top)} ${point(left + r, top)} c h`,
+    ].join(' ');
+    this.ops.push(`q ${fill ? rgb(fill) + ' rg ' : ''}${border ? rgb(border) + ' RG 0.65 w ' : ''}${path} ${fill && border ? 'B' : fill ? 'f' : 'S'} Q`);
   }
 
-  triangle(x: number, y: number) {
-    this.ops.push(`${rgb(RED)} rg ${n(x)} ${n(H - y)} m ${n(x + 3.5)} ${n(H - y - 6.4)} l ${n(x - 3.5)} ${n(H - y - 6.4)} l h f`);
+  // Generic packaging silhouettes, drawn directly in PDF coordinates with no
+  // sample image, label, or product data. Decorative and first-page-only.
+  pouchIllustration(x: number, y: number) {
+    this.roundedRect(x, y, 109, 31, 5, QUOTE_CARD);
+    this.rule(x + 7, y + 27, x + 102, y + 27, RULE);
+    const pouch = (offset: number, top: number, w: number, h: number, fill: string, border: string) => {
+      const left = x + offset, right = left + w, t = y + top, b = t + h;
+      const p = (a: number, b: number) => `${n(a)} ${n(H - b)}`;
+      const edge = [
+        `${p(left, t)} m ${p(right, t)} l ${p(right - 2.5, b)} l`,
+        `${p(right - w * 0.3, b + 3)} ${p(left + w * 0.3, b + 3)} ${p(left + 2.5, b)} c h`,
+      ].join(' ');
+      this.ops.push(`q ${rgb(fill)} rg ${rgb(border)} RG 0.65 w ${edge} B Q`);
+      this.rule(left + 1.1, t + 3, right - 1.1, t + 3, border);
+      this.rule(left + w * 0.29, t + h * 0.56, right - w * 0.29, t + h * 0.56, WHITE);
+      this.rule(left + w * 0.37, t + h * 0.69, right - w * 0.37, t + h * 0.69, TAB);
+    };
+    pouch(12, 11, 23, 13, '#95afce', '#5f83ad');
+    pouch(39, 4, 30, 21, '#5079aa', '#315687');
+    pouch(74, 13, 22, 11, '#adc1da', '#6f91b8');
+  }
+
+  rule(x: number, y: number, x2: number, y2: number, stroke = RULE) {
+    this.ops.push(`${rgb(stroke)} RG 0.65 w ${n(x)} ${n(H - y)} m ${n(x2)} ${n(H - y2)} l S`);
   }
 
   text(x: number, y: number, line: StyledLine, align: Alignment = 'left') {
@@ -212,7 +250,7 @@ function print(page: Canvas, x: number, y: number, value: string, style: Style, 
 
 function tab(page: Canvas, x: number, top: number, text: string) {
   const style = S(8.8, true, BLUE);
-  page.rect(x, top, width(text, style) + 9, 17.2, TAB);
+  page.roundedRect(x, top, width(text, style) + 9, 17.2, 3.6, TAB);
   print(page, x + 4.5, top + 12, text, style);
 }
 
@@ -295,19 +333,18 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   function addPage(quote = true) {
     page = new Canvas();
     pages.push(page);
-    if (quote) {
-      if (data.internalDraft) {
-        page.rect(0, 0, W, 12, RED);
-        print(page, W/2, 9, 'INTERNAL DRAFT - NOT FOR CUSTOMER SHARING', S(7, true, WHITE), 'center');
-      }
-      page.rule(568, 13, 568, H - 38);
-      page.triangle(568, 7);
+    page.roundedRect(23, 16, W - 46, H - 31, 8, undefined, RULE);
+    if (quote && data.internalDraft) {
+      page.rect(0, 0, W, 12, RED);
+      print(page, W/2, 9, 'INTERNAL DRAFT - NOT FOR CUSTOMER SHARING', S(7, true, WHITE), 'center');
+    } else {
+      page.roundedRect(L, 8.2, BODY, 3.5, 1.5, NAVY);
     }
   }
 
   function title(y: number) {
-    page.rect(264, y, 75, 20, RED);
-    print(page, 301.5, y + 13.6, 'Quotation', S(10.8, true, WHITE), 'center');
+    page.roundedRect(L, y, 166, 20, 4, NAVY);
+    print(page, L + 10, y + 15.3, 'Quotation', S(15.5, true, WHITE));
   }
 
   function logo(top: number, w: number, h: number) {
@@ -389,18 +426,28 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   y = Math.max(195.5, y + 16);
   if (y + 54 > BOTTOM) continuation('details');
   title(y);
+  if (page === pages[0]) page.pouchIllustration(R - 109, y - 2);
   y += 36.5;
 
   const partyX = [L, 221, 400];
   const partyNames = ['Billed to:', 'Shipped to:', 'Shipping Details:'];
   const parties = [data.billedTo, data.shippedTo, data.shippingDetails].map((values, i) => linesFrom(values, (partyX[i + 1] ?? R + 15) - partyX[i] - 15));
-  const partiesHeading = () => {
-    for (let i = 0; i < 3; i++) tab(page, partyX[i], y, partyNames[i]);
+  const partyRows = Math.max(0, ...parties.map((party) => party.length));
+  const partiesHeading = (remaining: number) => {
+    // Draw the frame only for address lines that will actually appear on this
+    // page; keep the existing row spacing and continuation thresholds.
+    const availableRows = Math.max(0, Math.floor((BOTTOM - y - 30 - 12) / 11.75) + 1);
+    const cardHeight = 30 + Math.max(0, Math.min(remaining, availableRows) - 1) * 11.75 + 9;
+    for (let i = 0; i < 3; i++) {
+      const right = i < 2 ? partyX[i + 1] - 10 : R + 4;
+      page.roundedRect(partyX[i] - 5, y - 4, right - partyX[i] + 5, cardHeight, 6, PARTY_CARD, RULE);
+      tab(page, partyX[i], y, partyNames[i]);
+    }
     y += 30;
   };
-  partiesHeading();
-  for (let i = 0; i < Math.max(0, ...parties.map((party) => party.length)); i++) {
-    if (y + 12 > BOTTOM) { continuation('details'); partiesHeading(); }
+  partiesHeading(partyRows);
+  for (let i = 0; i < partyRows; i++) {
+    if (y + 12 > BOTTOM) { continuation('details'); partiesHeading(partyRows - i); }
     parties.forEach((party, j) => { if (party[i]) page.text(partyX[j], y, party[i]); });
     y += 11.75;
   }
@@ -411,9 +458,9 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   function jobHeading(label: string) {
     tab(page, L, y, label);
     y += 21.4;
-    page.rect(L, y, BODY, 24.4, '#f0f1f3', RULE);
-    COLUMN.slice(1, -1).forEach((x) => page.rule(x, y, x, y + 24.4));
-    HEADERS.forEach((heading, i) => print(page, (COLUMN[i] + COLUMN[i + 1]) / 2, y + 15.4, heading, S(8.8, true), 'center'));
+    page.rect(L, y, BODY, 24.4, NAVY, NAVY);
+    COLUMN.slice(1, -1).forEach((x) => page.rule(x, y, x, y + 24.4, '#365986'));
+    HEADERS.forEach((heading, i) => print(page, (COLUMN[i] + COLUMN[i + 1]) / 2, y + 15.4, heading, S(8.8, true, WHITE), 'center'));
     y += 24.4;
   }
 
@@ -443,7 +490,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
       throw new Error('Quotation item ' + (i + 1) + ' cannot fit on one A4 page without splitting.');
     }
     if (y + fullHeight > BOTTOM) continuation('items');
-    page.rect(L, y, BODY, fullHeight, WHITE, RULE);
+    page.rect(L, y, BODY, fullHeight, i % 2 ? PARTY_CARD : WHITE, RULE);
     COLUMN.slice(1, -1).forEach((x) => page.rule(x, y, x, y + fullHeight));
     cells.forEach((cell, column) => {
       const x = column === 1 ? COLUMN[1] + 6 : (COLUMN[column] + COLUMN[column + 1]) / 2;
@@ -470,7 +517,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     ? [{ ...S(9, true), text: 'Bank Details' }, ...linesFrom(data.bankDetails, financeX - bankX - 12, S(8.35, false, MUTED))]
     : [];
   const totalLayouts = data.totals.map(({ label, value, emphasis }) => {
-    const style = S(8.6, emphasis, emphasis ? INK : BODY_TEXT);
+    const style = S(8.6, emphasis, emphasis ? WHITE : BODY_TEXT);
     const left = wrap(label, 123, style);
     const right = wrap(value, R - financeX - 146, style);
     return { left, right, emphasis, height: Math.max(1, left.length, right.length) * 11.1 + 6.2 };
@@ -491,8 +538,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     const extra = firstFinance ? overviewHeight : 0;
     if (top + Math.max(24, extra) > BOTTOM) { continuation('summary'); top = y; }
     if (firstFinance && images.OnlineQuoteQR) {
-      page.rect(L, top, financeX - L - 11, overviewHeight, QUOTE_CARD, RULE);
-      page.rect(L, top, 2, overviewHeight, BLUE);
+      page.roundedRect(L, top, financeX - L - 11, overviewHeight, 6, QUOTE_CARD, RULE);
       page.image('OnlineQuoteQR', images.OnlineQuoteQR, L + 8, top + 5, 78, 78, true);
       print(page, L + 95, top + 17, 'View quote online', S(10.2, true, BLUE));
       print(page, L + 95, top + 31, 'Scan or tap to review and approve.', S(8.2, false, BODY_TEXT));
@@ -508,13 +554,13 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     let totalY = top + 13;
     while (totalAt < totalLayouts.length && totalY + 5 <= BOTTOM) {
       const row = totalLayouts[totalAt];
-      if (row.emphasis && totalLineOffset === 0) page.rule(financeX + 11, totalY - 10, R, totalY - 10);
       const lines = Math.max(1, row.left.length, row.right.length);
       while (totalLineOffset < lines && totalY + 5 <= BOTTOM) {
         const a = row.left[totalLineOffset];
         const b = row.right[totalLineOffset++];
+        if (row.emphasis) page.rect(financeX + 4, totalY - 8.65, R - financeX - 4, 11.1, NAVY);
         if (a) page.text(financeX + 11, totalY, a);
-        if (b) page.text(R, totalY, b, 'right');
+        if (b) page.text(R - 6, totalY, b, 'right');
         totalY += 11.1;
       }
       if (totalLineOffset < lines) break;
@@ -523,7 +569,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
       totalY += 6.2;
     }
     y = Math.max(bankY, totalY, top + extra, top + (firstFinance ? 74 : 0));
-    if (bankLines.length || images.OnlineQuoteQR) page.rule(financeX, top, financeX, Math.min(BOTTOM, y - 1));
+    if (totalY > top + 13) page.roundedRect(financeX, top, R - financeX, Math.min(BOTTOM, totalY) - top, 6, undefined, RULE);
     firstFinance = false;
     if (bankAt < bankLines.length || totalAt < totalLayouts.length) { continuation('summary'); top = y; }
   } while (bankAt < bankLines.length || totalAt < totalLayouts.length);
@@ -549,14 +595,14 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   if (footerHeight <= 485) {
     y = Math.max(y + 10, pages.length === 1 ? 649 : y + 10);
     if (y + footerHeight + 25 > BOTTOM) continuation('summary');
-    page.rect(L, y, BODY, footerHeight, GREEN);
+    page.roundedRect(L, y + 4, BODY, footerHeight - 8, 4, NAVY);
     const firstBaseline = y + (footerHeight - footerLines.length * 11) / 2 + 8.5;
     footerLines.forEach((line, i) => page.text(L + 12, firstBaseline + i * 11, line));
     y += footerHeight + 9;
   } else {
     for (const line of footerLines) {
       if (y + 25 > BOTTOM) continuation('summary');
-      page.rect(L, y, BODY, 12, GREEN);
+      page.rect(L, y, BODY, 12, NAVY);
       page.text(L + 12, y + 9.5, line);
       y += 12;
     }
@@ -576,7 +622,6 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   let col = 0;
   function policyPage(continued: boolean) {
     addPage(false);
-    page.rect(0, 0, W, 5.5, RED);
     logo(15, 165, 33);
     print(page, R, 33, 'Quotation terms', S(9, true, BLUE), 'right');
     for (const [i, line] of wrap(data.quoteNo, 200, S(7.3, false, MUTED)).entries()) page.text(R, 44 + i * 9, line, 'right');

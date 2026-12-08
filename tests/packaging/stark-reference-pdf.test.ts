@@ -86,3 +86,21 @@ test('missing and partial HSN cells stay blank without changing draft status or 
   assert.doesNotMatch(pdf,/Unverified|\(3923\*?\)|full tariff code not yet confirmed/);
   assert.doesNotMatch(pdf,/\/OnlineQuoteQR Do/);
 });
+
+test('blue styling keeps the decorative packaging illustration on page one only', () => {
+  const pdf = renderStarkReferencePdf({
+    ...base,
+    internalDraft:true,
+    rows:Array.from({length:45},(_,i)=>({...row,product:'TEST item '+i})),
+  }).toString('latin1');
+  const pageStreams = [...pdf.matchAll(/<< \/Length \d+ >>\nstream\n([\s\S]*?)\nendstream/g)]
+    .map(m=>m[1]).filter(stream=>stream.includes(' Tj ET'));
+  assert.ok(pageStreams.length>=5);
+  const navy='0.094 0.231 0.427 rg';
+  const pouch='0.314 0.475 0.667 rg';
+  assert.ok(pageStreams[0].includes(pouch));
+  assert.equal(pageStreams.slice(1).some(stream=>stream.includes(pouch)),false);
+  assert.ok(pageStreams.every(stream=>stream.includes(navy) || stream.includes('0.925 0.078 0.09 rg')));
+  assert.match(pdf,/\/Logo Do/);
+  assert.match(pdf,/INTERNAL DRAFT - NOT FOR CUSTOMER SHARING/);
+});

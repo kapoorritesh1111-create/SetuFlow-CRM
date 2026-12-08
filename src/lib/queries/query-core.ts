@@ -854,6 +854,7 @@ export type LeadProfileData = QueryIssuePayload & {
     | 'related_entity'
     | 'related_id'
     | 'communication_type'
+    | 'provider_message_id'
     | 'direction'
     | 'channel'
     | 'subject'
@@ -2666,7 +2667,7 @@ export async function getLeadProfileData(organizationId: string, leadId: string)
     Promise.resolve({ data: [], error: null }),
     (supabase as any)
       .from('communications')
-      .select('id, lead_id, quote_id, rfq_id, related_entity, related_id, communication_type, direction, channel, subject, body, summary, draft_source, status, sent_at, scheduled_at, approved_at, created_at, metadata')
+      .select('id, lead_id, quote_id, rfq_id, related_entity, related_id, communication_type, provider_message_id, direction, channel, subject, body, summary, draft_source, status, sent_at, scheduled_at, approved_at, created_at, metadata')
       .eq('organization_id', organizationId)
       .eq('lead_id', leadId)
       .order('created_at', { ascending: false })

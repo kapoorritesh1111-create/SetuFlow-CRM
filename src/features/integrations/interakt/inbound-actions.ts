@@ -67,6 +67,31 @@ async function transferInboundInternalNotesToLead(db: any, organizationId: strin
   if (error) throw new Error(`Lead was created, but inbound notes could not be transferred: ${String(error.message ?? 'unknown database error')}`);
 }
 
+async function transferInboundFollowUpsToLead(db: any, organizationId: string, intakeId: string, leadId: string, userId: string, now: string) {
+  const { data: scheduled } = await db.from('inbound_follow_ups')
+    .select('id,assigned_user_id,scheduled_at,notes,created_by')
+    .eq('organization_id', organizationId).eq('inbound_staging_id', intakeId).eq('status', 'scheduled')
+    .order('scheduled_at', { ascending: true });
+  let firstTransferred: string | null = null;
+  for (const followUp of scheduled ?? []) {
+    const { error } = await db.from('lead_follow_ups').insert({
+      organization_id: organizationId, lead_id: leadId, assigned_user_id: followUp.assigned_user_id,
+      scheduled_at: followUp.scheduled_at, status: 'scheduled', notes: followUp.notes,
+      created_by: followUp.created_by ?? userId,
+    });
+    if (error) continue;
+    firstTransferred ??= followUp.scheduled_at;
+    await db.from('inbound_follow_ups').update({ status: 'transferred', updated_at: now })
+      .eq('organization_id', organizationId).eq('inbound_staging_id', intakeId).eq('id', followUp.id).eq('status','scheduled');
+  }
+  if (firstTransferred) {
+    // On an existing lead the imported task must not replace an earlier reminder.
+    await db.from('leads').update({ next_follow_up_at: firstTransferred, updated_by: userId })
+      .eq('organization_id', organizationId).eq('id', leadId)
+      .or(`next_follow_up_at.is.null,next_follow_up_at.gt.${firstTransferred}`);
+  }
+}
+
 async function recordInboundInternalAction(formData: FormData, action: 'note' | 'review' | 'clear_review') {
   const workspace = await requireStarkWriteAccess();
   const db = createAdminSupabaseClient() as any;
@@ -314,6 +339,7 @@ export async function createStarkInteraktLeadOverride(formData: FormData): Promi
       const nextNotes = [clean(duplicateLead?.notes), carriedNotes ? `Inbound notes:\n${carriedNotes}` : null].filter(Boolean).join('\n\n');
       await db.from('leads').update({ notes: nextNotes, updated_by: userId }).eq('organization_id', organizationId).eq('id', duplicate.id);
     }
+    await transferInboundFollowUpsToLead(db, organizationId, row.id, duplicate.id, userId, now);
     await db.from('lead_intake_inquiries').update({ status: 'duplicate', qualified_lead_id: duplicate.id, qualified_at: now, qualified_by: userId, updated_at: now }).eq('organization_id', organizationId).eq('intake_id', row.id).is('ended_at', null);
     revalidatePath('/leads');
     revalidatePath(INBOUND_PATH);
@@ -423,30 +449,7 @@ export async function createStarkInteraktLeadOverride(formData: FormData): Promi
     }
   }
 
-  const { data: inboundFollowUps } = await db.from('inbound_follow_ups')
-    .select('id,assigned_user_id,scheduled_at,notes,created_by')
-    .eq('organization_id', organizationId)
-    .eq('inbound_staging_id', row.id)
-    .eq('status', 'scheduled')
-    .order('scheduled_at', { ascending: true });
-  if (inboundFollowUps?.length) {
-    for (const followUp of inboundFollowUps) {
-      const { error: transferError } = await db.from('lead_follow_ups').insert({
-        organization_id: organizationId,
-        lead_id: lead.id,
-        assigned_user_id: followUp.assigned_user_id,
-        scheduled_at: followUp.scheduled_at,
-        status: 'scheduled',
-        notes: followUp.notes,
-        created_by: followUp.created_by ?? userId,
-      });
-      if (!transferError) {
-        await db.from('inbound_follow_ups').update({ status: 'transferred', updated_at: now }).eq('id', followUp.id);
-      }
-    }
-    const nextFollowUpAt = inboundFollowUps[0]?.scheduled_at ?? null;
-    if (nextFollowUpAt) await db.from('leads').update({ next_follow_up_at: nextFollowUpAt, updated_by: userId }).eq('organization_id', organizationId).eq('id', lead.id);
-  }
+  await transferInboundFollowUpsToLead(db, organizationId, row.id, lead.id, userId, now);
 
   await db.from('lead_intake_staging').update({ intake_status: 'qualified', qualified_lead_id: lead.id, qualified_at: now, qualified_by: userId, qualification_score: assessment.score, qualification_notes: [row.qualification_notes, overrideReason ? `Lead creation override: ${overrideReason}` : null].filter(Boolean).join('\n'), updated_at: now }).eq('id', row.id);
   await db.from('lead_intake_inquiries').update({ status: 'qualified', qualified_lead_id: lead.id, qualified_at: now, qualified_by: userId, guru_score: assessment.score, guru_band: assessment.bandLabel, guru_missing_fields: assessment.leadBlockers, guru_evaluation: { lead_blockers: assessment.leadBlockers, later_enrichment: assessment.laterEnrichment }, updated_at: now }).eq('organization_id', organizationId).eq('intake_id', row.id).is('ended_at', null);
