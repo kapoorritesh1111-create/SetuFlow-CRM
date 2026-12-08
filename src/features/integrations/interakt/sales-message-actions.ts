@@ -2,6 +2,8 @@
 
 import crypto from 'crypto';
 import { revalidatePath } from 'next/cache';
+import { revalidateInboundWork } from './inbound-work-cache';
+import { saveInteraktOutboundEvidence } from './outbound-message-evidence';
 
 import { createCatalogBrochureShare } from '@/features/catalog-brochures/server';
 import { sendInteraktTemplate, sendInteraktText } from '@/features/integrations/interakt/client';
@@ -14,7 +16,6 @@ const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const STARK_PACKMATE_SLUG = 'starkpackmate';
 const SOURCE_PROVIDER = 'interakt';
 const SUPPORTED_INBOUND_PROVIDERS = ['interakt', 'indiamart'];
-const INBOUND_PATH = '/leads/inbound';
 const WRITE_ROLES = new Set(['owner', 'admin', 'manager', 'sales', 'field_sales']);
 const ASSIGNMENT_OVERRIDE_ROLES = new Set(['owner', 'admin']);
 const WHATSAPP_REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -291,27 +292,31 @@ async function recordOutboundMessage({ db, workspace, row, result, messageType, 
   attachment?: AttachmentShare | null;
 }) {
   const now = new Date().toISOString();
-  const { error: messageError } = await db.from('lead_intake_messages').upsert({
-    organization_id: workspace.organization!.id,
-    intake_id: row.id,
-    provider: SOURCE_PROVIDER,
-    external_message_id: result.id,
-    event_type: 'message_api_send_requested',
-    direction: 'outbound',
-    actor_type: 'agent',
-    actor_name: workspace.profile?.full_name ?? workspace.user?.email ?? 'Setu Flow user',
-    message_type: messageType,
-    message_text: messageText,
-    message_payload: payload,
-    media_url: attachment?.url ?? null,
-    sent_at: now,
-    status: 'sent',
-    callback_data: callbackData,
-    updated_at: now,
-  }, { onConflict: 'organization_id,provider,external_message_id' });
-  if (messageError) throw new Error(`WhatsApp sent but the Setu Flow conversation log could not be updated: ${String(messageError.message ?? 'unknown database error')}`);
+  try {
+    await saveInteraktOutboundEvidence(db, {
+      organization_id: workspace.organization!.id,
+      intake_id: row.id,
+      provider: SOURCE_PROVIDER,
+      external_message_id: result.id,
+      event_type: 'message_api_send_requested',
+      direction: 'outbound',
+      actor_type: 'agent',
+      actor_name: workspace.profile?.full_name ?? workspace.user?.email ?? 'Setu Flow user',
+      message_type: messageType,
+      message_text: messageText,
+      message_payload: payload,
+      media_url: attachment?.url ?? null,
+      sent_at: now,
+      status: 'sent',
+      callback_data: callbackData,
+      updated_at: now,
+    }, true);
+  } catch (error) {
+    const cause = error instanceof Error ? error.message : 'Outbound evidence unavailable.';
+    throw new Error(`WhatsApp sent but the Setu Flow conversation log could not be updated: ${cause}`);
+  }
 
-  await db.from('lead_intake_staging').update({ last_outbound_at: now, needs_reply: false, updated_at: now }).eq('id', row.id).eq('organization_id', workspace.organization!.id);
+  // The message trigger advances chronology and never clears a newer unanswered customer message.
   if (row.qualified_lead_id) {
     await db.from('communications').insert({
       organization_id: workspace.organization!.id,
@@ -391,7 +396,7 @@ async function performStarkInteraktSalesText(formData: FormData) {
 
   await recordOutboundMessage({ db, workspace, row, result, messageType: 'Text', messageText: message, callbackData, attachment, payload: { mode, message, dedupe_key: dedupeKey, brochure_id: brochureId || null, brochure_share_id: brochureShare?.id ?? null, brochure_url: brochureShare?.url ?? null, attachment_id: attachment?.id ?? null, attachment_name: attachment?.fileName ?? null, attachment_url: attachment?.url ?? null, attachment_mime_type: attachment?.mimeType ?? null } });
   await markAttachmentSent(db, organizationId, attachment, result.id);
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(organizationId);
 }
 
 export async function sendStarkInteraktSalesText(formData: FormData): Promise<SalesMessageActionResult> {
@@ -554,7 +559,7 @@ async function performStarkInteraktSalesFollowUp(formData: FormData) {
     throw error;
   }
   await recordOutboundMessage({ db, workspace, row, result, messageType: 'Template', messageText: `WhatsApp approved follow-up\n\n${profileSignatureText(senderSignature)}`, callbackData, payload: { templateName: preset.templateName, languageCode: preset.languageCode, bodyValues } });
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(organizationId);
 }
 
 export async function sendStarkInteraktSalesFollowUp(formData: FormData): Promise<SalesMessageActionResult> {

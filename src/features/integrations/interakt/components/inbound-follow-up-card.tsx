@@ -83,6 +83,7 @@ export function InboundFollowUpCard({
       <div className="flex items-center gap-2"><button type="button" onClick={()=>setModalOpen(false)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] font-black text-slate-600">Close</button>{followUp ? <form action={completeInboundFollowUp}>
         <input type="hidden" name="rowId" value={rowId} />
         <input type="hidden" name="followUpId" value={followUp.id} />
+        <input type="hidden" name="previousScheduledAt" value={followUp.scheduledAt} />
         <PendingSubmitButton disabled={!canWork} idleLabel="Complete" pendingLabel="Saving…" className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[10px] font-black text-emerald-700" />
       </form> : null}</div>
     </div>
@@ -91,6 +92,7 @@ export function InboundFollowUpCard({
     {followUpType !== 'meeting' ? <form action={createOrRescheduleInboundFollowUp} className="mt-3 space-y-2">
       <input type="hidden" name="rowId" value={rowId} />
       <input type="hidden" name="scheduledAt" value={scheduledAt} />
+      {followUp ? <><input type="hidden" name="followUpId" value={followUp.id} /><input type="hidden" name="previousScheduledAt" value={followUp.scheduledAt} /></> : null}
       <div className="flex flex-wrap gap-1.5">
         <button type="button" onClick={() => quick(30)} className="rounded-lg border border-amber-200 bg-white px-2 py-1 text-[9px] font-black text-amber-800">30 min</button>
         <button type="button" onClick={() => quick(60)} className="rounded-lg border border-amber-200 bg-white px-2 py-1 text-[9px] font-black text-amber-800">1 hour</button>

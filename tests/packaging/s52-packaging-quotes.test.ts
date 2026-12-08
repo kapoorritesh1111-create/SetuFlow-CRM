@@ -193,3 +193,29 @@ test('aging uses actual elapsed dates and unknown status stays outside open repo
   assert.equal(result.lifecycle.unknownCurrentStatus,1);
   assert.deepEqual(result.lifecycle.openQuoteAge,{days0To6:1,days7To29:1,days30Plus:1,unknown:1});
 });
+
+test('confirmed send drill-through reconciles with the Kolkata day and never counts approved or prepared quotes', () => {
+  const input = {
+    ...base,
+    nowUtc: '2026-12-09T18:29:58Z',
+    quotes: [quote('pending', { status: 'pending_approval' }), quote('approved', { status: 'approved' }),
+      quote('prepared', { status: 'sent', sent_at: '2026-12-08T18:30:01Z' }),
+      quote('today-confirmed', { status: 'approved' }), quote('yesterday-confirmed')],
+    communications: [
+      comm('preview', 'approved', { channel:'system', sent_at:'2026-12-08T19:00:00Z' }),
+      comm('wa-prepare', 'prepared', { channel:'whatsapp', sent_at:'2026-12-08T19:00:00Z',
+        created_at:'2026-12-08T19:00:00Z', metadata:{manual_send_required:true}, provider_message_id:'not-provider-proof' }),
+      comm('sent', 'today-confirmed', { sent_at:'2026-12-08T18:30:00Z', provider_message_id:'message-today' }),
+      comm('delivered', 'today-confirmed', { sent_at:'2026-12-08T18:31:00Z', provider_message_id:'message-today', status:'delivered' }),
+      comm('yesterday', 'yesterday-confirmed', { sent_at:'2026-12-08T18:29:59Z', provider_message_id:'message-yesterday' }),
+    ],
+  };
+  const today = summarizePackagingQuotes({ ...input, period:{ startUtc:'2026-12-09T00:00:00+05:30', endUtc:'2026-12-10T00:00:00+05:30' } });
+  const yesterday = summarizePackagingQuotes({ ...input, period:{ startUtc:'2026-12-08T00:00:00+05:30', endUtc:'2026-12-09T00:00:00+05:30' } });
+  assert.equal(today.lifecycle.confirmedSent, 1);
+  assert.equal(today.lifecycle.manualPreparedUnconfirmed, 1);
+  assert.deepEqual(today.confirmedSendFacts, [{id:'today-confirmed',occurredAt:'2026-12-08T18:30:00.000Z'}]);
+  assert.equal(yesterday.lifecycle.confirmedSent, 1);
+  assert.deepEqual(yesterday.confirmedSendFacts, [{id:'yesterday-confirmed',occurredAt:'2026-12-08T18:29:59.000Z'}]);
+  assert.equal(summarizePackagingQuotes({...input,communications:null}).confirmedSendFacts, null);
+});

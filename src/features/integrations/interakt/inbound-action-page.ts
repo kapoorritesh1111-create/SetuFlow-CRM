@@ -29,6 +29,23 @@ export function inboundActionQueueHref(queue: InboundQueueFilter) {
 }
 
 
+export type InboundScopeMetric = 'active' | 'inquiries' | 'needs_info' | 'ready' | 'follow_up' | 'evaluated';
+
+/** KPI totals use RPC owner/provider scope, not the inbox's filters applied after that scope. */
+export function inboundScopeMetricHref(
+  input: { view?: string; inbox?: string; provider?: string; source?: string; owner?: string; sort?: string; columns?: string },
+  metric: InboundScopeMetric,
+) {
+  const params = new URLSearchParams();
+  for (const key of ['view', 'inbox', 'provider', 'owner', 'sort', 'columns'] as const) {
+    if (input[key] && input[key] !== 'all') params.set(key, input[key]!);
+  }
+  if (input.source === 'interakt' || input.source === 'indiamart') params.set('source', input.source);
+  if (metric === 'evaluated') params.set('guru', metric);
+  else if (metric !== 'active') params.set('status', metric);
+  return '/leads/inbound' + (params.size ? '?' + params.toString() : '');
+}
+
 export class InboundActionQueueUnavailableError extends Error {
   constructor(cause?: unknown) {
     super('The selected action queue is temporarily unavailable.', { cause });

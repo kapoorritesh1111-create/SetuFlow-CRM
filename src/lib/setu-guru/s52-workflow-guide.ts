@@ -94,6 +94,12 @@ const guides: WorkflowGuide[] = [
     answer: 'Open Design Queue and confirm the customer, quote line, artwork file, and proof version. For Design Team work, the customer or authorized reviewer must decide on the latest proof. If it is rejected or the design changes, upload a new version and review that version rather than relying on the original approval. Customer-provided final artwork can satisfy readiness if it is complete and not rejected. Printing requires the applicable final design evidence.',
   },
   {
+    title: 'Owner dashboard daily review',
+    matches: q => both(q, /\b(?:owner dashboard|owner review|daily review|daily check in|30 minute review)\b/,
+      /\b(?:dashboard|morning|evening|review|start|approve|attention|changed|check)\b/),
+    answer: 'An owner or admin can start on Dashboard, or Mobile Home → Open owner command center. In the 30-minute owner review, choose Today or Yesterday to check recorded inquiries, quotations created, and first wins. Then open the current approval, reply, overdue follow-up, meeting, order, or dispatch queues. Review the exact record and take action there only if your role permits. Return and refresh to see what is still open. An unavailable count is not zero, and Today and Yesterday are reporting days, not time since your last visit.',
+  },
+  {
     title: 'Reports: dates, comparisons, and exports',
     matches: q => ((has(q, /\b(?:dashboard|analytics|reports?|last month|last year|salesperson|recorded employee)\b/) &&
       has(q, /\b(?:filters?|compare|comparison|compared|export|download|audit|evidence|drill|product family|provider|rep|salesperson|field sales|inbound performance|reporting)\b/))

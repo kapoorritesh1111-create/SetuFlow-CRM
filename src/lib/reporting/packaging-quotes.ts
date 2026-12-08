@@ -260,6 +260,7 @@ export function summarizePackagingQuotes(input: JoinedQuoteData) {
     sendingEvidence: input.communications === null ? 'partial' as const : 'available' as const,
     acceptanceEvidence: hasAcceptanceSource ? 'available' as const : 'unavailable' as const,
   };
+  const confirmedSendFacts: { id: string; occurredAt: string }[] = [];
   const byFamily = new Map<string, {
     name: string; quoted: Set<string>; accepted: Set<string>; units: Map<QuantityUnit, bigint>; specifications: Map<string, number>; missingQuantityLines: number;
   }>();
@@ -338,9 +339,13 @@ export function summarizePackagingQuotes(input: JoinedQuoteData) {
     const reviewConfirmed = Boolean(clean(parentReview.customer_review_provider_id));
     if (reviewConfirmed && reviewAt !== null && reviewAt <= asOf) providerTimes.push(reviewAt);
     if (!providerTimes.length && (confirmedComms.length || reviewConfirmed)) lifecycle.confirmedSendTimeUnavailable++;
-    const sentThisPeriod = providerTimes.some(inPeriod);
+    const sentInPeriod = providerTimes.filter(inPeriod);
+    const sentThisPeriod = sentInPeriod.length > 0;
     const manualThisPeriod = comms.some(c => manualPrepared(c) && inPeriod(instant(c.created_at) ?? instant(c.sent_at)));
-    if (sentThisPeriod) lifecycle.confirmedSent++;
+    if (sentThisPeriod) {
+      lifecycle.confirmedSent++;
+      confirmedSendFacts.push({ id, occurredAt: new Date(sentInPeriod.reduce((first, time) => Math.min(first, time))).toISOString() });
+    }
     if (manualThisPeriod) {
       lifecycle.manualPrepared++;
       if (!sentThisPeriod) lifecycle.manualPreparedUnconfirmed++;
@@ -414,6 +419,8 @@ export function summarizePackagingQuotes(input: JoinedQuoteData) {
 
   return {
     lifecycle,
+    // Incomplete communications cannot establish the full confirmed-send cohort.
+    confirmedSendFacts: input.communications === null ? null : confirmedSendFacts,
     values: {
       quoted: moneySummary(quotedValues, missingQuoted, hasLineSource),
       accepted: moneySummary(acceptedValues, missingAccepted, hasLineSource && hasAcceptanceSource),

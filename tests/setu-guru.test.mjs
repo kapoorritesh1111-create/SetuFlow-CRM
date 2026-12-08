@@ -77,5 +77,9 @@ test('Setu Guru trusted source-search API is authenticated, validated, mode-limi
 test('Setu Guru only shows freight quotes from the current order', () => {
   assert.match(orgSearchRoute, /from\('freight_rate_requests'\)[^\n]+\.eq\('organization_id', organizationId\)\.eq\('order_id', orderId\)/);
   assert.match(orgSearchRoute, /const freightRequestIds = compactList\(freightRequests\.map\(\(request\) => request\.id\)\)/);
-  assert.match(orgSearchRoute, /freightRequestIds\.length\s*\? rowList\(\(await db\.from\('freight_rate_quotes'\)[\s\S]+?\.eq\('organization_id', organizationId\)\s*\.in\('request_id', freightRequestIds\)[\s\S]+?: \[\]/);
+  const scopedRates = orgSearchRoute.match(/const quotesForFreight = freightRequestIds\.length([\s\S]*?)const freightQuotes = rowList/);
+  assert.ok(scopedRates);
+  assert.match(scopedRates[1], /\? await db\.from\('freight_rate_quotes'\)[\s\S]*?\.eq\('organization_id', organizationId\)\s*\.in\('request_id', freightRequestIds\)/);
+  assert.match(scopedRates[1], /: \{ data: \[\] \}/);
+  assert.match(scopedRates[1], /if \(quotesForFreight\.error\) return unavailable\(\)/);
 });

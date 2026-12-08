@@ -101,7 +101,9 @@ export default function MobileGuruPage() {
       </section>
 
       <GuruLearningTools capabilities={pilot} route={route} requestedAsk={requestedAsk}
-        lastQuestion={[...messages].reverse().find((message) => message.role === 'user')?.content} />
+        lastQuestion={[...messages].reverse().find((message) => message.role === 'user')?.content}
+        lastReviewedAnswer={messages.slice(messages.map((message) => message.role).lastIndexOf('user') + 1)
+          .find((message) => message.citation && !('source' in message.citation))?.content} />
 
       {/* Quick prompts */}
       {messages.length === 1 && (

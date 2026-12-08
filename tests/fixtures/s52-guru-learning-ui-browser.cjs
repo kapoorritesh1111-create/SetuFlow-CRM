@@ -102,7 +102,7 @@ async function run() {
         };
       }, { small, actor, orgLesson, caseId, conId });
       await page.addScriptTag({ content: fixture.outputFiles[0].text });
-      if (!small) await page.evaluate(() => window.dispatchEvent(new CustomEvent('setu-guru:open')));
+      if (!small) await page.getByRole('button', { name: 'Toggle Setu Guru' }).click();
       assert.deepEqual(errors,[]);
       return { page, context, network, errors, requests: () => page.evaluate(() => window.apiCalls) };
     }
@@ -238,6 +238,28 @@ async function run() {
       console.log(`PASS ${device} emulation: private answer review, voice consent, publication, versions, retire, citations and governed HSN path.`);
     }
 
+    for (const [label, profile, mobile] of [['Desktop',{viewport:{width:1260,height:820}},false],['iPhone 13',devices['iPhone 13'],true],['Pixel 7',devices['Pixel 7'],true]]) {
+      const surface=await mount(profile,'sales',mobile);
+      const p=surface.page;
+      await p.getByRole('textbox',{name:'Ask Setu Guru'}).fill('How do I check the artwork proof?');
+      await p.getByRole('button',{name:'Send message'}).click();
+      await expect(p.getByText('Artwork checks · Version 2')).toBeVisible();
+      await p.getByRole('button',{name:'Ask @Akshay'}).click();
+      const question=p.getByRole('textbox',{name:'Your question for Akshay'});
+      await expect(question).toHaveValue('How do I check the artwork proof?');
+      await p.getByRole('button',{name:'Add the last reviewed Guru answer to this draft'}).click();
+      await expect(question).toHaveValue(/Prior Guru answer for context:\nConfirm the proof/);
+      assert.equal((await surface.requests()).filter((r)=>r.url.endsWith('/expert')&&r.method==='POST').length,0);
+      if(mobile) await p.getByRole('checkbox',{name:'Include a link to this workspace page'}).check();
+      await p.getByRole('button',{name:'Send private DM'}).click();
+      await expect(p.getByText(/Sent privately to Akshay/)).toBeVisible();
+      const sent=(await surface.requests()).find((r)=>r.url.endsWith('/expert')&&r.method==='POST');
+      assert.match(sent.payload.question,/How do I check the artwork proof\?\n\nPrior Guru answer for context:/);
+      assert.equal(sent.payload.contextPath,mobile?'/mobile/guru':undefined);
+      assert.deepEqual(surface.errors,[]);
+      await surface.context.close();
+      console.log('PASS '+label+' optional prior Guru answer is visible and editable before explicit private send.');
+    }
     for (const actor of ['outside','fallback']) {
       const state = await mount(devices['Pixel 7'], actor, true);
       await state.page.waitForFunction(() => window.apiCalls.some(r => r.url === '/api/setu-guru/learning'));

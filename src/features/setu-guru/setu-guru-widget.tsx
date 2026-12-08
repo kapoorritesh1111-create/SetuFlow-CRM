@@ -471,6 +471,8 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
               capabilities={pilot}
               route={pathname}
               lastQuestion={[...messages].reverse().find((message) => message.role === 'user')?.content}
+              lastReviewedAnswer={messages.slice(messages.map((message) => message.role).lastIndexOf('user') + 1)
+                .find((message) => message.knowledgeCitation && !('source' in message.knowledgeCitation))?.content}
               requestedAsk={requestedAsk}
             />}
             <div className="mt-4 space-y-3 pb-2">

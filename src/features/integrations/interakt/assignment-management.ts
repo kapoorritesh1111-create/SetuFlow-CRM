@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { revalidateInboundWork } from './inbound-work-cache';
 import { isInboundSupportAssignee } from '@/features/integrations/interakt/inbound-owner-policy';
 
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -279,6 +280,6 @@ export async function reassignStarkInboundLead(formData: FormData): Promise<void
   });
 
   revalidatePath('/leads');
-  revalidatePath('/leads/inbound');
+  revalidateInboundWork(organization.id);
   revalidatePath('/leads/inbound/assignments');
 }

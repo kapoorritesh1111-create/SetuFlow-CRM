@@ -43,10 +43,10 @@ test('quote share route renders organization logo when available', () => {
   assert.match(shareRoute, /logo-fallback/);
 });
 
-test('quotes help protects production-domain buyer share flow', () => {
-  assert.match(quotesHelp, /production-domain quote share links/);
-  assert.match(quotesHelp, /raw JSON/);
-  assert.match(quotesHelp, /Do not expose Vercel preview URLs/);
-  assert.match(quotesHelp, /organization logo/);
-  assert.match(quotesHelp, /share URL should carry safe org branding fields/);
+test('quotes help distinguishes verified customer delivery from sharing preparation', () => {
+  assert.match(quotesHelp, /Preparing a PDF, copying the customer link, or opening a WhatsApp draft does not confirm a send/);
+  assert.match(quotesHelp, /QR and link open that same online quotation, not payment/);
+  assert.match(quotesHelp, /preview restricts customer packages to TEST records/);
+  assert.match(quotesHelp, /never share a Vercel preview URL with a customer/);
+  assert.match(quotesHelp, /production quote link and buyer-facing view/);
 });

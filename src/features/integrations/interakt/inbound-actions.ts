@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { revalidateInboundWork } from './inbound-work-cache';
 import { isInboundSupportAssignee } from '@/features/integrations/interakt/inbound-owner-policy';
 import { redirect } from 'next/navigation';
 
@@ -117,7 +118,7 @@ async function recordInboundInternalAction(formData: FormData, action: 'note' | 
     if (error.code === '22023') throw new Error('This inquiry does not accept that action.');
     throw new Error(isNote ? 'Unable to save the inbound note.' : 'Unable to update the review state.');
   }
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(workspace.organization.id);
   if (isNote) revalidatePath('/leads/[leadId]', 'page');
 }
 
@@ -232,7 +233,7 @@ export async function evaluateStarkInteraktPage(formData: FormData): Promise<voi
       updated_at: now,
     }).eq('organization_id', organizationId).eq('intake_id', row.id).is('ended_at', null);
   }
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(workspace.organization.id);
 }
 
 async function findDuplicateLead(db: any, organizationId: string, email: string | null, phone: string | null) {
@@ -342,7 +343,7 @@ export async function createStarkInteraktLeadOverride(formData: FormData): Promi
     await transferInboundFollowUpsToLead(db, organizationId, row.id, duplicate.id, userId, now);
     await db.from('lead_intake_inquiries').update({ status: 'duplicate', qualified_lead_id: duplicate.id, qualified_at: now, qualified_by: userId, updated_at: now }).eq('organization_id', organizationId).eq('intake_id', row.id).is('ended_at', null);
     revalidatePath('/leads');
-    revalidatePath(INBOUND_PATH);
+    revalidateInboundWork(workspace.organization.id);
     redirect(`/leads/${duplicate.id}?source=inbound-duplicate`);
   }
 
@@ -454,7 +455,7 @@ export async function createStarkInteraktLeadOverride(formData: FormData): Promi
   await db.from('lead_intake_staging').update({ intake_status: 'qualified', qualified_lead_id: lead.id, qualified_at: now, qualified_by: userId, qualification_score: assessment.score, qualification_notes: [row.qualification_notes, overrideReason ? `Lead creation override: ${overrideReason}` : null].filter(Boolean).join('\n'), updated_at: now }).eq('id', row.id);
   await db.from('lead_intake_inquiries').update({ status: 'qualified', qualified_lead_id: lead.id, qualified_at: now, qualified_by: userId, guru_score: assessment.score, guru_band: assessment.bandLabel, guru_missing_fields: assessment.leadBlockers, guru_evaluation: { lead_blockers: assessment.leadBlockers, later_enrichment: assessment.laterEnrichment }, updated_at: now }).eq('organization_id', organizationId).eq('intake_id', row.id).is('ended_at', null);
   revalidatePath('/leads');
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(workspace.organization.id);
 
   if (!canManageAllInbound) {
     const { data: finalAssignment } = await db
@@ -501,6 +502,6 @@ export async function markStarkInboundBadInquiry(formData: FormData): Promise<vo
   if (error) throw new Error(`Unable to mark inquiry as bad: ${String(error.message ?? 'unknown database error')}`);
   if (!updated?.id) throw new Error('This inbound inquiry is no longer available to you.');
 
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(workspace.organization.id);
   redirect(`${INBOUND_PATH}?view=list&badInquiry=1`);
 }

@@ -1,4 +1,5 @@
 import { unstable_cache } from 'next/cache';
+import { inboundWorkCacheTag } from './inbound-work-cache';
 
 import { assessInteraktContact } from '@/features/integrations/interakt/qualification';
 import type { InteraktInquiryEvidence, NormalizedInteraktContact } from '@/features/integrations/interakt/types';
@@ -148,11 +149,16 @@ async function readInboundRpc(
     return data ?? {};
 }
 
-const readInboundRpcCached = unstable_cache(readInboundRpc, ['stark-inbound-workspace-read'], { revalidate: 5 });
-// Dashboard, mobile, and Reports share organization-wide totals. Keeping this
-// read model longer avoids repeatedly classifying every inquiry during a QA
-// session or an active owner review; drills still fetch the narrower cohort.
-const readInboundSummaryCached = unstable_cache(readInboundRpc, ['stark-inbound-workspace-summary'], { revalidate: 60 });
+function cachedInboundRead(kind: 'page' | 'summary', ...args: Parameters<typeof readInboundRpc>) {
+  // Existing full arguments retain tenant, owner, scope, search and paging in the key.
+  // Setu actions invalidate both readers; the TTL covers provider-side changes.
+  return unstable_cache(readInboundRpc, ['stark-inbound-workspace-' + kind], {
+    revalidate: kind === 'summary' ? 60 : 5,
+    tags: [inboundWorkCacheTag(args[1])],
+  })(...args);
+}
+const readInboundRpcCached = (...args: Parameters<typeof readInboundRpc>) => cachedInboundRead('page', ...args);
+const readInboundSummaryCached = (...args: Parameters<typeof readInboundRpc>) => cachedInboundRead('summary', ...args);
 
 type WorkloadRow = { userId: string | null; assigned: number; pending: number };
 type ActionCounts = Record<keyof typeof ACTIVE_INBOUND_QUEUES, number>;
@@ -169,6 +175,10 @@ function actionCountSummary(stats?: { actionCounts?: Partial<ActionCounts>; acti
   return { counts: counts as ActionCounts, total };
 }
 
+function nonnegativeCount(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 export async function readInboundActionCounts() {
   const workspace = await requireStark();
   const payload = await readInboundSummaryCached('stark_inbound_workspace_action_page',
@@ -181,7 +191,7 @@ export async function readInboundActionCounts() {
     && Number.isSafeInteger(row.assigned) && Number.isSafeInteger(row.pending)
     && row.pending >= 0 && row.assigned >= row.pending) ? raw as WorkloadRow[] : null;
   const workload = rows?.reduce((sum, row) => sum + row.assigned, 0) === summary.total ? rows : null;
-  return { ...summary, workload };
+  return { ...summary, workload, overdue: nonnegativeCount(payload.stats?.overdue) };
 }
 
 export async function readInboundWorkCounts(verifiedWorkspace?: WorkspaceAccess) {
@@ -191,8 +201,8 @@ export async function readInboundWorkCounts(verifiedWorkspace?: WorkspaceAccess)
   const payload = await readInboundRpcCached('stark_inbound_workspace_page',
     workspace.organization.id, inboundAssignmentScope(workspace), null, 'all', 'all', 'all', 'all', null, 'recent', 1, 0);
   return {
-    followUpsToday: typeof payload.stats?.dueToday === 'number' ? payload.stats.dueToday : null,
-    overdue: typeof payload.stats?.overdue === 'number' ? payload.stats.overdue : null,
+    followUpsToday: nonnegativeCount(payload.stats?.dueToday),
+    overdue: nonnegativeCount(payload.stats?.overdue),
   };
 }
 

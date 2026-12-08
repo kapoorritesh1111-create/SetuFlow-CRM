@@ -41,7 +41,13 @@ async function fetchMembers(organizationId: string): Promise<Member[]> {
   } catch { return []; }
 }
 
-export function ChatThread({ entityType, entityId, conversationId, organizationId, autoCreateTitle, autoEnrollUsers, compact = false, currentUserId, currentUserName }: ChatThreadProps) {
+export function ChatThread(props: ChatThreadProps) {
+  // Drafts, in-flight responses and reply targets belong to one conversation.
+  const identity = JSON.stringify([props.organizationId, props.currentUserId, props.conversationId, props.entityType, props.entityId]);
+  return <ChatThreadSession key={identity} {...props} />;
+}
+
+function ChatThreadSession({ entityType, entityId, conversationId, organizationId, autoCreateTitle, autoEnrollUsers, compact = false, currentUserId, currentUserName }: ChatThreadProps) {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(conversationId ?? null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [message, setMessage] = useState("");
@@ -70,6 +76,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unreadFromId, setUnreadFromId] = useState<string | null>(null);
+  const sendingRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const messageAreaRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -166,14 +173,34 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
   function cancelEdit() { setEditingId(null); setEditingContent(""); }
   async function toggleReaction(id: string, emoji: string) { if (id.startsWith("temp-")) return; const already = (reactions[id] ?? []).some((r) => r.user_id === currentUserId && r.emoji === emoji); const local: Reaction = { id: `local-${Date.now()}`, message_id: id, user_id: currentUserId, user_name: currentUserName, emoji, created_at: new Date().toISOString() }; setReactions((cur) => ({ ...cur, [id]: already ? (cur[id] ?? []).filter((r) => !(r.user_id === currentUserId && r.emoji === emoji)) : [...(cur[id] ?? []), local] })); try { const res = await fetch("/api/chat/reactions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message_id: id, emoji, user_name: currentUserName }) }); if (!res.ok) throw new Error("Reaction failed"); } finally { if (activeConversationId) void loadReactions(activeConversationId); } }
   async function saveEdit() { if (!editingId || !editingContent.trim()) return; const id = editingId, content = editingContent.trim(), previous = messages; cancelEdit(); setMessages((cur) => cur.map((m) => m.id === id ? { ...m, content, edited_at: new Date().toISOString() } : m)); try { const res = await fetch("/api/chat/messages", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, content }) }); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Message was not edited"); if (data.message) setMessages((cur) => cur.map((m) => m.id === id ? data.message : m)); } catch (err) { setMessages(previous); setError(err instanceof Error ? err.message : "Message was not edited"); } }
-  async function uploadFiles(files: FileList | File[]) { if (!activeConversationId || !allowUpload) return; setUploading(true); setError(null); try { for (const file of Array.from(files)) { if (file.size > MAX_UPLOAD_BYTES) throw new Error(`${file.name} is larger than 10MB`); const form = new FormData(); form.append("file", file); form.append("conversation_id", activeConversationId); const res = await fetch("/api/chat/upload", { method: "POST", body: form }); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Upload failed"); setAttachments((cur) => [...cur, data.attachment]); } } catch (err) { setError(err instanceof Error ? err.message : "Upload failed"); } finally { setUploading(false); if (fileRef.current) fileRef.current.value = ""; } }
+  async function uploadFiles(files: FileList | File[]) { if (!activeConversationId || !allowUpload || sendingRef.current) return; setUploading(true); setError(null); try { for (const file of Array.from(files)) { if (file.size > MAX_UPLOAD_BYTES) throw new Error(`${file.name} is larger than 10MB`); const form = new FormData(); form.append("file", file); form.append("conversation_id", activeConversationId); const res = await fetch("/api/chat/upload", { method: "POST", body: form }); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Upload failed"); setAttachments((cur) => [...cur, data.attachment]); } } catch (err) { setError(err instanceof Error ? err.message : "Upload failed"); } finally { setUploading(false); if (fileRef.current) fileRef.current.value = ""; } }
   async function send(event: FormEvent) {
-    event.preventDefault(); const content = message.trim(); if ((!content && attachments.length === 0) || !activeConversationId || sending) return;
-    const pending = allowUpload ? attachments : [], parentId = replyingTo?.id ?? threadParent?.id ?? null; const optimistic: Message = { id: `temp-${Date.now()}`, content, sender_id: currentUserId, sender_name: currentUserName, created_at: new Date().toISOString(), attachments: pending, parent_message_id: parentId, reply_count: 0 };
-    setMessage(""); setAttachments([]); setReplyingTo(null); setSending(true); setShowMentions(false); setMessages((cur) => [...cur, optimistic]);
-    try { const res = await fetch("/api/chat/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId, conversation_id: activeConversationId, content, sender_name: currentUserName, mentions: mentionIds, mention_support: supportGroupSelected && activeConversationId === supportGroupFor, attachments: pending, parent_message_id: parentId }) }); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Message was not sent"); setSupportGroupSelected(false); if (data.message) setMessages((cur) => [...cur.filter((m) => m.id !== optimistic.id && m.id !== data.message.id), data.message].slice(-50)); }
-    catch (err) { setMessages((cur) => cur.filter((m) => m.id !== optimistic.id)); setMessage(content); setAttachments(pending); setError(err instanceof Error ? err.message : "Message was not sent"); }
-    finally { setMentionIds([]); setSending(false); }
+    event.preventDefault();
+    const content = message.trim();
+    const pending = allowUpload ? attachments : [];
+    if ((!content && pending.length === 0) || !activeConversationId || !knownThread || sendingRef.current || uploading) return;
+    const parentId = replyingTo?.id ?? threadParent?.id ?? null;
+    const optimistic: Message = { id: `temp-${Date.now()}`, content, sender_id: currentUserId, sender_name: currentUserName, created_at: new Date().toISOString(), attachments: pending, parent_message_id: parentId, reply_count: 0 };
+    sendingRef.current = true;
+    setSending(true); setError(null); setShowMentions(false); setShowComposerEmoji(false);
+    setMessages((cur) => [...cur, optimistic]);
+    try {
+      const res = await fetch("/api/chat/messages", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ organization_id: organizationId, conversation_id: activeConversationId, content, sender_name: currentUserName, mentions: mentionIds, mention_support: supportGroupSelected && activeConversationId === supportGroupFor, attachments: pending, parent_message_id: parentId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Message was not sent");
+      setMessage(""); setAttachments([]); setReplyingTo(null); setSupportGroupSelected(false); setMentionIds([]);
+      if (data.message) setMessages((cur) => [...cur.filter((m) => m.id !== optimistic.id && m.id !== data.message.id), data.message].slice(-50));
+    } catch (err) {
+      // A retry must keep the exact reply and notification targets as well as the draft.
+      setMessages((cur) => cur.filter((m) => m.id !== optimistic.id));
+      setError(err instanceof Error ? err.message : "Message was not sent");
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
   }
   async function removeMessage(id: string) {
     if (id.startsWith("temp-")) return;
@@ -220,7 +247,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
       {threadParent && (
         <div style={{ padding: 10, borderBottom: "1px solid #e2e8f0", background: "#fff", display: "flex", justifyContent: "space-between", gap: 10 }}>
           <strong>Thread: {threadParent.sender_name}</strong>
-          <button type="button" onClick={() => { setThreadParent(null); setReplyingTo(null); }} style={pill}>Back</button>
+          <button type="button" disabled={sending} onClick={() => { setThreadParent(null); setReplyingTo(null); }} style={pill}>Back</button>
         </div>
       )}
 
@@ -270,8 +297,8 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
             onSetEditingContent={setEditingContent}
             onCancelEdit={cancelEdit}
             onSaveEdit={() => void saveEdit()}
-            onSetReplyingTo={setReplyingTo}
-            onSetThreadParent={setThreadParent}
+            onSetReplyingTo={(value) => { if (!sendingRef.current) setReplyingTo(value); }}
+            onSetThreadParent={(value) => { if (!sendingRef.current) setThreadParent(value); }}
             onToggleReaction={(id, emoji) => void toggleReaction(id, emoji)}
             onRemoveMessage={removeMessage}
             onPinMessage={pinMessage}
@@ -315,7 +342,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
             {replyingTo && (
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#f1f5f9", borderRadius: 12, padding: "6px 10px", fontSize: 12, borderLeft: "3px solid #279491" }}>
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Replying to <strong>{replyingTo.sender_name}</strong>: {(replyingTo.content || "Attachment").slice(0, 80)}</span>
-                <button type="button" onClick={() => setReplyingTo(null)} style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: 14, color: "#94a3b8", flexShrink: 0 }}>✕</button>
+                <button type="button" disabled={sending} onClick={() => setReplyingTo(null)} style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: 14, color: "#94a3b8", flexShrink: 0 }}>✕</button>
               </div>
             )}
             {attachments.length > 0 && (
@@ -323,7 +350,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
                 {attachments.map((f) => (
                   <span key={f.storage_path} style={{ border: "1px solid #dbe7ea", borderRadius: 999, padding: "4px 8px", fontSize: 11 }}>
                     {f.name}
-                    <button type="button" onClick={() => setAttachments((cur) => cur.filter((x) => x.storage_path !== f.storage_path))} style={{ border: "none", background: "transparent", cursor: "pointer" }}>x</button>
+                    <button type="button" disabled={sending} onClick={() => setAttachments((cur) => cur.filter((x) => x.storage_path !== f.storage_path))} style={{ border: "none", background: "transparent", cursor: "pointer" }}>x</button>
                   </span>
                 ))}
               </div>
@@ -337,7 +364,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
           <input ref={fileRef} type="file" multiple onChange={(e) => { if (e.target.files) void uploadFiles(e.target.files); }} style={{ display: "none" }} />
 
           {/* attach button */}
-          <button type="button" onClick={() => fileRef.current?.click()} disabled={!activeConversationId || uploading}
+          <button type="button" onClick={() => fileRef.current?.click()} disabled={!activeConversationId || uploading || sending}
             style={{ ...pill, width: 36, height: 36, padding: 0, flexShrink: 0, fontSize: 16 }}>
             📎
           </button>
@@ -345,7 +372,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
 
           {/* emoji picker for composer */}
           <div style={{ position: "relative", flexShrink: 0 }} ref={composerEmojiRef}>
-            <button type="button" onClick={() => setShowComposerEmoji(!showComposerEmoji)}
+            <button type="button" disabled={sending} onClick={() => setShowComposerEmoji(!showComposerEmoji)}
               style={{ ...pill, width: 36, height: 36, padding: 0, fontSize: 16, background: showComposerEmoji ? "#f1f5f9" : "#fff" }}>
               😊
             </button>
@@ -367,6 +394,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
           <textarea
             ref={composerRef}
             value={message}
+            readOnly={sending}
             onChange={(e) => { updateInput(e.target.value); autoResize(); }}
             onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(e as unknown as FormEvent); } }}
             placeholder="Message... type @ to mention"
@@ -375,8 +403,8 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
           />
 
           {/* send button */}
-          <button type="submit" disabled={(!message.trim() && attachments.length === 0) || sending || !activeConversationId}
-            style={{ border: "none", borderRadius: 999, padding: "10px 18px", background: "#279491", color: "#fff", fontWeight: 700, fontSize: 13, fontFamily: "inherit", opacity: (!message.trim() && attachments.length === 0) || sending || !activeConversationId ? .55 : 1, flexShrink: 0, cursor: "pointer" }}>
+          <button type="submit" disabled={(!message.trim() && attachments.length === 0) || sending || uploading || !knownThread || !activeConversationId}
+            style={{ border: "none", borderRadius: 999, padding: "10px 18px", background: "#279491", color: "#fff", fontWeight: 700, fontSize: 13, fontFamily: "inherit", opacity: (!message.trim() && attachments.length === 0) || sending || uploading || !knownThread || !activeConversationId ? .55 : 1, flexShrink: 0, cursor: "pointer" }}>
             {uploading ? "Uploading" : "Send"}
           </button>
         </form>

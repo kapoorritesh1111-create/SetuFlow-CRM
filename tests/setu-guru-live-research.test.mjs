@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 const widget = readFileSync('src/features/setu-guru/setu-guru-widget.tsx', 'utf8');
 const route = readFileSync('src/app/api/setu-guru/research/route.ts', 'utf8');
+const orgSearch = readFileSync('src/app/api/setu-guru/org-search/route.ts', 'utf8');
 const manifest = readFileSync('public/setu-guru/knowledge-manifest.json', 'utf8');
 
 test('Setu Guru includes live research docs and manifest entries', () => {
@@ -21,9 +22,10 @@ test('Setu Guru includes live research docs and manifest entries', () => {
 });
 
 test('Setu Guru widget and API mention source-backed live research', () => {
-  assert.match(widget, /live-industry-research/);
+  assert.match(widget, /Ask live research follow-up/);
   assert.match(widget, /HSN codes/);
-  assert.match(widget, /api\/setu-guru\/research/);
+  assert.match(widget, /api\/setu-guru\/org-search/);
+  assert.match(orgSearch, /buildLiveResearchExecutionAnswer/);
   assert.match(route, /web_search_preview/);
   assert.match(route, /SETU_GURU_ALLOW_WRITEBACK/);
   assert.match(route, /Do not claim master data has been changed/);

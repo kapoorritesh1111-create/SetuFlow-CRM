@@ -9,7 +9,9 @@ import {
 const maxAudioBytes = 3 * 1024 * 1024;
 const maxAudioMs = 2 * 60 * 1000;
 const maxQuestion = 500;
-const safeContextRoutes = new Set(['/setu-guru','/dashboard','/leads','/leads/inbound','/quotes','/orders','/reports','/analytics']);
+const maxExpertQuestion = 3000;
+const priorAnswerHeading = "\n\nPrior Guru answer for context:\n";
+const safeContextRoutes = new Set(['/setu-guru','/mobile/guru','/dashboard','/leads','/leads/inbound','/quotes','/orders','/reports','/analytics']);
 const maxAnswer = 4000;
 const fieldClass = 'w-full min-w-0 rounded-ctl border border-line bg-surface-1 px-3 py-2 text-sm text-content-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500';
 const buttonClass = 'inline-flex min-h-11 items-center justify-center rounded-ctl border border-line bg-surface-1 px-3 py-2 text-sm font-semibold text-content-primary hover:bg-brand-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50';
@@ -136,10 +138,11 @@ function useLocalVoiceNote(active: boolean, setStatus: (status: Status) => void)
   return { audio, url, useFile, clear: () => setAudio(null), recordSupported, recording, openingMicrophone, start, stop: () => releaseCapture(true) };
 }
 
-export function GuruLearningTools({ capabilities, route, lastQuestion, requestedAsk }: {
+export function GuruLearningTools({ capabilities, route, lastQuestion, lastReviewedAnswer, requestedAsk }: {
   capabilities: GuruLearningCapabilities;
   route: string;
   lastQuestion?: string;
+  lastReviewedAnswer?: string;
   requestedAsk?: AskDraft | null;
 }) {
   const { enabled, canTeach, expertAvailable, canReviewExpert } = capabilities;
@@ -175,7 +178,7 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, requested
   useEffect(() => {
     if (!enabled || !expertAvailable || !requestedAsk || requestPending.current || previousAsk.current === requestedAsk.version) return;
     previousAsk.current = requestedAsk.version;
-    setQuestion(requestedAsk.question.slice(0, maxQuestion));
+    setQuestion(requestedAsk.question.slice(0, maxExpertQuestion));
     setStatus(null);
     setSentHref(null);
     setPanel('ask');
@@ -247,7 +250,7 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, requested
     setShownReply(null);
     if (busy === 'cases' || busy === 'manage') setBusy(false);
     setRetireId(null);
-    if (active && next === 'ask' && !question.trim()) setQuestion(lastQuestion?.slice(0, maxQuestion) ?? '');
+    if (active && next === 'ask' && !question.trim()) setQuestion(lastQuestion?.slice(0, maxExpertQuestion) ?? '');
     if (panel === 'teach' && (next !== 'teach' || !active)) {
       setAudioConsent(false);
       if (activeReply) {
@@ -382,7 +385,7 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, requested
     if (!canTeach || !entry.answer) return;
     setActiveReply(null);
     setShownReply(null);
-    setLessonQuestion(entry.question.slice(0, maxQuestion));
+    setLessonQuestion(entry.question.split(priorAnswerHeading)[0].slice(0, maxQuestion));
     setLessonAnswer(entry.answer);
     setLessonSource('expert');
     setSourceCaseId(entry.caseId);
@@ -436,8 +439,15 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, requested
       {panel === 'ask' && expertAvailable && (
         <form id={`${id}-ask`} onSubmit={sendExpert} className="mt-3 space-y-3 border-t border-line pt-3">
           <label className="block text-sm font-semibold" htmlFor={`${id}-ask-question`}>Your question for Akshay</label>
-          <textarea ref={askRef} dir="auto" id={`${id}-ask-question`} className={fieldClass} value={question} rows={3} maxLength={maxQuestion} required onChange={(event) => { setQuestion(event.target.value); setSentHref(null); }} />
+          <textarea ref={askRef} dir="auto" id={`${id}-ask-question`} className={fieldClass} value={question} rows={3} maxLength={maxExpertQuestion} required onChange={(event) => { setQuestion(event.target.value); setSentHref(null); }} />
           <p className="text-xs text-content-muted">This opens a private Setu Chat DM. Only what you enter here is sent; Guru does not publish the chat.</p>
+          {lastReviewedAnswer && question.trim() && !question.includes(priorAnswerHeading) && question.trim().length + priorAnswerHeading.length < maxExpertQuestion && (
+            <button type="button" className={buttonClass} disabled={locked} onClick={() => {
+              const draft = question.trim() + priorAnswerHeading + lastReviewedAnswer;
+              setQuestion(draft.slice(0, maxExpertQuestion));
+              setSentHref(null);
+            }}>Add the last reviewed Guru answer to this draft</button>
+          )}
           {canShareContext && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={includeRoute} onChange={(event) => setIncludeRoute(event.target.checked)} /> Include a link to this workspace page</label>}
           <div className="flex flex-wrap gap-2">
             <button type="submit" className={primaryClass} disabled={locked || Boolean(sentHref) || question.trim().length < 5}>{busy === 'ask' ? 'Sending…' : 'Send private DM'}</button>
@@ -480,7 +490,7 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, requested
           {summary && <>
             <details className="rounded-ctl border border-line p-3 text-sm">
               <summary className="cursor-pointer font-semibold">Learning signals (last 30 days)</summary>
-              <p className="mt-2 text-xs text-content-muted">Counts only. Private questions and customer conversations are not shown here.</p>
+              <p className="mt-2 text-xs text-content-muted">Counts only. Question topics show matches in approved lessons, not every Guru reply. Private questions and customer conversations are not shown here.</p>
               {summary.activity.length > 0 && <ul aria-label="Guru question topics" className="mt-2 space-y-1">{summary.activity.map((row) => <li key={`${row.topic}-${row.outcome}`}>{row.topic.replaceAll('_', ' ')} · {row.outcome.replaceAll('_', ' ')}: {row.count}</li>)}</ul>}
               {summary.workflow.length > 0 && <ul aria-label="Workflow signals" className="mt-2 space-y-1">{summary.workflow.map((row) => <li key={row.event}>{row.event.replaceAll('_', ' ')}: {row.count}</li>)}</ul>}
               {!summary.activity.length && !summary.workflow.length && <p className="mt-2 text-content-muted">No signals yet.</p>}

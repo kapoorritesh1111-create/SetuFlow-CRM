@@ -61,6 +61,9 @@ export type QuoteWorkspaceListItem = {
   hasPriceOverride: boolean;
   latestApprovedAt: string | null;
   latestSentAt: string | null;
+  validUntil?: string | null;
+  /** Server projection for the Stark workspace only, never inferred from PDF/WhatsApp preparation. */
+  starkSendEvidence?: 'provider_receipt' | 'no_provider_receipt';
 };
 
 export type QuoteHistoryItem = {

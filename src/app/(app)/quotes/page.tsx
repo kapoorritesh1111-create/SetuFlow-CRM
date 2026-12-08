@@ -1,5 +1,7 @@
 import type { CSSProperties } from 'react';
 import { useStarkReference } from '@/lib/quotes/stark-reference-data';
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
+import { canLogBuyerOutcome, findRequestedQuote, getQuoteWorkState as getQuoteLifecycle, quoteWorkLabel, recordedQuoteDaysLeft, quoteCurrencyScope, type QuoteCurrencyScope } from '@/features/quotes/logic/quote-work-state';
 import Link from 'next/link';
 import { SupplierCostRequestsWorkspace } from '@/features/leads/components/supplier-cost-requests-workspace';
 import { MobileQuotesList } from '@/features/mobile/components/mobile-quotes-list';
@@ -53,11 +55,14 @@ import { DiscussionButton } from '@/components/chat/discussion-button';
 import { approveLeadQuoteAdjustment, rejectLeadQuoteAdjustment } from '@/features/leads/server/actions';
 import { logQuoteNegotiationResponse, markQuoteAsDirectOrder, recordQuoteOutcomeWorkflow } from '@/features/quotes/server/actions';
 
-const FILTER_STATUSES = ['all','active','sent','accepted','revision_requested','pending_approval','draft','cleanup','archive','rejected','expired'];
+const FILTER_STATUSES = ['all','active','sent','marked_sent','approved','accepted','revision_requested','pending_approval','draft','cleanup','archive','rejected','expired'];
+const QUOTE_LIST_COLUMNS = 'id, lead_id, status, currency, display_currency, notes, quote_number, created_at, updated_at, current_version_id, approval_required, approved_at, approved_by, notes_internal, archived_at, archive_reason, lifecycle_outcome, follow_up_at, last_customer_response_at, valid_until';
+const STARK_RECEIPT_COLUMNS = ',review_sent_version:industry_metadata->>customer_review_sent_version_id,review_sent_issuance:industry_metadata->>customer_review_sent_issuance_id,review_send_provider:industry_metadata->>customer_review_provider_id,review_sent_at:industry_metadata->>customer_review_sent_at';
 const FILTER_MODES = ['all','buyers','suppliers'];
 const GROUP_MODES = ['priority','lifecycle','value','customer','product'] as const;
 
 type QuoteWorkspaceItem = ReturnType<typeof buildQuotesPageViewModel>['items'][number];
+type QuoteWorkspaceRow = Parameters<typeof buildQuotesPageViewModel>[0]['quotes'][number] & QuoteEnhancementMeta;
 type QuoteLifecycleRow = {
   id: string;
   quote_id: string;
@@ -80,6 +85,7 @@ type CustomerGroup = {
   contactName: string | null;
   leadType: string | null;
   quotes: EnhancedQuoteItem[];
+  moneyScope: QuoteCurrencyScope;
   proposedValue: number;
   acceptedValue: number;
   orderValue: number;
@@ -87,6 +93,9 @@ type CustomerGroup = {
   archiveValue: number;
   quoteCount: number;
   sentCount: number;
+  markedSentCount: number;
+  readyCount: number;
+  pendingCount: number;
   revisionCount: number;
   acceptedCount: number;
   cleanupCount: number;
@@ -100,6 +109,8 @@ function readSearchParam(value: string | string[] | undefined) {
 }
 
 function labelizeStatus(value: string) {
+  if (value === 'approved') return 'Ready to send';
+  if (value === 'marked_sent') return 'Marked sent · not verified';
   return value.replaceAll('_', ' ').replaceAll('-', ' ');
 }
 
@@ -115,33 +126,13 @@ function getValidityLabel(item: EnhancedQuoteItem) {
   if (status === 'accepted' || item.hasAcceptedContract) return { label: 'Order handoff', tone: 'green' as const, daysLeft: null as number | null };
   if (status === 'expired') return { label: 'Archived expiry', tone: 'slate' as const, daysLeft: 0 };
   if (status === 'rejected') return { label: 'Archived loss', tone: 'slate' as const, daysLeft: null as number | null };
-  if (status === 'draft') return { label: 'Not sent', tone: 'slate' as const, daysLeft: null as number | null };
-  const updatedAt = Date.parse(item.updatedAt);
-  if (!Number.isFinite(updatedAt)) return { label: 'Validity unknown', tone: 'slate' as const, daysLeft: null as number | null };
-  const daysSinceUpdate = Math.floor((Date.now() - updatedAt) / 86_400_000);
-  const daysLeft = Math.max(0, 7 - daysSinceUpdate);
+  if (['draft','approved','pending_approval'].includes(getQuoteLifecycle(item))) return { label: 'Not sent', tone: 'slate' as const, daysLeft: null as number | null };
+  const daysLeft = recordedQuoteDaysLeft(item.validUntil, new Date(), item.starkSendEvidence ? 'Asia/Kolkata' : 'UTC');
+  if (daysLeft === null) return { label: 'Validity unknown', tone: 'slate' as const, daysLeft };
+  if (daysLeft < 0) return { label: 'Past recorded validity', tone: 'rose' as const, daysLeft };
   if (daysLeft <= 1) return { label: `${daysLeft} days left`, tone: 'rose' as const, daysLeft };
   if (daysLeft <= 4) return { label: `${daysLeft} days left`, tone: 'amber' as const, daysLeft };
   return { label: `${daysLeft} days left`, tone: 'slate' as const, daysLeft };
-}
-
-function getQuoteLifecycle(item: EnhancedQuoteItem) {
-  const status = String(item.status ?? '').toLowerCase();
-  const lifecycle = String(item.lifecycle_outcome ?? '').toLowerCase();
-  const lineCount = item.lineItems?.length ?? 0;
-  const subtotal = Number(item.subtotal ?? 0);
-
-  // Zero-line / zero-value accepted records are cleanup candidates, not customer-level risk.
-  // They should not dominate the customer story once a valid sent/accepted quote exists.
-  if (lifecycle === 'cleanup_void_candidate') return 'cleanup';
-  if ((status === 'accepted' || lifecycle === 'accepted_handoff' || lifecycle === 'data_risk_review') && (lineCount === 0 || subtotal <= 0)) return 'cleanup';
-  if (lifecycle === 'revision_requested') return 'revision_requested';
-  if (status === 'expired' || lifecycle === 'expired_archived') return 'expired';
-  if (status === 'rejected' || lifecycle === 'rejected_archived') return 'rejected';
-  if (status === 'accepted' || item.hasAcceptedContract || lifecycle === 'accepted_handoff') return 'accepted';
-  if (status === 'sent' || status === 'approved' || lifecycle === 'sent_follow_up') return 'sent';
-  if (status === 'pending_approval') return 'pending_approval';
-  return 'draft';
 }
 
 function getQuoteActionLabel(item: EnhancedQuoteItem) {
@@ -149,7 +140,9 @@ function getQuoteActionLabel(item: EnhancedQuoteItem) {
     case 'cleanup': return 'Archive / void cleanup';
     case 'revision_requested': return 'Create revised quote';
     case 'accepted': return item.hasAcceptedContract ? 'Open order' : 'Move to Orders';
-    case 'sent': return 'Log outcome';
+    case 'sent': return canLogBuyerOutcome(item.status, 'sent') ? 'Log outcome' : 'Review customer response';
+    case 'marked_sent': return 'Check delivery evidence';
+    case 'approved': return 'Share quotation';
     case 'expired': return 'Clone new version';
     case 'rejected': return 'Review archive';
     case 'pending_approval': return 'Review approval';
@@ -158,7 +151,7 @@ function getQuoteActionLabel(item: EnhancedQuoteItem) {
 }
 
 function getStatusStyle(status: string, lifecycle?: string) {
-  const resolved = lifecycle === 'cleanup' ? 'cleanup' : lifecycle === 'revision_requested' ? 'revision_requested' : status;
+  const resolved = lifecycle === 'marked_sent' ? 'pending_approval' : lifecycle || status;
   const statusColors: Record<string,{bg:string;border:string;color:string}> = {
     draft:{bg:'#f1f5f9',border:'#e2e8f0',color:'#475569'},
     internal_review:{bg:'#f1f5f9',border:'#e2e8f0',color:'#475569'},
@@ -189,6 +182,9 @@ function getQuoteValueBucket(item: EnhancedQuoteItem) {
 }
 
 function getValueBreakdown(quotes: EnhancedQuoteItem[]) {
+  const moneyScope = quoteCurrencyScope(quotes);
+  const start = { moneyScope, proposedValue: 0, acceptedValue: 0, orderValue: 0, cleanupValue: 0, archiveValue: 0 };
+  if (moneyScope.status !== 'one') return start;
   return quotes.reduce((acc, quote) => {
     const amount = Number(quote.subtotal ?? 0);
     const bucket = getQuoteValueBucket(quote);
@@ -198,11 +194,16 @@ function getValueBreakdown(quotes: EnhancedQuoteItem[]) {
     if (bucket === 'cleanup') acc.cleanupValue += amount;
     if (bucket === 'archive') acc.archiveValue += amount;
     return acc;
-  }, { proposedValue: 0, acceptedValue: 0, orderValue: 0, cleanupValue: 0, archiveValue: 0 });
+  }, start);
 }
 
-function getCustomerExposure(group: Pick<CustomerGroup, 'proposedValue' | 'acceptedValue' | 'orderValue'>) {
-  return Math.max(group.proposedValue, group.acceptedValue, group.orderValue);
+function getCustomerExposure(group: Pick<CustomerGroup, 'proposedValue' | 'acceptedValue' | 'orderValue' | 'moneyScope'>) {
+  return group.moneyScope.status === 'one' ? Math.max(group.proposedValue, group.acceptedValue, group.orderValue) : null;
+}
+
+function formatSavedValue(amount: number, scope: QuoteCurrencyScope) {
+  return scope.status === 'one' ? formatQuoteMoney(amount, scope.currency)
+    : scope.status === 'mixed' ? 'Mixed currencies' : 'Currency unavailable';
 }
 
 
@@ -212,11 +213,15 @@ function getRecommendedAction(quotes: EnhancedQuoteItem[]) {
   const accepted = quotes.find((quote) => getQuoteLifecycle(quote) === 'accepted');
   if (accepted) return { tone: 'green' as const, title: 'Move to Orders', body: 'Accepted quote is live revenue intent. Continue execution in Orders.', quote: accepted };
   const sent = quotes.find((quote) => getQuoteLifecycle(quote) === 'sent');
-  if (sent) return { tone: getValidityLabel(sent).tone === 'rose' ? 'rose' as const : 'blue' as const, title: 'Follow up and log outcome', body: 'Record accepted, rejected, revision requested, no response, or expiry.', quote: sent };
-  const cleanup = quotes.find((quote) => getQuoteLifecycle(quote) === 'cleanup');
-  if (cleanup) return { tone: 'slate' as const, title: 'Cleanup zero-value record', body: 'Zero-line quote is not active value. Archive, void, or clone only if needed.', quote: cleanup };
+  if (sent) return { tone: getValidityLabel(sent).tone === 'rose' ? 'rose' as const : 'blue' as const, title: 'Follow up with customer', body: 'Review the recorded send and customer response.', quote: sent };
   const pending = quotes.find((quote) => getQuoteLifecycle(quote) === 'pending_approval');
   if (pending) return { tone: 'amber' as const, title: 'Review approval blocker', body: 'Quote cannot be sent until approval is complete.', quote: pending };
+  const marked = quotes.find((quote) => getQuoteLifecycle(quote) === 'marked_sent');
+  if (marked) return { tone: 'amber' as const, title: 'Check delivery evidence', body: 'This quote is marked sent, but there is no provider receipt for this version.', quote: marked };
+  const ready = quotes.find((quote) => getQuoteLifecycle(quote) === 'approved');
+  if (ready) return { tone: 'green' as const, title: 'Share approved quotation', body: 'Approval is complete. Open the governed send workflow to share the version.', quote: ready };
+  const cleanup = quotes.find((quote) => getQuoteLifecycle(quote) === 'cleanup');
+  if (cleanup) return { tone: 'slate' as const, title: 'Cleanup zero-value record', body: 'Zero-line quote is not active value. Archive, void, or clone only if needed.', quote: cleanup };
   const draft = quotes.find((quote) => getQuoteLifecycle(quote) === 'draft');
   if (draft) return { tone: 'slate' as const, title: 'Continue quote', body: 'Finish quote lines and readiness before sending.', quote: draft };
   return { tone: 'slate' as const, title: 'Review archive', body: 'No active quote decision remains. Use archive or clone a new version.', quote: quotes[0] };
@@ -238,7 +243,7 @@ function filterItems(items: EnhancedQuoteItem[], f: {q:string;status:string;comp
     if (mode && item.leadType !== mode) return false;
     if (f.status === 'active' && isArchiveLifecycle(lifecycle)) return false;
     if (f.status === 'archive' && !isArchiveLifecycle(lifecycle)) return false;
-    if (!['all','active','archive'].includes(f.status) && lifecycle !== f.status && item.status !== f.status) return false;
+    if (!['all','active','archive'].includes(f.status) && lifecycle !== f.status) return false;
     const updatedAt = Date.parse(item.updatedAt);
     if (from != null && Number.isFinite(updatedAt) && updatedAt < from) return false;
     if (toEnd != null && Number.isFinite(updatedAt) && updatedAt > toEnd) return false;
@@ -267,6 +272,7 @@ function groupQuotesByCustomer(items: EnhancedQuoteItem[]): CustomerGroup[] {
       contactName: sorted[0]?.contactName ?? null,
       leadType: sorted[0]?.leadType ?? null,
       quotes: sorted,
+      moneyScope: values.moneyScope,
       proposedValue: values.proposedValue,
       acceptedValue: values.acceptedValue,
       orderValue: values.orderValue,
@@ -274,6 +280,9 @@ function groupQuotesByCustomer(items: EnhancedQuoteItem[]): CustomerGroup[] {
       archiveValue: values.archiveValue,
       quoteCount: sorted.length,
       sentCount: sorted.filter((quote) => getQuoteLifecycle(quote) === 'sent').length,
+      markedSentCount: sorted.filter((quote) => getQuoteLifecycle(quote) === 'marked_sent').length,
+      readyCount: sorted.filter((quote) => getQuoteLifecycle(quote) === 'approved').length,
+      pendingCount: sorted.filter((quote) => getQuoteLifecycle(quote) === 'pending_approval').length,
       revisionCount: sorted.filter((quote) => getQuoteLifecycle(quote) === 'revision_requested').length,
       acceptedCount: sorted.filter((quote) => getQuoteLifecycle(quote) === 'accepted').length,
       cleanupCount: sorted.filter((quote) => getQuoteLifecycle(quote) === 'cleanup').length,
@@ -296,7 +305,9 @@ function priorityForLifecycle(lifecycle: string) {
     case 'accepted': return 2;
     case 'sent': return 3;
     case 'pending_approval': return 4;
-    case 'draft': return 5;
+    case 'marked_sent': return 5;
+    case 'approved': return 6;
+    case 'draft': return 7;
     case 'expired': return 8;
     case 'rejected': return 9;
     default: return 6;
@@ -331,16 +342,23 @@ function buildCustomerSections(customerGroups: CustomerGroup[], groupMode: strin
       makeSection('Follow-up Due', 'Sent quotes need outcomes', customerGroups.filter((group) => group.sentCount > 0), '#0c7fff', true),
       makeSection('Revision Requested', 'Buyer asked for a better quote', customerGroups.filter((group) => group.revisionCount > 0), '#d97706', true),
       makeSection('Order Handoff', 'Accepted value ready for Orders', customerGroups.filter((group) => group.acceptedCount > 0), '#059669', true),
+      makeSection('Pending approval', 'Quote approval still required', customerGroups.filter((group) => group.pendingCount > 0), '#d97706', true),
+      makeSection('Check sending', 'Marked sent without a provider receipt', customerGroups.filter((group) => group.markedSentCount > 0), '#d97706', true),
+      makeSection('Ready to send', 'Approved but not sent', customerGroups.filter((group) => group.readyCount > 0), '#059669', true),
+      makeSection('Draft', 'Quotations still being prepared', customerGroups.filter((group) => group.quotes.some((quote) => getQuoteLifecycle(quote) === 'draft')), '#64748b', true),
       makeSection('Cleanup / Void', 'Zero-value stale records', customerGroups.filter((group) => group.cleanupCount > 0), '#64748b', false),
       makeSection('Archive / Closed', 'Expired or rejected history', customerGroups.filter((group) => group.archiveCount > 0), '#64748b', false),
     ].filter((section) => section.groups.length > 0);
   }
 
   if (groupMode === 'value') {
+    const usdExposure = (group: CustomerGroup) => group.moneyScope.currency === 'USD' ? getCustomerExposure(group) : null;
     return [
-      makeSection('High Value', 'Exposure above USD 1,000', customerGroups.filter((group) => getCustomerExposure(group) >= 1000), '#059669', true),
-      makeSection('Standard Value', 'Exposure below USD 1,000', customerGroups.filter((group) => getCustomerExposure(group) > 0 && getCustomerExposure(group) < 1000), '#0c7fff', true),
-      makeSection('No Active Value', 'Cleanup, archive, or draft records', customerGroups.filter((group) => getCustomerExposure(group) <= 0), '#64748b', false),
+      makeSection('High Value', 'Exposure above USD 1,000', customerGroups.filter((group) => (usdExposure(group) ?? 0) >= 1000), '#059669', true),
+      makeSection('Standard Value', 'Positive exposure below USD 1,000', customerGroups.filter((group) => { const value = usdExposure(group) ?? 0; return value > 0 && value < 1000; }), '#0c7fff', true),
+      makeSection('Other currencies', 'Not compared to USD thresholds', customerGroups.filter((group) => group.moneyScope.status === 'one' && group.moneyScope.currency !== 'USD'), '#0c7fff', true),
+      makeSection('Mixed or unknown currency', 'Review individual quotations', customerGroups.filter((group) => group.moneyScope.status !== 'one'), '#64748b', true),
+      makeSection('No Active Value', 'No positive USD exposure', customerGroups.filter((group) => usdExposure(group) === 0), '#64748b', false),
     ].filter((section) => section.groups.length > 0);
   }
 
@@ -355,13 +373,17 @@ function buildCustomerSections(customerGroups: CustomerGroup[], groupMode: strin
       .map(([product, groups]) => makeSection(product, 'Grouped by primary selected quote product', groups, '#0c7fff', groups.length <= 8));
   }
 
+  const inQueue = (state: ReturnType<typeof getQuoteLifecycle>) => customerGroups.filter((group) => getQuoteLifecycle(group.recommended.quote) === state);
   return [
-    makeSection('Revision Requested', 'Buyer asked for a better quote', customerGroups.filter((group) => group.revisionCount > 0), '#d97706', true),
-    makeSection('Order Handoff', 'Accepted value ready for Orders', customerGroups.filter((group) => group.revisionCount === 0 && group.acceptedCount > 0), '#059669', true),
-    makeSection('Follow-up Due', 'Sent quotes need outcomes', customerGroups.filter((group) => group.revisionCount === 0 && group.acceptedCount === 0 && group.sentCount > 0), '#0c7fff', true),
-    makeSection('Cleanup / Void', 'Zero-value records are not active risk', customerGroups.filter((group) => group.revisionCount === 0 && group.acceptedCount === 0 && group.sentCount === 0 && group.cleanupCount > 0), '#64748b', false),
-    makeSection('Archive / Closed', 'Expired or rejected history', customerGroups.filter((group) => group.revisionCount === 0 && group.acceptedCount === 0 && group.sentCount === 0 && group.cleanupCount === 0 && group.archiveCount > 0), '#64748b', false),
-    makeSection('Draft / Other', 'Quotes still being prepared', customerGroups.filter((group) => group.revisionCount === 0 && group.acceptedCount === 0 && group.sentCount === 0 && group.cleanupCount === 0 && group.archiveCount === 0), '#64748b', true),
+    makeSection('Revision Requested', 'Buyer asked for a better quote', inQueue('revision_requested'), '#d97706'),
+    makeSection('Order Handoff', 'Accepted value ready for Orders', inQueue('accepted'), '#059669'),
+    makeSection('Follow-up Due', 'Sent quotes need outcomes', inQueue('sent'), '#0c7fff'),
+    makeSection('Pending approval', 'Quote approval still required', inQueue('pending_approval'), '#d97706'),
+    makeSection('Check sending', 'Marked sent without a provider receipt', inQueue('marked_sent'), '#d97706'),
+    makeSection('Ready to send', 'Approved but not sent', inQueue('approved'), '#059669'),
+    makeSection('Draft / Other', 'Quotes still being prepared', inQueue('draft'), '#64748b'),
+    makeSection('Cleanup / Void', 'Zero-value records are not active risk', inQueue('cleanup'), '#64748b', false),
+    makeSection('Archive / Closed', 'Expired or rejected history', customerGroups.filter((group) => isArchiveLifecycle(getQuoteLifecycle(group.recommended.quote))), '#64748b', false),
   ].filter((section) => section.groups.length > 0);
 }
 
@@ -490,16 +512,27 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
     return <SupplierCostRequestsData db={db} organizationId={organizationId} selectedId={selectedId} />;
   }
 
-  const quotesResult = await db
-    .from('quotes')
-    .select('id, lead_id, status, currency, display_currency, notes, quote_number, created_at, updated_at, current_version_id, approval_required, approved_at, approved_by, notes_internal, archived_at, archive_reason, lifecycle_outcome, follow_up_at, last_customer_response_at')
-    .eq('organization_id', organizationId)
-    .order('updated_at', { ascending: false })
-    .limit(500);
-  if (quotesResult.error) return <EmptyState title="Could not load quotes" description={String(quotesResult.error.message ?? 'Unknown error')} />;
-  const quotes = Array.isArray(quotesResult.data) ? quotesResult.data : [];
+  const isStark = organizationId === STARK_PACKMATE_ID;
+  const quoteColumns = QUOTE_LIST_COLUMNS + (isStark ? STARK_RECEIPT_COLUMNS : '');
+  const quotesQuery = db.from('quotes').select(quoteColumns).eq('organization_id', organizationId);
+  // The Owner approval queue must not be a filter on only the latest general quote page.
+  if (filters.status === 'pending_approval') {
+    quotesQuery.or('status.in.(pending_approval,approval_pending),and(approval_required.eq.true,approved_at.is.null)');
+  }
+  const quotesResult = await quotesQuery.order('updated_at', { ascending: false }).limit(500);
+  if (quotesResult.error && !selectedQuoteId) return <EmptyState title="Could not load quotes" description="The quote worklist could not be loaded. Refresh or try again later." />;
+  const quotes: QuoteWorkspaceRow[] = Array.isArray(quotesResult.data) ? quotesResult.data : [];
+  const approvalViewBounded = filters.status === 'pending_approval' && quotes.length === 500;
+  const requestedQuote = selectedQuoteId ? await findRequestedQuote<QuoteWorkspaceRow>(selectedQuoteId, quotes, async (id) =>
+    await db.from('quotes').select(quoteColumns).eq('organization_id', organizationId).eq('id', id).maybeSingle(),
+  ) : null;
+  if (selectedQuoteId && !requestedQuote) {
+    return <EmptyState title="Requested quotation unavailable" description="This quotation could not be opened in the current workspace. Return to Quotes and choose a record you can access." />;
+  }
+  if (requestedQuote && !quotes.some((quote: any) => quote.id === requestedQuote.id)) quotes.push(requestedQuote);
 
   if (!quotes.length) {
+    if (filters.status === 'pending_approval') return <EmptyState title="No quotations pending approval" description="There are no matching records in this workspace’s current approval queue." />;
     return (
       <div style={{padding:'24px',background:'#f0f4f8',minHeight:'100vh'}}>
         <div className="rounded-panel border border-slate-200 bg-white p-8 text-center">
@@ -515,7 +548,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
 
   const [leadsResult, versionsResult, negotiationsResult, communicationsResult, contractsResult, lineItemsResult, lifecycleEventsResult] = await Promise.all([
     db.from('leads').select('id, company_name, contact_name, lead_type').eq('organization_id', organizationId).in('id', leadIds),
-    db.from('quote_versions').select('id, quote_id, version_no, status, created_at, approved_at, sent_at').in('quote_id', quoteIds).order('created_at', {ascending: false}),
+    db.from('quote_versions').select('id, quote_id, version_no, status, created_at, approved_at, sent_at, valid_until').in('quote_id', quoteIds).order('created_at', {ascending: false}),
     db.from('quote_negotiation_events').select('id, quote_id, event_type, message, created_at, actor_name').in('quote_id', quoteIds).order('created_at', {ascending: false}),
     db.from('communications').select('id, quote_id, subject, summary, status, created_at').in('quote_id', quoteIds).order('created_at', {ascending: false}),
     db.from('contracts').select('id, quote_id, status, signed_at, starts_on, commercial_lock_state, commercial_snapshot').eq('organization_id', organizationId).in('quote_id', quoteIds),
@@ -523,7 +556,21 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
     db.from('quote_lifecycle_events').select('id, quote_id, event_type, outcome, message, created_at').eq('organization_id', organizationId).in('quote_id', quoteIds).order('created_at', { ascending: false }),
   ]);
 
-  const lineItems = Array.isArray(lineItemsResult.data) ? lineItemsResult.data : [];
+  const focusId = requestedQuote?.id;
+  const [focusedLines, focusedVersions, focusedLead, focusedContract] = focusId ? await Promise.all([
+    db.from('quote_line_items').select('id, quote_id, product_id, quantity, unit_price, currency, catalog_price_amount, catalog_price_currency, is_price_overridden, override_reason, notes').eq('quote_id', focusId),
+    db.from('quote_versions').select('id, quote_id, version_no, status, created_at, approved_at, sent_at, valid_until').eq('quote_id', focusId).order('created_at', {ascending: false}),
+    db.from('leads').select('id, company_name, contact_name, lead_type').eq('organization_id', organizationId).eq('id', requestedQuote.lead_id),
+    db.from('contracts').select('id, quote_id, status, signed_at, starts_on, commercial_lock_state, commercial_snapshot').eq('organization_id', organizationId).eq('quote_id', focusId),
+  ]) : [null, null, null, null];
+  if ([focusedLines, focusedVersions, focusedLead, focusedContract].some((result) => result?.error)) {
+    return <EmptyState title="Quotation details unavailable" description="The requested quotation was found, but its linked details could not be loaded. Refresh before taking any action." />;
+  }
+  const listData = (result: any): any[] => Array.isArray(result?.data) ? result.data : [];
+  const replaceFocused = (base: any, focus: any, foreignId = 'quote_id') => focus
+    ? [...listData(base).filter((row) => row[foreignId] !== (foreignId === 'id' ? requestedQuote?.lead_id : focusId)), ...listData(focus)]
+    : listData(base);
+  const lineItems = replaceFocused(lineItemsResult, focusedLines);
   const productIds = [...new Set(lineItems.map((l: any) => l.product_id).filter(Boolean))];
   const productsResult = productIds.length ? await db.from('products').select('id, name, sku').eq('organization_id', organizationId).in('id', productIds) : { data: [], error: null };
   const variantsResult = productIds.length
@@ -565,11 +612,11 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
   const baseViewModelInput = {
     quotes,
     organizationId,
-    leads: Array.isArray(leadsResult.data) ? leadsResult.data : [],
-    versions: Array.isArray(versionsResult.data) ? versionsResult.data : [],
+    leads: replaceFocused(leadsResult, focusedLead, 'id'),
+    versions: replaceFocused(versionsResult, focusedVersions),
     negotiations: Array.isArray(negotiationsResult.data) ? negotiationsResult.data : [],
     communications: Array.isArray(communicationsResult.data) ? communicationsResult.data : [],
-    contracts: Array.isArray(contractsResult.data) ? contractsResult.data : [],
+    contracts: replaceFocused(contractsResult, focusedContract),
     lineItems,
     products: pricedProducts,
   };
@@ -589,7 +636,9 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
   }));
   const filteredItems = filterItems(enhancedItems, filters);
   const customerGroups = groupQuotesByCustomer(filteredItems);
-  const selected = (selectedQuoteId ? enhancedItems.find(i => i.id === selectedQuoteId) : null) ?? customerGroups[0]?.recommended.quote ?? filteredItems[0] ?? enhancedItems[0];
+  const selected = requestedQuote
+    ? enhancedItems.find(i => i.id === requestedQuote.id)
+    : customerGroups[0]?.recommended.quote ?? filteredItems[0];
   const selectedGroup = customerGroups.find((group) => group.quotes.some((quote) => quote.id === selected?.id)) ?? groupQuotesByCustomer(selected ? [selected] : [])[0];
   const selectedMode = selected?.leadType === 'buyer' ? 'buyers' : selected?.leadType === 'supplier' ? 'suppliers' : null;
   const selectedOrderHref = selected ? buildOrdersHref({notice:'quote-accepted',quoteId:selected.id,leadId:selected.leadId,handoff:'quote-to-orders',sourceQuoteId:selected.id}, selectedMode) : PRODUCT_ROUTES.app.orders;
@@ -715,6 +764,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
   const archiveCount = enhancedItems.filter((quote) => isArchiveLifecycle(getQuoteLifecycle(quote))).length;
   const filteredValues = getValueBreakdown(filteredActiveItems);
   const selectedValues = selectedGroup ? {
+    moneyScope: selectedGroup.moneyScope,
     proposedValue: selectedGroup.proposedValue,
     acceptedValue: selectedGroup.acceptedValue,
     orderValue: selectedGroup.orderValue,
@@ -733,6 +783,10 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
     if (next.group !== 'priority') params.set('group', next.group);
     return params.toString() ? `/quotes?${params.toString()}` : '/quotes';
   };
+  const quoteFocusHref = (id: string) => {
+    const path = filterHref({});
+    return `${path}${path.includes('?') ? '&' : '?'}quoteId=${encodeURIComponent(id)}`;
+  };
   const activeQuoteFilterChips = [
     filters.q.trim() ? { key: 'q', label: `Search: ${filters.q.trim()}`, href: filterHref({ q: '' }), tone: 'blue' as const } : null,
     filters.status !== 'active' ? { key: 'status', label: `Lifecycle: ${labelizeStatus(filters.status)}`, href: filterHref({ status: 'active' }), tone: 'amber' as const } : null,
@@ -743,6 +797,9 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
   const selectedIsAccepted = selectedLifecycle === 'accepted';
   const selectedIsPending = selectedLifecycle === 'pending_approval';
   const selectedIsSent = selectedLifecycle === 'sent';
+  const selectedIsMarkedSent = selectedLifecycle === 'marked_sent';
+  const selectedIsReady = selectedLifecycle === 'approved';
+  const selectedCanLogOutcome = selected ? canLogBuyerOutcome(selected.status, selectedLifecycle) : false;
   const selectedIsRevision = selectedLifecycle === 'revision_requested';
   const selectedIsCleanup = selectedLifecycle === 'cleanup';
   const selectedIsArchive = isArchiveLifecycle(selectedLifecycle);
@@ -756,7 +813,8 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
     <>
       <div className="md:hidden">
         {quoteNotice ? <div className="px-4 pt-3"><StateMessage title={quoteNotice.title} description={quoteNotice.description} tone={quoteNotice.tone} /></div> : null}
-        <MobileQuotesList items={filteredItems} organizationId={organizationId} currentUserId={workspace?.user?.id ?? ''} currentUserName={workspace?.profile?.full_name ?? workspace?.user?.email ?? 'User'} />
+        {approvalViewBounded ? <p className="px-4 pt-3 text-small text-content-muted">Showing up to 500 most recently updated approval candidates.</p> : null}
+        <MobileQuotesList key={requestedQuote?.id ?? 'quote-list'} initialItem={requestedQuote ? selected : undefined} items={filteredItems} organizationId={organizationId} currentUserId={workspace?.user?.id ?? ''} currentUserName={workspace?.profile?.full_name ?? workspace?.user?.email ?? 'User'} />
       </div>
       <div className="hidden md:block">
     <div style={{fontFamily:'var(--font-jakarta), -apple-system, BlinkMacSystemFont, system-ui, sans-serif',fontSize:'13px',lineHeight:'1.5',color:'#1e293b'}}>
@@ -765,7 +823,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
         <section style={{background:'white',border:'1px solid #dbe4ef',borderRadius:'20px',boxShadow:'0 10px 28px rgba(15,23,42,.06)',padding:'10px 12px'}}>
           <div style={{display:'grid',gridTemplateColumns:'repeat(6,minmax(0,1fr))',gap:'8px',marginBottom:'10px'}}>
             {[
-              ['Follow-up', sentActiveCount, 'Sent outcomes', 'blue', 'sent'],
+              ['Follow-up', sentActiveCount, isStark ? 'Send confirmed' : 'Sent outcomes', 'blue', 'sent'],
               ['Revisions', revisionCount, 'Better quote', 'amber', 'revision_requested'],
               ['Order handoff', acceptedCount, 'Accepted value', 'green', 'accepted'],
               ['Cleanup', cleanupCount, 'Zero-value records', 'slate', 'cleanup'],
@@ -780,7 +838,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
           </div>
           <form action="/quotes" style={{display:'grid',gridTemplateColumns:'minmax(240px,1.25fr) repeat(6,minmax(112px,.7fr)) auto',gap:'8px',alignItems:'end'}}>
             <label style={{display:'grid',gap:'4px'}}><span style={filterLabelStyle()}>Search</span><input name="q" defaultValue={filters.q} placeholder="Customer, quote, product, contact..." style={filterInputStyle()} /></label>
-            <label style={{display:'grid',gap:'4px'}}><span style={filterLabelStyle()}>Lifecycle</span><select name="status" defaultValue={filters.status} style={filterInputStyle()}>{FILTER_STATUSES.map(s => <option key={s} value={s}>{s==='all'?'All quotes':s==='active'?'Active':labelizeStatus(s)}</option>)}</select></label>
+            <label style={{display:'grid',gap:'4px'}}><span style={filterLabelStyle()}>Lifecycle</span><select name="status" defaultValue={filters.status} style={filterInputStyle()}>{FILTER_STATUSES.map(s => <option key={s} value={s}>{s==='all'?'All quotes':s==='active'?'Active':s==='sent'&&isStark?'Send confirmed':labelizeStatus(s)}</option>)}</select></label>
             <label style={{display:'grid',gap:'4px'}}><span style={filterLabelStyle()}>Customer</span><input name="company" defaultValue={filters.company} placeholder="Any" style={filterInputStyle()} /></label>
             <label style={{display:'grid',gap:'4px'}}><span style={filterLabelStyle()}>From</span><input name="from" type="date" defaultValue={filters.from} style={filterInputStyle()} /></label>
             <label style={{display:'grid',gap:'4px'}}><span style={filterLabelStyle()}>To</span><input name="to" type="date" defaultValue={filters.to} style={filterInputStyle()} /></label>
@@ -793,7 +851,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
               {activeQuoteFilterChips.length ? activeQuoteFilterChips.map((chip) => <Link key={chip.key} href={chip.href} style={activeChipStyle(chip.tone)}>{chip.label}</Link>) : <span style={{fontSize:'11px',fontWeight:800,color:'#64748b'}}>Active lifecycle view</span>}
               {activeQuoteFilterChips.length ? <Link href="/quotes" className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-extrabold text-slate-600 transition hover:bg-slate-50">Clear all</Link> : null}
             </div>
-            <div style={{fontSize:'11px',fontWeight:850,color:'#64748b'}}>Proposed {formatQuoteMoney(filteredValues.proposedValue,'USD')} · Accepted {formatQuoteMoney(filteredValues.acceptedValue,'USD')} · Order {formatQuoteMoney(filteredValues.orderValue,'USD')} · Cleanup {formatQuoteMoney(filteredValues.cleanupValue,'USD')}</div>
+            <div style={{fontSize:'11px',fontWeight:850,color:'#64748b'}}>Proposed {formatSavedValue(filteredValues.proposedValue,filteredValues.moneyScope)} · Accepted {formatSavedValue(filteredValues.acceptedValue,filteredValues.moneyScope)} · Order {formatSavedValue(filteredValues.orderValue,filteredValues.moneyScope)} · Cleanup {formatSavedValue(filteredValues.cleanupValue,filteredValues.moneyScope)}</div>
           </div>
         </section>
       </div>
@@ -805,9 +863,10 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
               <div><div style={{fontSize:'10px',fontWeight:900,letterSpacing:'.18em',textTransform:'uppercase',color:'#0c7fff'}}>Customers</div><h3 style={{fontSize:'18px',fontWeight:950,margin:'2px 0 0'}}>Grouped lifecycle worklist</h3></div>
               <span style={{fontSize:'11px',color:'#64748b',fontWeight:850}}>{customerGroups.length} groups</span>
             </div>
+            {approvalViewBounded ? <p className="mb-2 text-small text-content-muted">Showing up to 500 most recently updated approval candidates.</p> : null}
             <div style={{display:'grid',gap:'12px',maxHeight:'calc(100vh - 250px)',overflowY:'auto',paddingRight:'2px'}}>
               {customerSections.length ? customerSections.map((section) => {
-                const visibleGroups = section.groups.slice(0, 6);
+                const visibleGroups = filters.status === 'pending_approval' ? section.groups : section.groups.slice(0, 6);
                 const hiddenCount = Math.max(0, section.groups.length - visibleGroups.length);
                 return (
                   <details key={section.title} open={section.openByDefault} style={{border:'1px solid #edf2f7',borderRadius:'18px',background:'#fbfdff',padding:'10px'}}>
@@ -823,7 +882,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
                         const tone = group.cleanupCount ? '#64748b' : group.revisionCount ? '#d97706' : group.acceptedCount ? '#059669' : group.sentCount ? '#0c7fff' : '#64748b';
                         const active = selectedGroup?.key === group.key;
                         return (
-                          <Link key={group.key} href={`/quotes?quoteId=${group.recommended.quote.id}${filters.mode !== 'all' ? `&mode=${encodeURIComponent(filters.mode)}` : ''}${filters.group !== 'priority' ? `&group=${encodeURIComponent(filters.group)}` : ''}`} style={{display:'block',position:'relative',overflow:'hidden',border:'1px solid',borderColor:active ? '#0c7fff' : '#dbe4ef',boxShadow:active ? '0 0 0 3px rgba(12,127,255,.10)' : 'none',borderRadius:'16px',background:'white',padding:'11px 11px 11px 14px',textDecoration:'none',color:'#0f172a'}}>
+                          <Link key={group.key} href={quoteFocusHref(group.recommended.quote.id)} style={{display:'block',position:'relative',overflow:'hidden',border:'1px solid',borderColor:active ? '#0c7fff' : '#dbe4ef',boxShadow:active ? '0 0 0 3px rgba(12,127,255,.10)' : 'none',borderRadius:'16px',background:'white',padding:'11px 11px 11px 14px',textDecoration:'none',color:'#0f172a'}}>
                             <span style={{position:'absolute',left:0,top:0,bottom:0,width:'4px',background:tone}} />
                             <div style={{display:'flex',justifyContent:'space-between',gap:'10px'}}>
                               <div style={{minWidth:0}}>
@@ -833,13 +892,16 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
                               <div style={{fontSize:'10px',fontWeight:950,color:tone,whiteSpace:'nowrap'}}>{group.recommended.title.split(' ').slice(0,2).join(' ')}</div>
                             </div>
                             <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'6px',marginTop:'8px'}}>
-                              <span style={{fontSize:'10px',fontWeight:850,color:'#334155'}}>Proposed {formatQuoteMoney(group.proposedValue, group.quotes[0]?.currency)}</span>
-                              <span style={{fontSize:'10px',fontWeight:850,color:'#047857'}}>Accepted {formatQuoteMoney(group.acceptedValue, group.quotes[0]?.currency)}</span>
-                              {group.orderValue ? <span style={{fontSize:'10px',fontWeight:850,color:'#0c7fff'}}>Order {formatQuoteMoney(group.orderValue, group.quotes[0]?.currency)}</span> : null}
-                              {group.cleanupCount ? <span style={{fontSize:'10px',fontWeight:850,color:'#334155'}}>Cleanup {formatQuoteMoney(group.cleanupValue, group.quotes[0]?.currency)}</span> : null}
+                              <span style={{fontSize:'10px',fontWeight:850,color:'#334155'}}>Proposed {formatSavedValue(group.proposedValue, group.moneyScope)}</span>
+                              <span style={{fontSize:'10px',fontWeight:850,color:'#047857'}}>Accepted {formatSavedValue(group.acceptedValue, group.moneyScope)}</span>
+                              {group.orderValue ? <span style={{fontSize:'10px',fontWeight:850,color:'#0c7fff'}}>Order {formatSavedValue(group.orderValue, group.moneyScope)}</span> : null}
+                              {group.cleanupCount ? <span style={{fontSize:'10px',fontWeight:850,color:'#334155'}}>Cleanup {formatSavedValue(group.cleanupValue, group.moneyScope)}</span> : null}
                             </div>
                             <div style={{display:'flex',gap:'6px',flexWrap:'wrap',marginTop:'8px'}}>
                               {group.sentCount ? <span style={badgeStyle('#eff6ff','#bfdbfe','#1d4ed8')}>{group.sentCount} sent</span> : null}
+                              {group.markedSentCount ? <span className="text-small text-content-muted">{group.markedSentCount} marked sent</span> : null}
+                              {group.pendingCount ? <span className="text-small text-content-muted">{group.pendingCount} pending approval</span> : null}
+                              {group.readyCount ? <span className="text-small text-content-muted">{group.readyCount} ready to send</span> : null}
                               {group.revisionCount ? <span style={badgeStyle('#fff7ed','#fed7aa','#9a3412')}>{group.revisionCount} revision</span> : null}
                               {group.acceptedCount ? <span style={badgeStyle('#ecfdf5','#a7f3d0','#047857')}>{group.acceptedCount} accepted</span> : null}
                               {group.cleanupCount ? <span style={badgeStyle('#f8fafc','#cbd5e1','#334155')}>{group.cleanupCount} cleanup</span> : null}
@@ -865,18 +927,18 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
                   <p style={{margin:'4px 0 0',fontSize:'12px',color:'#64748b'}}>{selectedGroup?.contactName ?? selected.contactName ?? 'No contact'} · {selectedGroup?.quoteCount ?? 1} quote records · selected {selected.quoteNumber ?? selected.id.slice(0,8)}</p>
                 </div>
                 <div style={{display:'flex',gap:'8px',flexWrap:'wrap'}}>
-                  <span style={{display:'inline-flex',alignItems:'center',border:'1px solid',borderColor:selectedStatusStyle.border,background:selectedStatusStyle.bg,color:selectedStatusStyle.color,borderRadius:'999px',padding:'6px 11px',fontSize:'11px',fontWeight:900,textTransform:'capitalize'}}>{selectedLifecycle === 'cleanup' ? 'cleanup' : labelizeStatus(selected.lifecycle_outcome || selected.status)}</span>
+                  <span style={{display:'inline-flex',alignItems:'center',border:'1px solid',borderColor:selectedStatusStyle.border,background:selectedStatusStyle.bg,color:selectedStatusStyle.color,borderRadius:'999px',padding:'6px 11px',fontSize:'11px',fontWeight:900,textTransform:'capitalize'}}>{quoteWorkLabel(selectedLifecycle, selected.starkSendEvidence)}</span>
                   {selectedQuoteId ? <Link href={filterHref({})} style={{border:'1px solid #e2e8f0',background:'white',borderRadius:'999px',padding:'6px 11px',fontSize:'11px',fontWeight:850,color:'#475569',textDecoration:'none'}}>Close focus</Link> : null}
                 </div>
               </div>
 
               <div style={{marginTop:'14px',display:'grid',gridTemplateColumns:'repeat(5,minmax(0,1fr))',gap:'10px'}}>
                 {[
-                  ['Proposed', formatQuoteMoney(selectedValues.proposedValue, selected.currency), '#0b2e4a'],
-                  ['Accepted', formatQuoteMoney(selectedValues.acceptedValue, selected.currency), '#047857'],
-                  ['Order value', formatQuoteMoney(selectedValues.orderValue, selected.currency), '#0c7fff'],
-                  ['Cleanup', formatQuoteMoney(selectedValues.cleanupValue, selected.currency), '#334155'],
-                  ['Exposure', formatQuoteMoney(Math.max(selectedValues.proposedValue, selectedValues.acceptedValue, selectedValues.orderValue), selected.currency), '#0f172a'],
+                  ['Proposed', formatSavedValue(selectedValues.proposedValue, selectedValues.moneyScope), '#0b2e4a'],
+                  ['Accepted', formatSavedValue(selectedValues.acceptedValue, selectedValues.moneyScope), '#047857'],
+                  ['Order value', formatSavedValue(selectedValues.orderValue, selectedValues.moneyScope), '#0c7fff'],
+                  ['Cleanup', formatSavedValue(selectedValues.cleanupValue, selectedValues.moneyScope), '#334155'],
+                  ['Exposure', formatSavedValue(Math.max(selectedValues.proposedValue, selectedValues.acceptedValue, selectedValues.orderValue), selectedValues.moneyScope), '#0f172a'],
                 ].map(([label,value,color]) => (
                   <div key={label} style={{border:'1px solid #e2e8f0',borderRadius:'16px',background:'white',padding:'11px 12px'}}>
                     <div style={{fontSize:'9px',fontWeight:900,letterSpacing:'.14em',textTransform:'uppercase',color:'#94a3b8'}}>{label}</div>
@@ -890,7 +952,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
                   ['Selected lines', String(selected.lineItems.length)],
                   ['Version', `v${selected.totalVersions || 1}`],
                   ['Validity', getValidityLabel(selected).label],
-                  ['Selected quote', formatQuoteMoney(selected.subtotal, selected.currency)],
+                  ['Selected quote', formatSavedValue(selected.subtotal, quoteCurrencyScope([selected]))],
                 ].map(([label,value]) => (
                   <div key={label} style={{border:'1px solid #edf2f7',borderRadius:'14px',background:'#fbfdff',padding:'9px 10px'}}>
                     <div style={{fontSize:'9px',fontWeight:900,letterSpacing:'.12em',textTransform:'uppercase',color:'#94a3b8'}}>{label}</div>
@@ -903,10 +965,10 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
                 <div>
                   <div style={{fontSize:'10px',fontWeight:900,letterSpacing:'.14em',textTransform:'uppercase',color:selectedIsCleanup ? '#334155' : selectedIsAccepted ? '#047857' : selectedIsRevision ? '#9a3412' : '#1d4ed8'}}>Recommended next action</div>
                   <h3 style={{margin:'4px 0 0',fontSize:'20px',fontWeight:950,color:'#0f172a'}}>
-                    {selectedIsCleanup ? 'Review quote cleanup' : selectedIsRevision ? 'Create governed revision' : selectedIsAccepted ? 'Move revenue work to Orders' : selectedIsPending ? 'Approval required' : selectedIsSent ? 'Follow up and log outcome' : selectedIsArchive ? 'Archive or clone' : 'Continue quote'}
+                    {selectedIsCleanup ? 'Review quote cleanup' : selectedIsRevision ? 'Create governed revision' : selectedIsAccepted ? 'Move revenue work to Orders' : selectedIsPending ? 'Approval required' : selectedIsSent ? 'Review customer response' : selectedIsMarkedSent ? 'Verify delivery' : selectedIsReady ? 'Share approved quotation' : selectedIsArchive ? 'Archive or clone' : 'Continue quote'}
                   </h3>
                   <p style={{margin:'6px 0 0',fontSize:'12px',lineHeight:1.6,color:'#64748b'}}>
-                    {selectedIsCleanup ? 'This stale quote has no commercial lines or value. It should be archived or voided, not treated as customer-level risk.' : selectedIsRevision ? 'Buyer requested a better quote. Keep the sent record locked and create a governed new version.' : selectedIsAccepted ? 'Accepted quote is live revenue intent. The quote stays locked while Orders owns execution.' : selectedIsPending ? 'Review quote-only adjustments before the quote can be sent.' : selectedIsSent ? 'Follow-up means capture the outcome: accepted, rejected, revision requested, no response, or expired.' : selectedIsArchive ? 'Expired/rejected quotes leave active work but stay searchable and cloneable.' : 'Finish quote lines and readiness before sending.'}
+                    {selectedIsCleanup ? 'This stale quote has no commercial lines or value. It should be archived or voided, not treated as customer-level risk.' : selectedIsRevision ? 'Buyer requested a better quote. Keep the sent record locked and create a governed new version.' : selectedIsAccepted ? 'Accepted quote is live revenue intent. The quote stays locked while Orders owns execution.' : selectedIsPending ? 'Review quote-only adjustments before the quote can be sent.' : selectedIsSent ? 'Review the current version and customer response. Sending a quotation is not a customer decision.' : selectedIsMarkedSent ? 'This version is marked sent without a provider receipt. Check delivery before following up.' : selectedIsReady ? 'Approval is complete. Preparing the PDF or a WhatsApp link does not send it.' : selectedIsArchive ? 'Expired/rejected quotes leave active work but stay searchable and cloneable.' : 'Finish quote lines and readiness before sending.'}
                   </p>
                 </div>
                 <div style={{display:'grid',gap:'8px'}}>
@@ -934,7 +996,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
                       <Link href={buildLeadQuoteHref(selected.leadId,selected.id,selectedMode,{handoff:'quote-revise'})} style={primaryLink('#334155')}>Clone / create new version</Link>
                       <Link href={`/api/quotes/${selected.id}/pdf`} target="_blank" style={secondaryLink('#334155','#dbe4ef')}>Open archived PDF</Link>
                     </>
-                  ) : (
+                  ) : selectedCanLogOutcome || selectedIsRevision ? (
                     <>
                       <form action={recordOutcomeAction} style={{display:'grid',gap:'8px'}}>
                         <input type="hidden" name="quote_id" value={selected.id}/>
@@ -945,6 +1007,8 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
                       </form>
                       <Link href={selectedSendHref} style={secondaryLink('#334155','#dbe4ef')}>Open send / response workflow</Link>
                     </>
+                  ) : (
+                    <Link href={selectedSendHref} style={primaryLink('#0b2e4a')}>{selectedIsReady ? 'Open customer share' : selectedIsSent ? 'Review customer workflow' : 'Open quote workflow'}</Link>
                   )}
                   <Link href={`/api/quotes/${selected.id}/pdf`} target="_blank" style={secondaryLink('#334155','#dbe4ef')}>{useStarkReference(organizationId, selected.status) ? 'Preview PDF' : 'Customer PDF'}</Link>
                   <Link href={buildLeadQuoteHref(selected.leadId,selected.id,selectedMode,{handoff:'quote-revise'})} style={secondaryLink('#334155','#dbe4ef')}>Edit / revise quote</Link>
@@ -952,7 +1016,7 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
                 </div>
               </div>
 
-              {!selectedIsArchive ? (
+              {selectedCanLogOutcome ? (
                 <div style={{marginTop:'12px',display:'grid',gridTemplateColumns:'repeat(5,minmax(0,1fr))',gap:'8px'}}>
                   {[
                     ['accepted','Mark accepted','Lock quote and move to Orders'],
@@ -1011,10 +1075,10 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
                       const sc = getStatusStyle(quote.status, lifecycle);
                       const archived = isArchiveLifecycle(lifecycle);
                       return (
-                        <Link key={quote.id} href={`/quotes?quoteId=${quote.id}${filters.mode !== 'all' ? `&mode=${encodeURIComponent(filters.mode)}` : ''}${filters.group !== 'priority' ? `&group=${encodeURIComponent(filters.group)}` : ''}`} style={{display:'grid',gridTemplateColumns:'130px minmax(0,1fr) 120px 150px',gap:'12px',border:'1px solid',borderColor:quote.id === selected.id ? '#93c5fd' : archived ? '#cbd5e1' : '#dbe4ef',borderRadius:'18px',background:archived ? '#f8fafc' : quote.id === selected.id ? '#f8fbff' : 'white',padding:'12px',alignItems:'center',textDecoration:'none',color:'#0f172a',opacity:archived ? .78 : 1}}>
-                          <div><span style={{display:'inline-flex',border:'1px solid',borderColor:sc.border,background:sc.bg,color:sc.color,borderRadius:'999px',padding:'4px 9px',fontSize:'10px',fontWeight:950,textTransform:'capitalize'}}>{lifecycle === 'cleanup' ? 'cleanup' : labelizeStatus(lifecycle)}</span><div style={{marginTop:'6px',fontSize:'11px',fontFamily:'ui-monospace,SFMono-Regular,Menlo,monospace',color:'#64748b'}}>{quote.quoteNumber ?? quote.id.slice(0,8)}</div></div>
+                        <Link key={quote.id} href={quoteFocusHref(quote.id)} style={{display:'grid',gridTemplateColumns:'130px minmax(0,1fr) 120px 150px',gap:'12px',border:'1px solid',borderColor:quote.id === selected.id ? '#93c5fd' : archived ? '#cbd5e1' : '#dbe4ef',borderRadius:'18px',background:archived ? '#f8fafc' : quote.id === selected.id ? '#f8fbff' : 'white',padding:'12px',alignItems:'center',textDecoration:'none',color:'#0f172a',opacity:archived ? .78 : 1}}>
+                          <div><span style={{display:'inline-flex',border:'1px solid',borderColor:sc.border,background:sc.bg,color:sc.color,borderRadius:'999px',padding:'4px 9px',fontSize:'10px',fontWeight:950,textTransform:'capitalize'}}>{quoteWorkLabel(lifecycle, quote.starkSendEvidence)}</span><div style={{marginTop:'6px',fontSize:'11px',fontFamily:'ui-monospace,SFMono-Regular,Menlo,monospace',color:'#64748b'}}>{quote.quoteNumber ?? quote.id.slice(0,8)}</div></div>
                           <div style={{minWidth:0}}><div style={{fontSize:'13px',fontWeight:950,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{quote.lineItems[0]?.productName ?? 'No product'}</div><div style={{fontSize:'11px',color:'#64748b'}}>{quote.lineItems.length} lines · updated {formatDate(quote.updatedAt)} · {quote.archive_reason ?? quote.lifecycle_outcome ?? quote.status}</div></div>
-                          <div style={{fontSize:'12px',fontWeight:950}}>{formatQuoteMoney(quote.subtotal, quote.currency)}</div>
+                          <div style={{fontSize:'12px',fontWeight:950}}>{formatSavedValue(quote.subtotal, quoteCurrencyScope([quote]))}</div>
                           <div style={{fontSize:'11px',fontWeight:900,color:sc.color,textAlign:'right'}}>{getQuoteActionLabel(quote)}</div>
                         </Link>
                       );

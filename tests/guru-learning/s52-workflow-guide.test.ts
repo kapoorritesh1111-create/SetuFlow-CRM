@@ -12,6 +12,7 @@ test('existing Sprint 52 prompts keep versioned workflow answers', () => {
     ['Where can I download a quote PDF with a QR code?', 'secure online quotation'],
     ['When is a lead Won?', 'linked order'],
     ['How do I filter reports by date?', 'Report period'],
+    ['How do I start my morning owner review?', 'Mobile Home'],
     ['How do I teach Guru?', 'redacted answer'],
   ]) {
     const result = findSprint52WorkflowGuide(question);

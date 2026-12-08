@@ -1,7 +1,7 @@
 'use server';
 
 import { randomUUID } from 'crypto';
-import { revalidatePath } from 'next/cache';
+import { revalidateInboundWork } from './inbound-work-cache';
 
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { requireWorkspace } from '@/lib/workspace/auth';
@@ -9,10 +9,10 @@ import { requireWorkspace } from '@/lib/workspace/auth';
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const STARK_PACKMATE_SLUG = 'starkpackmate';
 const SUPPORTED_PROVIDERS = ['interakt', 'indiamart'];
-const INBOUND_PATH = '/leads/inbound';
 const WRITE_ROLES = new Set(['owner', 'admin', 'manager', 'sales', 'field_sales']);
 const MANAGER_ROLES = new Set(['owner', 'admin', 'manager']);
 const CALL_OUTCOMES = new Set(['Connected', 'No answer', 'Call back requested', 'Wrong number']);
+const ACTIVE_EXCLUSIONS = new Set(['qualified', 'converted', 'duplicate', 'existing_customer', 'not_relevant', 'ignored', 'archived', 'closed']);
 
 function clean(value: unknown) {
   return String(value ?? '').trim();
@@ -78,20 +78,26 @@ export async function logStarkInteraktCall(formData: FormData): Promise<void> {
     .eq('organization_id', organization.id)
     .in('source_provider', SUPPORTED_PROVIDERS);
 
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(organization.id);
 }
 
 
-async function requireOwnedInboundRow(db: any, organizationId: string, userId: string, workspace: any, rowId: string) {
+function canManageInboundFollowUps(workspace: Awaited<ReturnType<typeof requireWorkspace>>) {
+  return workspace.currentRoles.some(role => MANAGER_ROLES.has(clean(role).toLowerCase()));
+}
+
+async function requireOwnedInboundRow(db: any, organizationId: string, userId: string, workspace: Awaited<ReturnType<typeof requireWorkspace>>, rowId: string) {
   const { data: intake, error } = await db.from('lead_intake_staging')
-    .select('id,setu_assigned_user_id,person_name,contact_name,company_name,source_provider')
+    .select('id,setu_assigned_user_id,person_name,contact_name,company_name,source_provider,qualified_lead_id,bad_inquiry_at,sales_queue_suppressed,intake_status')
     .eq('id', rowId)
     .eq('organization_id', organizationId)
     .in('source_provider', SUPPORTED_PROVIDERS)
     .maybeSingle();
   if (error || !intake?.id) throw new Error('Inbound inquiry not found.');
-  const canManageAll = workspace.currentRoles.some((role: string) => MANAGER_ROLES.has(clean(role).toLowerCase()));
-  if (!canManageAll && clean(intake.setu_assigned_user_id) !== userId) throw new Error('This inbound inquiry is assigned to another Sales user.');
+  if (!canManageInboundFollowUps(workspace) && clean(intake.setu_assigned_user_id) !== userId) throw new Error('This inbound inquiry is assigned to another Sales user.');
+  if (intake.qualified_lead_id || intake.bad_inquiry_at || intake.sales_queue_suppressed === true || ACTIVE_EXCLUSIONS.has(clean(intake.intake_status).toLowerCase())) {
+    throw new Error('This inquiry is no longer active. Use the linked CRM lead if available.');
+  }
   return intake;
 }
 
@@ -123,6 +129,8 @@ export async function createOrRescheduleInboundFollowUp(formData: FormData): Pro
 
   const rowId = clean(formData.get('rowId'));
   const scheduledAtRaw = clean(formData.get('scheduledAt'));
+  const followUpId = clean(formData.get('followUpId'));
+  const previousScheduledAt = clean(formData.get('previousScheduledAt'));
   const reason = clean(formData.get('reason'));
   const notesRaw = clean(formData.get('notes'));
   if (!rowId || !scheduledAtRaw) throw new Error('Follow-up date and time are required.');
@@ -134,24 +142,30 @@ export async function createOrRescheduleInboundFollowUp(formData: FormData): Pro
   const intake = await requireOwnedInboundRow(db, organization.id, user.id, workspace, rowId);
   const notes = [reason, notesRaw].filter(Boolean).join(' — ') || 'Follow up with customer';
 
-  await db.from('inbound_follow_ups')
-    .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-    .eq('organization_id', organization.id)
-    .eq('inbound_staging_id', rowId)
-    .eq('assigned_user_id', user.id)
-    .eq('status', 'scheduled');
-
-  const { error } = await db.from('inbound_follow_ups').insert({
-    organization_id: organization.id,
-    inbound_staging_id: rowId,
-    assigned_user_id: user.id,
-    scheduled_at: scheduledAt.toISOString(),
-    status: 'scheduled',
-    notes,
-    created_by: user.id,
-    updated_at: new Date().toISOString(),
-  });
-  if (error) throw new Error(`Unable to schedule follow-up: ${String(error.message ?? 'unknown database error')}`);
+  const nextDate = scheduledAt.toISOString();
+  const updatedAt = new Date().toISOString();
+  if (followUpId) {
+    // The selected task belongs to its current assignee, even when an owner
+    // reschedules it. Never cancel the original before the new time is saved.
+    if (!previousScheduledAt || !Number.isFinite(Date.parse(previousScheduledAt))) throw new Error('Refresh this inquiry before rescheduling.');
+    let query = db.from('inbound_follow_ups')
+      .update({ scheduled_at: nextDate, notes, updated_at: updatedAt,
+        ...(Date.parse(previousScheduledAt) === scheduledAt.getTime() ? {} : { reminder_sent_at: null }) })
+      .eq('id', followUpId).eq('organization_id', organization.id).eq('inbound_staging_id', rowId)
+      .eq('status', 'scheduled').eq('scheduled_at', previousScheduledAt);
+    if (!canManageInboundFollowUps(workspace)) query = query.eq('assigned_user_id', user.id);
+    const { data, error } = await query.select('id').maybeSingle();
+    if (error || !data?.id) throw new Error('This follow-up could not be rescheduled. Refresh the inquiry before retrying.');
+  } else {
+    // Keep one self-owned scheduled task per inquiry, enforced by the
+    // existing database index. A stale Create form must not overwrite it.
+    const { error } = await db.from('inbound_follow_ups').insert({
+      organization_id: organization.id, inbound_staging_id: rowId, assigned_user_id: user.id,
+      scheduled_at: nextDate, status: 'scheduled', notes, created_by: user.id, updated_at: updatedAt,
+    });
+    if (error?.code === '23505') throw new Error('A follow-up is already scheduled. Refresh the inquiry to reschedule it.');
+    if (error) throw new Error(`Unable to schedule follow-up: ${String(error.message ?? 'unknown database error')}`);
+  }
 
   await logFollowUpEvent(
     db,
@@ -159,11 +173,11 @@ export async function createOrRescheduleInboundFollowUp(formData: FormData): Pro
     intake,
     user,
     workspace,
-    'follow_up_scheduled',
-    `Follow-up scheduled for ${scheduledAt.toISOString()}: ${notes}`,
+    followUpId ? 'follow_up_rescheduled' : 'follow_up_scheduled',
+    `Follow-up ${followUpId ? 'rescheduled' : 'scheduled'} for ${nextDate}: ${notes}`,
   );
 
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(organization.id);
 }
 
 export async function completeInboundFollowUp(formData: FormData): Promise<void> {
@@ -173,21 +187,19 @@ export async function completeInboundFollowUp(formData: FormData): Promise<void>
 
   const rowId = clean(formData.get('rowId'));
   const followUpId = clean(formData.get('followUpId'));
-  if (!rowId || !followUpId) throw new Error('Follow-up is required.');
+  const previousScheduledAt = clean(formData.get('previousScheduledAt'));
+  if (!rowId || !followUpId || !Number.isFinite(Date.parse(previousScheduledAt))) throw new Error('Refresh this inquiry before completing the follow-up.');
 
   const intake = await requireOwnedInboundRow(db, organization.id, user.id, workspace, rowId);
   const now = new Date().toISOString();
-  const { data, error } = await db.from('inbound_follow_ups')
+  let query = db.from('inbound_follow_ups')
     .update({ status: 'completed', completed_at: now, updated_at: now })
-    .eq('id', followUpId)
-    .eq('organization_id', organization.id)
-    .eq('inbound_staging_id', rowId)
-    .eq('assigned_user_id', user.id)
-    .eq('status', 'scheduled')
-    .select('id')
-    .maybeSingle();
-  if (error || !data?.id) throw new Error('Unable to complete this follow-up.');
+    .eq('id', followUpId).eq('organization_id', organization.id).eq('inbound_staging_id', rowId)
+    .eq('status', 'scheduled').eq('scheduled_at', previousScheduledAt);
+  if (!canManageInboundFollowUps(workspace)) query = query.eq('assigned_user_id', user.id);
+  const { data, error } = await query.select('id').maybeSingle();
+  if (error || !data?.id) throw new Error('This follow-up could not be completed. Refresh the inquiry before retrying.');
 
   await logFollowUpEvent(db, organization.id, intake, user, workspace, 'follow_up_completed', 'Follow-up marked completed.');
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(organization.id);
 }

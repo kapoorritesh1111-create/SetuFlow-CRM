@@ -4,6 +4,7 @@ import { buildApprovalSendHref, buildLeadQuoteHref, buildLeadWorkflowHref, build
 import { getQuoteFxLockFromNotes } from '@/lib/quote-fx';
 import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { summarizeStarkQuotePreview } from '@/lib/quotes/stark-reference-data';
+import { getQuoteWorkState, hasStarkEmailReceipt } from './quote-work-state';
 
 type LeadRow = { id: string; company_name: string | null; contact_name: string | null; lead_type?: 'buyer' | 'supplier' | null };
 type QuoteRow = {
@@ -17,10 +18,16 @@ type QuoteRow = {
   created_at: string;
   updated_at: string;
   current_version_id: string | null;
+  valid_until?: string | null;
   approval_required?: boolean | null;
   approved_at?: string | null;
   approved_by?: string | null;
   notes_internal?: string | null;
+  lifecycle_outcome?: string | null;
+  review_sent_version?: string | null;
+  review_sent_issuance?: string | null;
+  review_send_provider?: string | null;
+  review_sent_at?: string | null;
 };
 type QuoteLineItemRow = {
   id: string;
@@ -44,6 +51,7 @@ type QuoteVersionRow = {
   created_at: string | null;
   approved_at: string | null;
   sent_at: string | null;
+  valid_until?: string | null;
 };
 type NegotiationRow = {
   id: string;
@@ -155,6 +163,7 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
   const productMap = new Map(products.map((product) => [product.id, product]));
   const lineItemsByQuote = new Map<string, QuoteLineItemRow[]>();
   const versionCounts = new Map<string, number>();
+  const versionById = new Map<string, QuoteVersionRow>();
   const negotiationCounts = new Map<string, number>();
   const communicationCounts = new Map<string, number>();
   const latestApprovedAt = new Map<string, string>();
@@ -170,6 +179,7 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
   }
   for (const row of versions) {
     if (!row.quote_id) continue;
+    versionById.set(row.id, row);
     versionCounts.set(row.quote_id, (versionCounts.get(row.quote_id) ?? 0) + 1);
     if (row.approved_at && (!latestApprovedAt.get(row.quote_id) || Date.parse(row.approved_at) > Date.parse(latestApprovedAt.get(row.quote_id) ?? ''))) latestApprovedAt.set(row.quote_id, row.approved_at);
     if (row.sent_at && (!latestSentAt.get(row.quote_id) || Date.parse(row.sent_at) > Date.parse(latestSentAt.get(row.quote_id) ?? ''))) latestSentAt.set(row.quote_id, row.sent_at);
@@ -218,6 +228,24 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
         })), [], 0)?.subtotal
       : undefined;
     const subtotal = governedSubtotal ?? quoteLines.reduce((sum, line) => sum + line.quantity * (line.unitPrice ?? 0), 0);
+    const starkSendEvidence = organizationId === STARK_PACKMATE_ID
+      ? hasStarkEmailReceipt({ versionId: quote.current_version_id, receiptVersion: quote.review_sent_version,
+          receiptIssuance: quote.review_sent_issuance, receiptProvider: quote.review_send_provider, receiptAt: quote.review_sent_at })
+        ? 'provider_receipt' as const : 'no_provider_receipt' as const
+      : undefined;
+    const workState = getQuoteWorkState({ status, hasAcceptedContract, lineItems: quoteLines, subtotal, starkSendEvidence, lifecycle_outcome: quote.lifecycle_outcome });
+    const nextStep = getNextStep({ status, hasAcceptedContract, leadId: quote.lead_id, quoteId: quote.id, leadType });
+    const verifiedPackageStep = starkSendEvidence && (workState === 'sent' || workState === 'marked_sent')
+      ? {
+          label: workState === 'sent' ? 'Review customer response' : 'Check delivery',
+          detail: workState === 'sent'
+            ? 'The email provider accepted this version. The customer decision is a separate step.'
+            : 'This quotation is marked sent. Confirm how this version was shared before following up.',
+          href: quote.lead_id ? buildLeadQuoteHref(quote.lead_id, quote.id, leadType === 'buyer' ? 'buyers' : leadType === 'supplier' ? 'suppliers' : null, { step: '5' }) + '#quote-send-gate' : '/quotes',
+          tone: 'follow_up' as const,
+        }
+      : null;
+    const version = quote.current_version_id ? versionById.get(quote.current_version_id) : null;
 
     return {
       id: quote.id,
@@ -236,7 +264,8 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
       negotiationCount: negotiationCounts.get(quote.id) ?? 0,
       historyCount: (versionCounts.get(quote.id) ?? 0) + (negotiationCounts.get(quote.id) ?? 0) + (communicationCounts.get(quote.id) ?? 0),
       hasAcceptedContract,
-      nextStep: getNextStep({ status, hasAcceptedContract, leadId: quote.lead_id, quoteId: quote.id, leadType }),
+      nextStep: verifiedPackageStep ?? nextStep,
+      starkSendEvidence,
       contract: contractByQuoteId.get(quote.id) ?? null,
       lastNegotiationMessage: quoteNegotiations.sort((a, b) => Date.parse(b.created_at ?? '') - Date.parse(a.created_at ?? ''))[0]?.message ?? null,
       lineItems: quoteLines,
@@ -245,6 +274,7 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
       hasPriceOverride: quoteLines.some((line) => line.isPriceOverridden),
       latestApprovedAt: latestApprovedAt.get(quote.id) ?? null,
       latestSentAt: latestSentAt.get(quote.id) ?? null,
+      validUntil: (version?.quote_id === quote.id ? version.valid_until : null) ?? quote.valid_until ?? null,
     };
   }).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 

@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { loadPackagingReport } from '@/lib/reporting/packaging-kpi-source';
 import { PACKAGING_COMPARISONS, PACKAGING_DATE_PRESETS } from '@/lib/reporting/packaging-dates';
 import { PACKAGING_REPORT_QUERY_KEYS, packagingExportDetail, type PackagingReportSearch } from '@/lib/reporting/packaging-request';
@@ -5,7 +6,7 @@ import { PACKAGING_KPI_KEYS, PACKAGING_KPI_LABELS } from '@/lib/reporting/packag
 import { INQUIRY_PROVIDERS, PACKAGING_INQUIRY_STATUSES, PACKAGING_QUOTE_STATUSES, packagingFilterParams } from '@/lib/reporting/packaging-filters';
 import { PackagingViewBookmarks } from './packaging-view-bookmarks';
 import { PackagingSavedViewsPanel } from './packaging-saved-views-panel';
-import { PackagingInboundQueueSummary, PackagingOwnerActions } from './packaging-owner-actions';
+import { PackagingInboundQueueSummary, PackagingOwnerActions, PackagingOwnerDailyReview } from './packaging-owner-actions';
 import { PackagingPipelineInsights } from './packaging-pipeline-insights';
 import { PackagingMeetingInsights } from './packaging-meeting-insights';
 import { PackagingCommercialInsights } from './packaging-commercial-insights';
@@ -38,7 +39,7 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
   const entryRoot = mobileOwner && surface === 'home' ? '/mobile/owner' : roots[surface];
   const section = typeof searchParams?.biSection === 'string' ? searchParams.biSection : '';
   const detail = surface !== 'home' && (section === 'commercial' || section === 'pipeline' || section === 'operations' || section === 'evidence') ? section : null;
-  const report = await loadPackagingReport(searchParams, 'view', surface === 'home' && !mobileOwner ? 'dashboard' : detail);
+  const report = await loadPackagingReport(searchParams, 'view', surface === 'home' ? (mobileOwner ? 'mobile-dashboard' : 'dashboard') : detail);
   if (!report) return null;
   const { request, summary, filters, filterOptions } = report;
   const canExport = surface !== 'home' && report.allowExports && filters.ok && !request.error;
@@ -99,6 +100,10 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
   return (
     <div className="min-w-0 space-y-5">
     {report.assignedOnly ? <p role="status" className="rounded-card border border-line bg-surface p-3 text-small text-content-secondary">Assigned records only. Organization-wide reports and exports are unavailable for this role.</p> : null}
+    {surface === 'home' && !report.assignedOnly ? <Suspense
+      fallback={<p role="status" className="rounded-panel border border-line bg-surface p-4 text-small">Loading current work queues…</p>}>
+      <PackagingOwnerDailyReview report={report} periodLabel={labelFor(request.current)} reportParams={dateParams} compact={mobileOwner} />
+    </Suspense> : null}
     <PackagingOverview surface={surface} compact={mobileOwner} current={summary.current} comparison={summary.comparison}
       periodLabel={labelFor(request.current)} comparisonLabel={request.comparison ? labelFor(request.comparison) : undefined}
       organizationName={report.organizationName} reportingTimeZone={report.reportingTimeZone} reportLibrary={reportLibrary} meetings={report.meetings ? { upcoming: report.meetings.all.queue.upcoming, awaitingOutcome: report.meetings.all.queue.outcomeOverdue } : null} exportHref={canExport ? csvUrl : undefined}
@@ -189,24 +194,25 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
       {exportDetail ? <div id="report-detail" className="scroll-mt-24" /> : null}
       {report.detailOmittedByFilters ? <p className="text-small text-content-muted">This detail report cannot use the selected filters. <a className="text-brand-700 underline" href={clearFiltersHref}>Clear record filters</a> to see the report.</p> : null}
       {detail === 'commercial' && !report.detailOmittedByFilters ? <>
+        <a className="text-small font-semibold text-brand-700" href={evidenceLink('quoteSends') + '#source-records'}>Open confirmed send records</a>
         {active.productFamily ? <p className="text-small text-content-muted">Quotation totals cover quotes whose current frozen version contains the selected family. Values are whole quote totals, not family-only revenue.</p> : null}
         <PackagingCommercialInsights data={report.commercial} />
       </> : null}
       {detail === 'pipeline' && !report.detailOmittedByFilters ? <PackagingPipelineInsights data={report.pipeline} /> : null}
-      {report.operations?.enabledTrade ? <section className="rounded-panel border border-line bg-surface p-5">
+      {detail === 'operations' && report.operations?.enabledTrade ? <section className="rounded-panel border border-line bg-surface p-5">
         <h2 className="text-section font-semibold">Trade events</h2>
         <p className="text-small text-content-secondary">Captures and linked CRM conversions in the selected period. These are not a revenue or ROI estimate.</p>
         {report.operations.trade ? <p className="mt-3 text-small">{report.operations.trade.captured.toLocaleString()} distinct captures · {report.operations.trade.markedDuplicate.toLocaleString()} marked duplicates · {report.operations.trade.converted.toLocaleString()} CRM leads converted</p> : <p className="mt-3 text-small">Trade-event evidence unavailable.</p>}
       </section> : null}
-      {report.operations?.enabledProduction ? <section className="rounded-panel border border-line bg-surface p-5">
+      {detail === 'operations' && report.operations?.enabledProduction ? <section className="rounded-panel border border-line bg-surface p-5">
         <h2 className="text-section font-semibold">Production orders</h2>
         {report.operations.production ? <p className="mt-3 text-small">{report.operations.production.opened.toLocaleString()} orders created · {report.operations.production.completed.toLocaleString()} completed in the selected period</p> : <p className="mt-3 text-small">Production evidence unavailable.</p>}
       </section> : null}
       {report.evidence && !report.assignedOnly ? <section id="source-records" className="scroll-mt-24 rounded-panel border border-line bg-surface p-5">
         <h2 className="text-section font-semibold text-content-primary">Source records</h2>
-        <p className="mt-1 text-small text-content-muted">Audit records in the selected reporting period, sorted newest first.</p>
+        <p className="mt-1 text-small text-content-muted">{report.evidence.dimension === 'quoteSends' ? 'One record per quotation with a provider-confirmed send in the selected period. Prepared or merely marked-sent quotes are excluded.' : 'Audit records in the selected reporting period, sorted newest first.'}</p>
         <nav className="my-3 flex flex-wrap gap-3 text-small" aria-label="Source record kind">
-          {([['inquiries','Inbound inquiries'],['leads','CRM opportunities'],['quotes','Quotations']] as const).map(([key, text]) =>
+          {([['inquiries','Inbound inquiries'],['leads','CRM opportunities'],['quotes','Quotations'],['quoteSends','Confirmed quote sends']] as const).map(([key, text]) =>
             <a key={key} aria-current={report.evidence!.dimension === key && !report.evidence!.outcomeMetric ? 'page' : undefined} href={evidenceLink(key)} className="font-medium text-brand-700">{text}</a>)}
           {([['inboundQualified','Inbound qualified'],['salesWon','First wins'],['inboundSalesWon','Inbound first wins']] as const).map(([key,label]) =>
             <a key={key} aria-current={report.evidence!.outcomeMetric === key ? 'page' : undefined} href={evidenceLink('leads',1,key)} className="font-medium text-brand-700">{label}</a>)}

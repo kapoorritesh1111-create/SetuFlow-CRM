@@ -176,7 +176,7 @@ async function available<T>(fn: () => Promise<T>): Promise<T | null> {
 }
 
 /** Authoritative server-only count base; UI receives aggregate counts, not histories/records. */
-async function loadScopedPackagingKpiSummary(scope: Scope, current: PackagingKpiWindow, comparison: PackagingKpiWindow | null, filters: PackagingFilterRequest, trend?: { metric: PackagingKpiKey; buckets: PackagingTrendBucket[] }) {
+async function loadScopedPackagingKpiSummary(scope: Scope, current: PackagingKpiWindow, comparison: PackagingKpiWindow | null, filters: PackagingFilterRequest, trend?: { metric: PackagingKpiKey; buckets: PackagingTrendBucket[] }, includePeople = false) {
   assertKpiWindow(current);
   if (comparison) assertKpiWindow(comparison);
 
@@ -245,7 +245,7 @@ async function loadScopedPackagingKpiSummary(scope: Scope, current: PackagingKpi
     if (providerTotals) providerTotals.set(provider.key, { label: provider.label, count: 1 + (providerTotals.get(provider.key)?.count ?? 0) });
   }
   // The all-activity team report must not appear to reflect a narrowed cohort.
-  const people = trend && !filters.active ? await available(() => loadPackagingPeople(scope, current, { leads, quotes, qualified: qualifiedFacts, wins })) : null;
+  const people = includePeople && !filters.active ? await available(() => loadPackagingPeople(scope, current, { leads, quotes, qualified: qualifiedFacts, wins })) : null;
   return { facts, summary: {
     scorecard: people?.all ?? null,
     inboundScorecard: people?.inbound ?? null,
@@ -307,7 +307,7 @@ async function loadPackagingPeople(scope: Scope, period: PackagingKpiWindow, { l
     scope.visibility.tier === 'corporate' ? available(readInboundActionCounts) : null,
     available(() => readRows<InboundActionMessage>(scope, 'lead_intake_messages',
       'id,organization_id,intake_id,provider,event_type,direction,actor_type,status,sent_at,external_message_id,callback_data', {
-        window: { column: 'sent_at', period }, in: { column: 'event_type', ids: ['message_api_sent','message_api_delivered','message_api_read'] },
+        window: { column: 'sent_at', period }, in: { column: 'event_type', ids: ['message_api_send_requested','message_api_sent','message_api_delivered','message_api_read'] },
       })),
     available(() => readCompletedInboundMeetings(scope)),
 
@@ -474,7 +474,7 @@ async function loadFrozenProductQuoteIds(scope: Scope, quotes: readonly Pick<Quo
   }));
 }
 
-async function loadPackagingCommercialReport(scope: Scope, period: PackagingKpiWindow, now: Date, filters: PackagingFilters = {}) {
+async function loadPackagingCommercialReport(scope: Scope, period: PackagingKpiWindow, now: Date, filters: PackagingFilters = {}, sendingOnly = false) {
   const createdThroughNow = { startUtc: null, endUtc: now.toISOString() };
   const [allParents, commRows, contracts, lifecycleRows, families] = await Promise.all([
     readRows<MinimalQuote>(scope, 'quotes',
@@ -483,14 +483,14 @@ async function loadPackagingCommercialReport(scope: Scope, period: PackagingKpiW
     available(() => readRows<MinimalComm>(scope, 'communications',
       'id,organization_id,quote_id,related_entity,related_id,channel,direction,status,sent_at,created_at,provider_message_id,email_message_id,email_delivery_status,email_delivered_at,manual:metadata->>manual_send_required,delivery_mode:metadata->>delivery_mode,external_confirmed:provider_payload->>external_delivery_confirmed,provider_id:provider_payload->>provider_id',
       { window: { column: 'created_at', period: createdThroughNow }, eq: { column: 'direction', value: 'outbound' } })),
-    available(() => readRows<PackagingQuoteContract>(scope, 'contracts', 'id,organization_id,quote_id,accepted_quote_version_id,accepted_at', {
+    sendingOnly ? null : available(() => readRows<PackagingQuoteContract>(scope, 'contracts', 'id,organization_id,quote_id,accepted_quote_version_id,accepted_at', {
       window: { column: 'accepted_at', period },
     })),
-    available(() => readRows<MinimalOutcome>(scope, 'quote_lifecycle_events',
+    sendingOnly ? null : available(() => readRows<MinimalOutcome>(scope, 'quote_lifecycle_events',
       'id,organization_id,quote_id,event_type,outcome,created_at,next_status:metadata->>next_status,version_id:metadata->>quote_version_id', {
         window: { column: 'created_at', period }, eq: { column: 'outcome', value: 'accepted_handoff' },
       })),
-    available(() => readRows<PackagingQuoteFamily>(scope, 'packaging_service_families', 'id,organization_id,name')),
+    sendingOnly ? null : available(() => readRows<PackagingQuoteFamily>(scope, 'packaging_service_families', 'id,organization_id,name')),
   ]);
   const eligible = allParents.filter(row => matchesPackagingCommercialCohort(row, filters));
   const familyMatch = filters.productFamily ? await loadFrozenProductQuoteIds(scope, eligible, filters.productFamily) : null;
@@ -505,7 +505,7 @@ async function loadPackagingCommercialReport(scope: Scope, period: PackagingKpiW
     if (created >= start && created < end && row.current_version_id) versionIds.add(row.current_version_id);
     if (acceptedQuoteIds.has(row.id) && row.accepted_version_id) versionIds.add(row.accepted_version_id);
   }
-  const versions = await available(async () => (await readQuoteChildren<PackagingQuoteVersion>(
+  const versions = sendingOnly ? null : await available(async () => (await readQuoteChildren<PackagingQuoteVersion>(
     scope, 'quote_versions', 'id', [...versionIds], 'id,quote_id,status,display_currency,total_line_count,created_at',
   )).filter(version => {
     const parent = quotesById.get(version.quote_id);
@@ -571,9 +571,9 @@ async function loadScopedPackagingMeetings(scope: Scope, period: PackagingKpiWin
   return summarizePackagingMeetings({ organizationId: scope.organizationId, events, links, period, nowUtc: now.toISOString(), ...packagingCalendarQueueHorizon(timeZone, now) });
 }
 
-async function loadEntitledOperations(scope: Scope, period: PackagingKpiWindow) {
+async function loadEntitledOperations(scope: Scope, period: PackagingKpiWindow, productionOnly = false) {
   const [trade, production] = await Promise.all([
-    scope.canViewTrade ? available(async () => {
+    scope.canViewTrade && !productionOnly ? available(async () => {
       const [captured, converted] = await Promise.all([
         readRows<Id & { duplicate_of_entry_id: string | null }>(scope, 'trade_event_entries', 'id,duplicate_of_entry_id', { window: { column: 'captured_at', period } }),
         readRows<Id & { converted_lead_id: string | null }>(scope, 'trade_event_entries', 'id,converted_lead_id', { window: { column: 'converted_at', period }, notNull: 'converted_lead_id' }),
@@ -592,7 +592,7 @@ async function loadEntitledOperations(scope: Scope, period: PackagingKpiWindow) 
       return { opened: opened.length, completed: completed.length };
     }) : null,
   ]);
-  return { enabledTrade: scope.canViewTrade, enabledProduction: scope.canViewProduction, trade, production };
+  return { enabledTrade: scope.canViewTrade && !productionOnly, enabledProduction: scope.canViewProduction, trade, production };
 }
 
 async function loadPackagingFilterOptions(scope: Scope): Promise<PackagingFilterOptions> {
@@ -656,28 +656,32 @@ async function validatePackagingFilterScope(scope: Scope, request: PackagingFilt
   return request;
 }
 
-async function loadPackagingRecordEvidence(scope: Scope, period: PackagingKpiWindow, query?: PackagingReportSearch, facts?: PackagingKpiFacts, applyRecordFilters = false) {
+async function loadPackagingRecordEvidence(scope: Scope, period: PackagingKpiWindow, query?: PackagingReportSearch, facts?: PackagingKpiFacts, applyRecordFilters = false, confirmedQuoteSends: readonly TimedKpiFact[] | null = null) {
   const wanted = typeof query?.biEvidence === 'string' ? query.biEvidence : '';
-  const dimension = wanted === 'leads' || wanted === 'quotes' ? wanted : 'inquiries';
+  const dimension = wanted === 'leads' || wanted === 'quotes' || wanted === 'quoteSends' ? wanted : 'inquiries';
+  const quoteDimension = dimension === 'quotes' || dimension === 'quoteSends';
   const metric = query?.biMetric;
   const outcomeMetric: 'inboundQualified' | 'salesWon' | 'inboundSalesWon' | null = dimension === 'leads' && (metric === 'inboundQualified' || metric === 'salesWon' || metric === 'inboundSalesWon') ? metric : null;
   const rawPage = typeof query?.biEvidencePage === 'string' && /^[0-9]{1,4}$/.test(query.biEvidencePage) ? Number(query.biEvidencePage) : 1;
   const page = Math.max(1, rawPage);
   const size = 20;
-  const table = dimension === 'leads' ? 'leads' : dimension === 'quotes' ? 'quotes' : 'lead_intake_inquiries';
+  const table = dimension === 'leads' ? 'leads' : quoteDimension ? 'quotes' : 'lead_intake_inquiries';
   const clock = dimension === 'inquiries' ? 'started_at' : 'created_at';
   // Evidence is intentionally aggregate-neutral: only a stable reference, date and label from the selected source.
-  const columns = dimension === 'leads' ? 'id,created_at' : dimension === 'quotes' ? 'id,created_at,quote_number' : 'id,started_at,intake_id,provider';
+  const columns = dimension === 'leads' ? 'id,created_at' : quoteDimension ? 'id,created_at,quote_number' : 'id,started_at,intake_id,provider';
   let filteredHasMore = false;
   let outcomeDates: Map<string,string> | null = null;
   const raw = await available(async () => {
     if (scope.visibility.tier === 'assigned') return null;
     const start = (page - 1) * size;
-    if (facts && (applyRecordFilters || outcomeMetric)) {
+    if (dimension === 'quoteSends' || (facts && (applyRecordFilters || outcomeMetric))) {
       const key = dimension === 'inquiries' ? 'inquiriesStarted' : dimension === 'leads' ? 'opportunitiesCreated' : 'quotesCreated';
-      const outcomeEvidence = outcomeMetric ? selectPackagingOutcomeEvidence(facts[outcomeMetric], period, page, size) : null;
+      const timed = dimension === 'quoteSends' || outcomeMetric;
+      const outcomeEvidence = dimension === 'quoteSends'
+        ? selectPackagingOutcomeEvidence(confirmedQuoteSends, period, page, size)
+        : outcomeMetric ? selectPackagingOutcomeEvidence(facts?.[outcomeMetric] ?? null, period, page, size) : null;
       outcomeDates = outcomeEvidence?.dates ?? null;
-      const evidencePage = outcomeMetric ? outcomeEvidence : selectPackagingFilteredEvidenceIds(facts[key], period, page, size);
+      const evidencePage = timed ? outcomeEvidence : selectPackagingFilteredEvidenceIds(facts?.[key] ?? null, period, page, size);
       if (!evidencePage) return null;
       filteredHasMore = evidencePage.hasMore;
       const rows = await readRows<Id & { started_at?: string; created_at?: string; intake_id?: string; provider?: string; quote_number?: string }>(
@@ -699,10 +703,11 @@ async function loadPackagingRecordEvidence(scope: Scope, period: PackagingKpiWin
     dimension, outcomeMetric, page, hasMore: Boolean(raw && (filteredHasMore || raw.length > size)),
     rows: raw?.slice(0, size).map(row => ({
       id: row.id,
-      timestamp: outcomeMetric ? outcomeDates?.get(row.id) ?? '' : row.started_at ?? row.created_at ?? '',
-      reference: dimension === 'quotes' ? row.quote_number ?? row.id.slice(0, 8) : row.id.slice(0, 8),
+      timestamp: outcomeMetric || dimension === 'quoteSends' ? outcomeDates?.get(row.id) ?? '' : row.started_at ?? row.created_at ?? '',
+      reference: quoteDimension ? row.quote_number ?? row.id.slice(0, 8) : row.id.slice(0, 8),
       context: dimension === 'inquiries' ? normalizePackagingChannel({ source_provider: row.provider }).provider.label : null,
       target: dimension === 'leads' ? '/leads/' + encodeURIComponent(row.id)
+        : quoteDimension ? '/quotes?quoteId=' + encodeURIComponent(row.id)
         : dimension === 'inquiries' && row.intake_id ? '/leads/inbound?review=' + encodeURIComponent(row.intake_id) : null,
     })) ?? null,
   };
@@ -751,7 +756,7 @@ export async function loadPackagingFirstWinCount(workspace: WorkspaceAccess, pre
   }
 }
 
-export async function loadPackagingReport(query?: PackagingReportSearch, purpose: 'view' | 'export' = 'view', detail: 'commercial' | 'pipeline' | 'operations' | 'evidence' | 'dashboard' | null = null) {
+export async function loadPackagingReport(query?: PackagingReportSearch, purpose: 'view' | 'export' = 'view', detail: 'commercial' | 'pipeline' | 'operations' | 'evidence' | 'dashboard' | 'mobile-dashboard' | null = null) {
   const scope = await authorizedScope();
   if (!scope || (purpose === 'export' && !scope.allowExports)) return null;
   const config = packagingReportingConfig(scope.organizationId);
@@ -767,6 +772,10 @@ export async function loadPackagingReport(query?: PackagingReportSearch, purpose
   const detailOmittedByFilters = (detail === 'commercial' || detail === 'pipeline' || detail === 'operations')
     && !supportsPackagingDetailFilters(detail, filters);
   const corporate = scope.visibility.tier === 'corporate';
+  const startedFromSends = detail === 'evidence' && query?.biEvidence === 'quoteSends';
+  const sendEvidenceAllowed = startedFromSends && supportsPackagingDetailFilters('commercial', filters);
+  const liteCommercial = detail === 'mobile-dashboard' || sendEvidenceAllowed;
+  const ownerDashboard = detail === 'dashboard' || detail === 'mobile-dashboard';
   const appliedDetailFilters = showCombined ? {} : filters.filters;
   const metricRequest = Array.isArray(query?.biMetric) ? query?.biMetric[0] : query?.biMetric;
   const metric = PACKAGING_KPI_KEYS.find(key => key === metricRequest) ?? 'inquiriesStarted';
@@ -776,16 +785,18 @@ export async function loadPackagingReport(query?: PackagingReportSearch, purpose
     scope.organizationId, request.current, now.toISOString(),
   );
   const [loadedKpis, meetings, commercial, pipeline, followups, operations] = await Promise.all([
-    loadScopedPackagingKpiSummary(scope, request.current, request.comparison, filters, buckets.length ? { metric, buckets } : undefined),
+    loadScopedPackagingKpiSummary(scope, request.current, request.comparison, filters, buckets.length ? { metric, buckets } : undefined, purpose === 'view' && detail === null),
     showCombined && purpose === 'view' ? available(() => loadScopedPackagingMeetings(scope, request.current, now, config.timeZone as string)) : null,
-    corporate && ((showCombined && detail === 'dashboard') || (detail === 'commercial' && !detailOmittedByFilters))
-      ? available(() => loadPackagingCommercialReport(scope, request.current, now, appliedDetailFilters)) : null,
+    corporate && ((showCombined && ownerDashboard)
+      || (detail === 'commercial' && !detailOmittedByFilters) || sendEvidenceAllowed)
+      ? available(() => loadPackagingCommercialReport(scope, request.current, now, appliedDetailFilters, liteCommercial)) : null,
     corporate && ((showCombined && detail === 'dashboard') || (detail === 'pipeline' && !detailOmittedByFilters))
       ? available(() => loadPackagingPipelineReport(scope, request.current, now, appliedDetailFilters)) : null,
     showCombined && purpose === 'view' ? Promise.all([followup('lead_follow_ups'), followup('inbound_follow_ups')]) : null,
-    showCombined && scope.visibility.tier === 'corporate' && detail === 'operations' ? loadEntitledOperations(scope, request.current) : null,
+    showCombined && corporate && (detail === 'operations' || (ownerDashboard && scope.canViewProduction))
+      ? loadEntitledOperations(scope, request.current, ownerDashboard) : null,
   ]);
   const evidence = purpose === 'view' && detail === 'evidence'
-    ? await loadPackagingRecordEvidence(scope, request.current, query, loadedKpis.facts, filters.active) : null;
+    ? await loadPackagingRecordEvidence(scope, request.current, query, loadedKpis.facts, filters.active, commercial?.confirmedSendFacts ?? null) : null;
   return { request, summary: loadedKpis.summary, filters, filterOptions, detailOmittedByFilters, meetings, commercial, pipeline, followups, operations, evidence, reportingTimeZone: config.timeZone, enabledOperations: scope.canViewTrade || scope.canViewProduction, organizationName: scope.organizationName, bookmarkOwnerKey: createHash('sha256').update(scope.organizationId + ':' + scope.visibility.userId).digest('hex'), assignedOnly: scope.visibility.tier === 'assigned', allowExports: scope.allowExports };
 }

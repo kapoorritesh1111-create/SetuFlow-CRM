@@ -13,7 +13,7 @@ createRoot(document.querySelector('#app')).render(<><InAppNotificationCenter org
 const b=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-software-rasterizer']});
 try {
 for (const [name,profile] of [['Desktop',{viewport:{width:1280,height:800}}],['iPhone 13',devices['iPhone 13']],['Pixel 7',devices['Pixel 7']]]) {
-  const conv='00000000-0000-4000-8000-000000000005'; const rows=[],posts=[],reads=[],consoleErrors=[];
+  const conv='00000000-0000-4000-8000-000000000005'; const rows=[],posts=[],reads=[],consoleErrors=[]; let failNextReply=true;
   async function setup(actor) {
     const ctx=await b.newContext(profile);
     await ctx.route('**/*',async r=>{
@@ -27,6 +27,7 @@ for (const [name,profile] of [['Desktop',{viewport:{width:1280,height:800}}],['i
       if(u.pathname==='/api/chat/messages'){
         if(m==='POST'){
           const p=r.request().postDataJSON();posts.push(p);
+          if(p.parent_message_id&&failNextReply){failNextReply=false;return r.fulfill({status:503,json:{error:'Could not send this reply. Try again.'}});}
           const row={...p,id:'00000000-0000-4000-8000-'+String(900+rows.length).padStart(12,'0'),sender_id:actor,created_at:new Date().toISOString()};rows.push(row);return j({message:row});
         }
         reads.push({actor,conversation:q.get('conversation_id'),parent:q.get('parent_message_id')});
@@ -69,24 +70,32 @@ for (const [name,profile] of [['Desktop',{viewport:{width:1280,height:800}}],['i
   if(profile.hasTouch) await question.tap(); else await question.hover();
   const reply=p.getByRole('button',{name:profile.hasTouch?'Reply':'↩',exact:true});
   await expect(reply).toBeVisible({timeout:2500});
-  let replied=true;
-  try {
-    if(profile.hasTouch) await reply.tap({timeout:2500}); else await reply.click();
-    await expect(p.getByText(/Replying to/)).toBeVisible({timeout:2000});
-  } catch(e) { if(!profile.hasTouch) throw e; replied=false; console.log('GAP '+name+': touching the hover-only reply action did not open reply composer.');}
-  if(replied){
-    await pc.fill('Sample verified. Reply retained.');
-    await p.getByRole('button',{name:'Send',exact:true}).click();
-    await expect(p.getByText('Sample verified. Reply retained.')).toBeVisible();
-    assert.equal(posts[1].parent_message_id,rows[0].id);
-  } else {rows.push({id:'00000000-0000-4000-8000-000000000901',parent_message_id:rows[0].id,conversation_id:conv,sender_id:support,sender_name:'Support',content:'Sample verified. Reply retained.',created_at:new Date().toISOString()});}
-  assert.equal(replied,true,'Reply must be sent using the real composer');
-  await t.reload();await expect(t.getByText('Sample verified. Reply retained.')).toBeVisible();
+  if(profile.hasTouch) await reply.tap({timeout:2500}); else await reply.click();
+  await expect(p.getByText(/Replying to/)).toBeVisible({timeout:2000});
+  await pc.fill('@Rite');
+  const individual=p.getByRole('button',{name:/Ritesh/}).last();
+  if(profile.hasTouch) await individual.tap(); else await individual.click();
+  await pc.press('End');
+  await pc.pressSequentially('Sample verified. Reply retained.');
+  const sendReply=p.getByRole('button',{name:'Send',exact:true});
+  await sendReply.click();
+  await expect(p.getByText('Could not send this reply. Try again.',{exact:true})).toBeVisible();
+  await expect(p.getByText(/Replying to/)).toBeVisible();
+  await expect(pc).toHaveValue('@Ritesh Sample verified. Reply retained.');
+  assert.equal(rows.length,1,'the rejected request did not store a message');
+  await sendReply.click();
+  await expect(pc).toHaveValue('');
+  await expect(p.getByText(/Sample verified. Reply retained/)).toBeVisible();
+  assert.deepEqual(posts[1],posts[2],'the reply, mention, and content must survive a retry');
+  assert.deepEqual(posts[2].mentions,[ritesh]);
+  assert.equal(posts[2].parent_message_id,rows[0].id);
+  assert.equal(rows.length,2,'the accepted retry stored one message');
+  await t.reload();await expect(t.getByText(/Sample verified. Reply retained/)).toBeVisible();
   await t.getByRole('button',{name:'1 reply',exact:true}).click();
-  await expect(t.getByText('Sample verified. Reply retained.')).toBeVisible();
+  await expect(t.getByText(/Sample verified. Reply retained/)).toBeVisible();
   assert.ok(reads.some(x=>x.actor===sales&&x.parent===rows[0].id));assert.deepEqual(consoleErrors,[]);
   await a.ctx.close();await recipient.ctx.close();
-  console.log('PASS '+name+': real @Support group picker and both recipients, real notification bell and generated Chat link, '+(replied?'live browser reply composer':'readback of simulated stored reply')+', reload and reopened parent reply. API/realtime synthetic.');
+  console.log('PASS '+name+': real @Support group picker and both recipients, real notification bell and generated Chat link; failed reply retry preserves the thread and individual mention, and survives reload. API/realtime synthetic.');
 }
 } finally {await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

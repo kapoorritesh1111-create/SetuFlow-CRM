@@ -2,6 +2,8 @@
 
 import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
+import { revalidateInboundWork } from './inbound-work-cache';
+import { saveInteraktOutboundEvidence } from './outbound-message-evidence';
 import { redirect } from 'next/navigation';
 
 import { fetchInteraktContacts, sendInteraktTemplate } from '@/features/integrations/interakt/client';
@@ -171,7 +173,7 @@ export async function refreshStarkInteraktStaging(): Promise<void> {
 
   const { error } = await (admin as any).from('lead_intake_staging').upsert(rows, { onConflict: 'organization_id,source_provider,external_contact_id' });
   if (error) throw new Error(`Interakt staging write failed: ${String(error.message ?? 'unknown database error')}`);
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(organizationId);
 }
 
 export async function stageStarkInteraktContacts(): Promise<void> { await refreshStarkInteraktStaging(); }
@@ -186,7 +188,7 @@ export async function updateStarkInteraktIntakeStatus(formData: FormData): Promi
   const { error } = await admin.from('lead_intake_staging').update({ intake_status: status, updated_at: nowIso() })
     .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS);
   if (error) throw new Error(`Unable to update inbound status: ${String(error.message ?? 'unknown database error')}`);
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(workspace.organization!.id);
 }
 
 function contactFromRow(row: any): NormalizedInteraktContact {
@@ -258,7 +260,7 @@ export async function saveStarkInteraktQualification(formData: FormData): Promis
   const { error } = await db.from('lead_intake_staging').update({ ...patch, ...confirmationPatch, qualification_score: score })
     .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS);
   if (error) throw new Error(`Unable to save qualification: ${String(error.message ?? 'unknown database error')}`);
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(workspace.organization!.id);
 }
 
 export async function acceptStarkInteraktCompanySuggestion(formData: FormData): Promise<void> {
@@ -283,7 +285,7 @@ export async function acceptStarkInteraktCompanySuggestion(formData: FormData): 
   const { error } = await db.from('lead_intake_staging').update({ ...patch, qualification_score: score })
     .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS);
   if (error) throw new Error(`Unable to confirm Setu Guru ${kind} suggestion: ${String(error.message ?? 'unknown database error')}`);
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(workspace.organization!.id);
 }
 
 function parseTemplateValues(value: FormDataEntryValue | null) {
@@ -310,15 +312,19 @@ export async function sendStarkInteraktTemplate(formData: FormData): Promise<voi
     bodyValues: parseTemplateValues(formData.get('bodyValues')), callbackData,
   });
   const now = nowIso();
-  const { error: messageError } = await db.from('lead_intake_messages').upsert({
-    organization_id: workspace.organization!.id, intake_id: row.id, provider: SOURCE_PROVIDER,
-    external_message_id: result.id, event_type: 'message_api_send_requested', direction: 'outbound', actor_type: 'agent',
-    actor_name: workspace.profile?.full_name ?? workspace.user?.email ?? 'Setu Flow user', message_type: 'Template',
-    message_text: `Template: ${templateName}`, message_payload: { templateName, languageCode, bodyValues: parseTemplateValues(formData.get('bodyValues')) },
-    sent_at: now, status: 'sent', callback_data: callbackData, updated_at: now,
-  }, { onConflict: 'organization_id,provider,external_message_id' });
-  if (messageError) throw new Error(`WhatsApp sent but conversation log failed: ${String(messageError.message ?? 'unknown database error')}`);
-  revalidatePath(INBOUND_PATH);
+  try {
+    await saveInteraktOutboundEvidence(db, {
+      organization_id: workspace.organization!.id, intake_id: row.id, provider: SOURCE_PROVIDER,
+      external_message_id: result.id, event_type: 'message_api_send_requested', direction: 'outbound', actor_type: 'agent',
+      actor_name: workspace.profile?.full_name ?? workspace.user?.email ?? 'Setu Flow user', message_type: 'Template',
+      message_text: `Template: ${templateName}`, message_payload: { templateName, languageCode, bodyValues: parseTemplateValues(formData.get('bodyValues')) },
+      sent_at: now, status: 'sent', callback_data: callbackData, updated_at: now,
+    }, true);
+  } catch (error) {
+    const cause = error instanceof Error ? error.message : 'Outbound evidence unavailable.';
+    throw new Error(`WhatsApp sent but conversation log failed: ${cause}`);
+  }
+  revalidateInboundWork(workspace.organization!.id);
 }
 
 export async function readStarkInteraktConversation(intakeId: string) {
@@ -361,7 +367,7 @@ export async function qualifyStarkInteraktAsLead(formData: FormData): Promise<vo
   const duplicate = await findDuplicateLead(db, workspace.organization!.id, row.email ?? null, row.full_phone_number ?? null);
   if (duplicate?.id) {
     await db.from('lead_intake_staging').update({ intake_status: 'duplicate', qualified_lead_id: duplicate.id, qualified_at: nowIso(), qualified_by: workspace.user!.id, updated_at: nowIso() }).eq('id', row.id);
-    revalidatePath(INBOUND_PATH);
+    revalidateInboundWork(workspace.organization!.id);
     redirect(`/leads/${duplicate.id}?source=inbound-duplicate`);
   }
 
@@ -395,7 +401,7 @@ export async function qualifyStarkInteraktAsLead(formData: FormData): Promise<vo
   await db.from('lead_activities').insert({ organization_id: workspace.organization!.id, lead_id: lead.id, actor_user_id: workspace.user!.id, kind: 'lead_created', message: `Lead qualified from Interakt inbound inquiry (${sourceLabel}).`, occurred_at: now });
   await db.from('lead_intake_staging').update({ intake_status: 'qualified', qualified_lead_id: lead.id, qualified_at: now, qualified_by: workspace.user!.id, updated_at: now }).eq('id', row.id);
   revalidatePath('/leads');
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(workspace.organization!.id);
   redirect(`/leads/${lead.id}?source=inbound-qualified`);
 }
 

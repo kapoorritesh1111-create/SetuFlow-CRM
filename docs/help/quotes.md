@@ -1,7 +1,7 @@
 # Quotes help
 
 Route: `/quotes`
-Last updated: 2026-06-08
+Last updated: 2026-12-08
 
 Purpose: The Quote workspace is a customer-grouped lifecycle command center. Every active quote is organised by customer, lifecycle section, and value bucket. The primary job of this workspace is to help sales teams log outcomes, move accepted quotes to Orders, create governed revisions, and keep the commercial pipeline clean.
 
@@ -17,12 +17,14 @@ Quotes are grouped by customer. Each customer card shows:
 - Recommended next action for that customer
 
 The left worklist is organised by these priority sections (collapsed individually by managers):
-- **Needs Review** — sent quotes needing an outcome decision
 - **Revision Requested** — buyer asked for a better quote; create a governed new version
 - **Order Handoff** — accepted quotes ready to move to Orders execution
-- **Follow-up Due** — sent quotes past their follow-up date
-- **Archive / Closed** — expired, rejected, or voided records
-- **Draft / Other** — quotes not yet sent
+- **Follow-up Due** — review quotes with evidence of sending and track the buyer's response
+- **Pending approval** — an authorized owner or admin needs to review the quote
+- **Check sending** — the quote is marked sent, but a provider receipt for this version is unavailable
+- **Ready to send** — approved, not evidence of sending
+- **Draft / Other** — still being prepared
+- **Archive / Closed** — expired or rejected history
 
 Managers can switch the grouping mode between: Priority · Lifecycle · Value · Customer · Product.
 
@@ -61,6 +63,8 @@ One filter row: Search (customer/quote/product) · Lifecycle · Customer · From
 - **Risk** = a record that the system is about to treat as operationally valid for order handoff when it is not.
 - Setu Guru must never label a zero-value cleanup quote as a customer-level Risk unless an order handoff is actively pending from that invalid record.
 
+Totals use the selected quotation currency when all amounts share it. Mixed currencies and unavailable currency evidence are shown explicitly; the worklist does not guess a conversion.
+
 **Do not double-count:** A customer with one sent quote (Proposed $35) and one accepted quote (Accepted $35) does NOT have $70 in active value. The Exposure bucket shows the maximum of the two buckets, not the sum.
 
 ---
@@ -72,7 +76,7 @@ One filter row: Search (customer/quote/product) · Lifecycle · Customer · From
 | `draft` | Editable working version | Finish lines → send |
 | `pending_approval` | Over approval threshold | Owner/admin reviews approval queue |
 | `approved` | Approved; ready to send | Send quote |
-| `sent` | Customer-facing; immutable | Log outcome: accepted / rejected / revision requested / no response / expire |
+| `sent` | An explicitly sent lifecycle state; on Stark, verify the recorded provider receipt separately | Track the customer response through the governed workflow |
 | `revision_requested` | Buyer wants a better quote | Create governed new version — do NOT edit the sent record |
 | `accepted` | Buyer accepted; locked | Move to Orders; quote exits the active worklist |
 | `accepted_handoff` | Accepted + order created | Lives in Orders workspace; quote is closed history |
@@ -84,13 +88,9 @@ One filter row: Search (customer/quote/product) · Lifecycle · Customer · From
 
 ## Sending a quote
 
-After a quote is sent, the Send page (`/send`) shows:
-- Large green OK badge with "Quote sent" status
-- The full tracked quote link for copy or open
-- "Buyer not opened yet" status indicator
-- Quick actions: Open WhatsApp · View quote · Back to quotes · Open orders
+For Stark Packmate, use the saved quote's customer share workflow. **Preview PDF** lets you check the presentation; it is not an issued customer copy. Preparing a PDF, copying the customer link, or opening a WhatsApp draft does not confirm a send. **Send confirmed by provider** means the email provider accepted the issued version, not that the buyer opened or approved it. **Marked sent · not verified** is an internal status without a matching provider receipt.
 
-The tracked quote link uses the production domain (`www.setuflowcrm.com`). Do not share Vercel preview URLs.
+The customer receives one version-pinned PDF, with the selected quantities and totals, separately labeled suggested quantities, and the approved terms. The QR and link open that same online quotation, not payment. The protected preview restricts customer packages to TEST records; never share a Vercel preview URL with a customer. For legacy workflows that use a tracked public quote link, use the production quote link and buyer-facing view rather than forwarding raw JSON or an internal CRM URL.
 
 ---
 

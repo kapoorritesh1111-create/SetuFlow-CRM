@@ -4,11 +4,11 @@ SMC: S52-ENH-030 through S52-ENH-034. This extends the existing Guru and Setu Ch
 
 ## Pilot behavior
 
-- Employees explicitly ask Akshay from Guru. A request creates one reserved, in-app Setu Chat direct conversation. Only its two active participants can read or reply. Retrying the same request does not duplicate the notification. Existing ordinary chat is outside the pilot.
+- Employees explicitly ask Akshay from Guru. A request creates one reserved, in-app Setu Chat direct conversation. Only its two active participants can read or reply. Retrying the same request does not duplicate the notification. The asker can optionally add a reviewed Guru answer to the editable private draft before explicitly sending it. Existing ordinary chat is outside the pilot.
 - The configured expert can send a typed reply or convert a voice note to text, edit it, and send it. The voice endpoint requires explicit consent; it sends only the selected recording to the transcription provider. Guru does not retain the recording or unsubmitted transcript. Provider retention is governed by the workspace's provider arrangement, not by the app. Legacy public chat attachments are disabled in these expert conversations.
 - The expert explicitly prepares a reusable, de-identified answer and publishes it. A published expert answer keeps its private case reference on the server only. The original DM, any private context, and discarded transcript are never added to the search index. Publishing a replacement retires only the previously current version; retiring an answer removes it from future search.
 - Desktop and mobile look for a published procedural answer first only when safe. The pilot uses a bounded full-text match and a small packaging glossary, not foundation-model retraining. Governed/current questions stay with existing live tools. Sources cite the approved question and version.
-- The teacher sees coarse question-answer coverage by topic and selected packaging workflow event counts for 30 days. The learning tally stores day, topic, outcome, and count only, with a rolling 90-day retention policy enforced when recording new events. It does not read all private messages, record raw questions, or track individuals.
+- The teacher sees coarse question-answer coverage by topic and selected packaging workflow event counts for 30 days. The learning tally stores day, topic, outcome, and count only, with a rolling 90-day retention policy enforced when recording new events. Question coverage counts approved-answer lookup results, not all Guru responses; a miss can still be answered by the built-in workflow guide. The tally does not read private messages, record raw questions, or track individuals.
 
 ## Release / verification
 

@@ -22,12 +22,18 @@ export async function POST(request: Request) {
     return json(await getStarkCommercialAnswer(access, question) ?? {});
   }
   const workflow = findSprint52WorkflowGuide(question);
-  if (workflow) return json(workflow);
-  if (isSetuGuruOrgSearchQuestion(question) || !canUseLearnedGuruAnswer(question)) return json({});
-  const {data,error}=await (access.service as any).rpc('app_s52_guru_pilot_answer',{
-    p_actor:access.userId,p_question:question,p_topic:guruLearningTopic(question),
-  });
-  const row=Array.isArray(data)?data[0]:null;
-  if (error || !row) return json({});
-  return json({answer:row.answer,citation:{title:row.title,version:row.version,knowledgeId:row.knowledge_id}});
+  // Only an eligible procedural question can prefer a reviewed tenant answer.
+  // Commercial, live-state and governed requests never search published lessons.
+  if (!isSetuGuruOrgSearchQuestion(question) && canUseLearnedGuruAnswer(question)) {
+    try {
+      const {data,error}=await (access.service as any).rpc('app_s52_guru_pilot_answer',{
+        p_actor:access.userId,p_question:question,p_topic:guruLearningTopic(question),
+      }).abortSignal(AbortSignal.timeout(workflow ? 1200 : 2200));
+      const row=Array.isArray(data)?data[0]:null;
+      if (!error && row) return json({answer:row.answer,citation:{title:row.title,version:row.version,knowledgeId:row.knowledge_id}});
+    } catch {
+      // The built-in procedural guide remains available during a failed lookup.
+    }
+  }
+  return json(workflow ?? {});
 }

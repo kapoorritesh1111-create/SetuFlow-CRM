@@ -23,7 +23,7 @@ import {
 } from '@/features/integrations/interakt/server';
 import { readSharedInboundConversation } from '@/features/integrations/interakt/shared-inbound-conversation';
 import { readExactActiveInboundInquiry, readLinkedInboundHistory } from '@/features/integrations/interakt/inbound-workspace';
-import { activeInboundQueue, InboundActionQueueUnavailableError } from '@/features/integrations/interakt/inbound-action-page';
+import { activeInboundQueue, InboundActionQueueUnavailableError, inboundScopeMetricHref } from '@/features/integrations/interakt/inbound-action-page';
 import type { InboundActionResult } from '@/features/integrations/interakt/actionable-queue';
 import {
   addStarkInboundQuickNote,
@@ -464,17 +464,18 @@ function Header({ canWorkInbound, canManageAssignments }: { canWorkInbound: bool
   return <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm"><div><div className="flex items-center gap-2"><span className="rounded-full bg-blue-600 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-white">Inbound</span><h1 className="text-lg font-black text-slate-950">Sales Inbox</h1></div><p className="mt-1 text-xs text-slate-500">Review Interakt and IndiaMART buyer inquiries, qualify them, and move the right opportunities into the permanent Lead pipeline.</p></div><div className="flex items-center gap-2"><Link prefetch={false} href="/leads" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600">Lead Queue</Link><Link prefetch={false} href="/leads/meetings" className="rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700">Customer Meetings</Link>{canManageAssignments ? <Link prefetch={false} href="/leads/inbound/assignments" className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">Manage assignments</Link> : null}{canWorkInbound ? <form action={refreshStarkInteraktStaging}><PendingSubmitButton idleLabel="↻ Sync Interakt" pendingLabel="Syncing Interakt…" pendingDetail="Checking Interakt for new or updated contacts" className="rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white" /></form> : null}</div></div>;
 }
 
-function Kpis({ kpis, searchParams }: { kpis: any; searchParams: SearchParams }) {
+function Kpis({ kpis, searchParams }: { kpis: Awaited<ReturnType<typeof readInboundWorkspaceV2>>['kpis']; searchParams: SearchParams }) {
+  const metricValue = (value: number | null) => value === null ? 'Unavailable' : value.toLocaleString();
   const items = [
-    { label: 'Active', value: kpis.active, detail: `${kpis.browsingHidden ?? 0} browsing hidden`, icon: '◉', tone: 'blue', patch: { status: undefined, guru: undefined } },
-    { label: 'Inquiries', value: kpis.inquiries, detail: 'Conversation-backed', icon: '💬', tone: 'violet', patch: { status: undefined } },
-    { label: 'Needs info', value: kpis.needsInfo, detail: 'Sales handoff gaps', icon: '◇', tone: 'amber', patch: { status: 'needs_info' } },
-    { label: 'Ready', value: kpis.ready, detail: 'Marked ready', icon: '✓', tone: 'emerald', patch: { status: 'ready' } },
-    { label: 'Follow-ups', value: kpis.followUps ?? 0, detail: `${kpis.overdue ?? 0} overdue · ${kpis.dueToday ?? 0} today`, icon: '⏰', tone: 'amber', patch: { status: 'follow_up' } },
-    { label: 'Guru coverage', value: `${kpis.evaluated}/${kpis.active}`, detail: `${kpis.newEvidence} new evidence · ${kpis.pending} pending`, icon: '✨', tone: 'indigo', patch: { guru: 'evaluated' } },
-  ];
+    { label: 'Active', value: metricValue(kpis.active), detail: `${metricValue(kpis.browsingHidden)} browsing hidden`, icon: '◉', tone: 'blue', metric: 'active' },
+    { label: 'Replied inquiries', value: metricValue(kpis.inquiries), detail: 'Marked replied in the inbox', icon: '💬', tone: 'violet', metric: 'inquiries' },
+    { label: 'Needs info', value: metricValue(kpis.needsInfo), detail: 'Sales handoff gaps', icon: '◇', tone: 'amber', metric: 'needs_info' },
+    { label: 'Ready', value: metricValue(kpis.ready), detail: 'Marked ready', icon: '✓', tone: 'emerald', metric: 'ready' },
+    { label: 'Follow-ups', value: metricValue(kpis.followUps), detail: `${metricValue(kpis.overdue)} overdue · ${metricValue(kpis.dueToday)} today`, icon: '⏰', tone: 'amber', metric: 'follow_up' },
+    { label: 'Guru coverage', value: kpis.evaluated === null || kpis.active === null ? 'Unavailable' : `${metricValue(kpis.evaluated)}/${metricValue(kpis.active)}`, detail: `${metricValue(kpis.newEvidence)} new evidence · ${metricValue(kpis.pending)} pending`, icon: '✨', tone: 'indigo', metric: 'evaluated' },
+  ] as const;
   const tones: Record<string, string> = { blue: 'border-blue-100 bg-gradient-to-br from-white to-blue-50/70 hover:border-blue-300', violet: 'border-violet-100 bg-gradient-to-br from-white to-violet-50/70 hover:border-violet-300', rose: 'border-rose-100 bg-gradient-to-br from-white to-rose-50/70 hover:border-rose-300', amber: 'border-amber-100 bg-gradient-to-br from-white to-amber-50/70 hover:border-amber-300', emerald: 'border-emerald-100 bg-gradient-to-br from-white to-emerald-50/70 hover:border-emerald-300', indigo: 'border-indigo-100 bg-gradient-to-br from-white to-indigo-50/70 hover:border-indigo-300' };
-  return <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-7">{items.map((item) => <Link prefetch={false} key={item.label} href={paramsHref(searchParams, { ...item.patch, page: '1', review: undefined })} className={`group rounded-2xl border px-4 py-3 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${tones[item.tone]}`}><div className="flex items-center justify-between gap-2"><p className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-500">{item.label}</p><span className="text-sm opacity-70 transition group-hover:scale-110">{item.icon}</span></div><p className="mt-1 text-xl font-black text-slate-950">{String(item.value)}</p><p className="mt-1 truncate text-[9px] text-slate-400">{item.detail}</p></Link>)}</div>;
+  return <section aria-label="Inbound scope totals"><p className="mb-1 text-caption text-content-muted">Totals for the selected inbox, owner and provider. Search and action filters apply to the list below.</p><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-7">{items.map((item) => <Link prefetch={false} key={item.label} href={inboundScopeMetricHref(searchParams, item.metric)} className={`group rounded-2xl border px-4 py-3 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${tones[item.tone]}`}><div className="flex items-center justify-between gap-2"><p className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-500">{item.label}</p><span className="text-sm opacity-70 transition group-hover:scale-110">{item.icon}</span></div><p className="mt-1 text-xl font-black text-slate-950">{String(item.value)}</p><p className="mt-1 truncate text-[9px] text-slate-400">{item.detail}</p></Link>)}</div></section>;
 }
 
 function InboxScopes({ canSeeTeam, ready, searchParams }: { canSeeTeam: boolean; ready: boolean; searchParams: SearchParams }) {
@@ -493,7 +494,8 @@ function ActionQueueTabs({ summary, facets, searchParams }: { facets?: { reconne
     [undefined, 'All matching', summary?.total],
     ['reply_now', 'Reply now', queues?.reply_now],
     ...(facets ? [['reconnect', 'Reconnect', facets.reconnect]] : []),
-    [facets && queue !== 'follow_up' ? 'follow_up_work' : 'follow_up', 'Follow-ups', facets && queue !== 'follow_up' ? facets.follow_up_work : queues?.follow_up],
+    [facets ? 'follow_up_work' : 'follow_up', 'Follow-ups', facets ? facets.follow_up_work : queues?.follow_up],
+    ...(facets && queue === 'follow_up' ? [['follow_up', 'Follow-ups and Reconnect', queues?.follow_up]] : []),
     ['review', 'Review', queues?.review], ['waiting', 'Waiting', queues?.waiting],
   ] as const;
   return <nav aria-label="Inbound action queues" className="flex flex-wrap gap-1">
@@ -530,7 +532,7 @@ function FilterBar({ searchParams, compact = false }: { searchParams: SearchPara
       {searchParams.provider ? <input type="hidden" name="provider" value={searchParams.provider} /> : null}
       {searchParams.columns ? <input type="hidden" name="columns" value={searchParams.columns} /> : null}
       {compact ? <input type="hidden" name="q" value={searchParams.q ?? ''} /> : <label className="min-w-0 flex-1 text-caption font-semibold text-content-muted">Search<input name="q" defaultValue={searchParams.q || ''} placeholder="Search by name, company or phone" className="mt-1 w-full rounded-ctl border border-line px-3 py-2 text-small" /></label>}
-      <Select name="status" label="Segment" value={searchParams.status || 'all'} options={[["all","All"],["new","New"],["needs_info","Needs info"],["ready","Ready"],["follow_up","Follow-ups"],["overdue","Overdue follow-ups"],["due_today","Due today"],["upcoming","Upcoming follow-ups"],["history_pending","History pending"]]} />
+      <Select name="status" label="Segment" value={searchParams.status || 'all'} options={[["all","All"],["new","New"],["inquiries","Replied inquiries"],["needs_info","Needs info"],["ready","Ready"],["follow_up","Follow-ups"],["overdue","Overdue follow-ups"],["due_today","Due today"],["upcoming","Upcoming follow-ups"],["history_pending","History pending"]]} />
       <Select name="guru" label="Setu Guru" value={searchParams.guru || 'all'} options={[["all","All"],["evaluated","Evaluated"],["new_evidence","New evidence"],["partial_history","History pending"],["pending","Pending"]]} />
       <Select name="source" label="Channel" value={channelFilterValue} options={[["all","All channels"],["ctwa","CTWA"],["instagram","Instagram"],["whatsapp","WhatsApp"]]} />
       <OwnerFilterSelect value={searchParams.owner || ''} />

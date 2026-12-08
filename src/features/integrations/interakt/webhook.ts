@@ -10,6 +10,8 @@ import type { InteraktCompanyIntelligence } from '@/features/integrations/intera
 import type { InteraktWebhookPayload } from '@/features/integrations/interakt/types';
 import { INTERAKT_CONTEXT_GAP, interaktReferenceIsFromCustomer, readInteraktReplyReference } from './conversation-reconciliation';
 
+import { saveInteraktOutboundEvidence } from './outbound-message-evidence';
+
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const SOURCE_PROVIDER = 'interakt';
 
@@ -397,14 +399,61 @@ async function notifyInboundLeadRecipients(db: any, input: { intake: any; messag
 async function processMessageEvent(db: any, payload: InteraktWebhookPayload) {
   const data = safeObject(payload.data); const customer = safeObject(data.customer); const message = safeObject(data.message); const traits = safeObject(customer.traits);
   const customerId = clean(customer.id); const phone = normalizePhone(customer.channel_phone_number); const name = clean(traits.name); const email = clean(traits.email); const messageId = clean(message.id); if (!messageId) return;
-  const intake = await findOrCreateIntake(db, { customerId, phone, name, email, sourcePayload: data });
-  const eventType = clean(payload.type) ?? 'message_received'; const incoming = eventType === 'message_received'; const receivedAt = iso(message.received_at_utc); const deliveredAt = iso(message.delivered_at_utc); const readAt = iso(message.seen_at_utc);
+  const eventType = clean(payload.type) ?? 'message_received';
+  const incoming = eventType === 'message_received';
+  const receivedAt = iso(message.received_at_utc);
+  const deliveredAt = iso(message.delivered_at_utc);
+  const readAt = iso(message.seen_at_utc);
   const status = incoming ? 'received' : eventType.endsWith('_read') ? 'read' : eventType.endsWith('_delivered') ? 'delivered' : eventType.endsWith('_failed') ? 'failed' : 'sent';
-  const callbackData = recursiveFindString(message.meta_data, ['callback_data']); const text = messageText(message); const visibleText = visibleMessageText(text); const mediaUrl = messageMediaUrl(message); const now = new Date().toISOString();
+  const callbackData = recursiveFindString(message.meta_data, ['callback_data']);
+  const text = messageText(message);
+  const visibleText = visibleMessageText(text);
+  const mediaUrl = messageMediaUrl(message);
+  const now = new Date().toISOString();
+  let recordedIntakeId: string | null = null;
+  if (!incoming) {
+    const existing = await db.from('lead_intake_messages').select('intake_id,direction')
+      .eq('organization_id', STARK_PACKMATE_ORG_ID).eq('provider', SOURCE_PROVIDER)
+      .eq('external_message_id', messageId).maybeSingle();
+    if (existing.error || (existing.data && existing.data.direction !== 'outbound')) throw new Error('Unable to match the outbound delivery to its original conversation.');
+    recordedIntakeId = existing.data?.intake_id ?? null;
+    if (!recordedIntakeId && !customerId && !phone) throw new Error('Outbound delivery has no recorded message or customer reference.');
+  }
+  // Provider callbacks for a known message always belong to that exact intake,
+  // including WhatsApp replies sent from an IndiaMART/CRM-linked inquiry.
+  let intake: any;
+  if (recordedIntakeId) {
+    const found = await db.from('lead_intake_staging').select('*')
+      .eq('organization_id', STARK_PACKMATE_ORG_ID).eq('id', recordedIntakeId)
+      .in('source_provider', ['interakt','indiamart']).maybeSingle();
+    if (found.error || !found.data?.id) throw new Error('The originally recorded outbound conversation is unavailable.');
+    intake = found.data;
+  } else {
+    intake = await findOrCreateIntake(db, { customerId, phone, name, email, sourcePayload: data });
+  }
   const assignee = assigneeFromTraits(traits) || intake.interakt_assignee_name || null;
   if (incoming) await preserveUnknownInteraktReplyContext(db, { intakeId: intake.id, message, receivedAt, customerPhone: phone ?? intake.full_phone_number ?? null });
   const textIntelligence = incoming ? extractExplicitCompanyFromText(visibleText) : null; const imageIntelligence = incoming && isImageMessage(message, mediaUrl) ? await analyzeInteraktCustomerImage(mediaUrl, visibleText) : null; const intelligence = textIntelligence ?? imageIntelligence;
-  await requiredWrite(db.from('lead_intake_messages').upsert({ organization_id: STARK_PACKMATE_ORG_ID, intake_id: intake.id, provider: SOURCE_PROVIDER, external_message_id: messageId, event_type: eventType, direction: incoming ? 'inbound' : 'outbound', actor_type: incoming ? 'customer' : 'agent', actor_name: incoming ? name : null, message_type: clean(message.message_content_type ?? message.chat_message_type), message_text: text || (mediaUrl ? '[Customer media]' : ''), message_payload: message, media_url: mediaUrl, intelligence: intelligence ?? {}, received_at: incoming ? receivedAt : null, sent_at: incoming ? null : receivedAt, delivered_at: deliveredAt, read_at: readAt, failed_at: status === 'failed' ? now : null, status, callback_data: callbackData, updated_at: now }, { onConflict: 'organization_id,provider,external_message_id' }), 'message');
+  const messageData = {
+    organization_id: STARK_PACKMATE_ORG_ID, intake_id: intake.id, provider: SOURCE_PROVIDER, external_message_id: messageId,
+    event_type: eventType, message_type: clean(message.message_content_type ?? message.chat_message_type),
+    message_text: text || (mediaUrl ? '[Customer media]' : ''), message_payload: message, media_url: mediaUrl,
+    delivered_at: deliveredAt, read_at: readAt, callback_data: callbackData, updated_at: now,
+  };
+  if (status === 'received') {
+    await requiredWrite(db.from('lead_intake_messages').upsert({
+      ...messageData, direction: 'inbound', actor_type: 'customer', actor_name: name,
+      intelligence: intelligence ?? {}, received_at: receivedAt, sent_at: null, failed_at: null, status,
+    }, { onConflict: 'organization_id,provider,external_message_id' }), 'message');
+  } else {
+    await saveInteraktOutboundEvidence(db, {
+      ...messageData, provider: SOURCE_PROVIDER, direction: 'outbound', actor_type: 'agent', actor_name: null,
+      sent_at: receivedAt, failed_at: status === 'failed' ? now : null, status,
+    }, false);
+    // A sparse status-only callback cannot change an inquiry's details or owner,
+    // nor can Interakt delivery alter IndiaMART routing.
+    if ((!customerId && !phone) || intake.source_provider !== SOURCE_PROVIDER) return;
+  }
 
   const identityPatch: Record<string, unknown> = {};
   if (textIntelligence?.companyName && !intake.company_name) identityPatch.company_name = textIntelligence.companyName;
@@ -466,8 +515,7 @@ async function processMessageEvent(db: any, payload: InteraktWebhookPayload) {
     person_name: intake.person_name ?? name,
     email: intake.email ?? email,
     full_phone_number: intake.full_phone_number ?? phone,
-    first_inquiry_at: incoming ? (intake.first_inquiry_at ?? receivedAt) : intake.first_inquiry_at,
-    last_inbound_at: incoming && receivedAt && (!intake.last_inbound_at || receivedAt > intake.last_inbound_at) ? receivedAt : intake.last_inbound_at,
+    // Inquiry chronology is updated atomically by the message trigger.
     source_modified_at: iso(data.modified_at_utc) ?? intake.source_modified_at ?? now,
     raw_payload: data,
     company_evidence: companyEvidence,

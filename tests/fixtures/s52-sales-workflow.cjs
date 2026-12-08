@@ -1,7 +1,7 @@
 /* Local-only test. No socket, real credentials, real customer records or notifications. */
 const {createRequire} = require('node:module');
 const assert = require('node:assert/strict');
-const {randomUUID} = require('node:crypto');
+const {randomUUID,createHmac} = require('node:crypto');
 const {join,resolve} = require('node:path');
 // Run from the repository root; a caller in another directory may set SETU_QA_REPO.
 const repo = resolve(process.env.SETU_QA_REPO ?? process.cwd());
@@ -19,7 +19,8 @@ const cookiesMap = new Map();
 const jar={get(n){const x=cookiesMap.get(n); return x===undefined?undefined:{name:n,value:x}}, set(n,v){cookiesMap.set(n,v)},delete(n){cookiesMap.delete(n)},getAll(){return [...cookiesMap].map(([name,value])=>({name,value}))}};
 function override(name, data) {const p=rq.resolve(name), prior=rq(name); require.cache[p].exports={...prior,...data};}
 override('next/headers',{cookies:()=>jar});
-override('next/cache',{revalidatePath:()=>{},unstable_noStore:()=>{}});
+const invalidatedTags=[];
+override('next/cache',{revalidatePath:()=>{},revalidateTag:tag=>invalidatedTags.push(tag),unstable_noStore:()=>{}});
 const Module = rq('node:module');
 const originalLoad = Module._load;
 Module._load = function(request,...args){return request==='server-only'?{}:originalLoad.call(this,request,...args)};
@@ -160,9 +161,14 @@ const check=async ()=>{
  await assert.rejects(review.logStarkInteraktCall(mkform({rowId:ids.peer,disposition:'Connected'})),/another Sales user/);
  await review.logStarkInteraktCall(mkform({rowId:ids.own,disposition:'Connected',duration:'3 min',notes:'Synthetic call record'}));
  await intakeActions.addStarkInboundQuickNote(mkform({rowId:ids.own,note:'Synthetic note to carry'}));
- await review.createOrRescheduleInboundFollowUp(mkform({rowId:ids.own,scheduledAt:future(1),reason:'Review specs'}));
- await review.createOrRescheduleInboundFollowUp(mkform({rowId:ids.own,scheduledAt:future(3),reason:'Revised specs'}));
- assert.deepEqual(rows.inbound_follow_ups.map(x=>x.status),['cancelled','scheduled']);
+ const followDate=future(1), movedDate=future(3);
+ await review.createOrRescheduleInboundFollowUp(mkform({rowId:ids.own,scheduledAt:followDate,reason:'Review specs'}));
+ const original=rows.inbound_follow_ups[0]; original.reminder_sent_at=future(-1);
+ await review.createOrRescheduleInboundFollowUp(mkform({rowId:ids.own,followUpId:original.id,previousScheduledAt:followDate,scheduledAt:movedDate,reason:'Revised specs'}));
+ await assert.rejects(review.completeInboundFollowUp(mkform({rowId:ids.own,followUpId:original.id,previousScheduledAt:followDate})),/could not be completed/);
+ assert.deepEqual(rows.inbound_follow_ups.map(x=>x.status),['scheduled']);
+ assert.equal(rows.inbound_follow_ups[0].id,original.id); assert.equal(original.scheduled_at,movedDate); assert.equal(original.reminder_sent_at,null);
+ assert.ok(invalidatedTags.includes('stark-inbound-work:'+org));
  assert.ok(rows.lead_intake_messages.some(x=>x.intake_id===ids.own&&x.event_type==='call_logged'&&x.message_payload.actor_user_id===sale));
  const unauthMeeting=await meetings.GET(new NextRequest(`http://qa.invalid/api/stark/meetings?entityType=inbound_lead&entityId=${ids.peer}`));
  assert.equal(unauthMeeting.status,404);
@@ -171,7 +177,8 @@ const check=async ()=>{
  const lead=rows.leads.find(x=>x.industry_metadata?.intake_id===ids.own);
  assert.equal(lead.owner_user_id,sale);assert.match(lead.notes,/Synthetic note to carry/);assert.ok(lead.next_follow_up_at);
  assert.equal(rows.lead_follow_ups[0].lead_id,lead.id);
- assert.deepEqual(rows.inbound_follow_ups.map(x=>x.status),['cancelled','transferred']);
+ assert.deepEqual(rows.inbound_follow_ups.map(x=>x.status),['transferred']);
+ await assert.rejects(review.createOrRescheduleInboundFollowUp(mkform({rowId:ids.own,scheduledAt:future(4),reason:'Stale inbound form'})),/no longer active/);
  assert.ok(rows.lead_product_interests.some(x=>x.lead_id===lead.id&&x.label==='Stand-Up'));
  assert.ok(rows.lead_intake_inquiries.some(x=>x.intake_id===ids.own&&x.qualified_lead_id===lead.id&&x.status==='qualified'));
  console.log('PASS fixture sign-in and Sales role; owned call, note, follow-up reschedule and transfer, permanent CRM lead, product requirement, notes, inquiry qualification.');
@@ -200,6 +207,17 @@ const check=async ()=>{
  assert.match(accessCheck,/assignmentChanged=1/);
 
  const supportLogin=await signIn('support@qa.invalid');assert.ifError(supportLogin.error);assert.equal(supportLogin.data.user.id,support);
+ // The team owner can act on an exact scheduled task without taking ownership.
+ const existingPeerDate=future(-1), newPeerDate=future(2), peerFollowId=randomUUID();
+ rows.inbound_follow_ups.push({id:peerFollowId,organization_id:org,inbound_staging_id:ids.peer,assigned_user_id:peer,scheduled_at:existingPeerDate,status:'scheduled',reminder_sent_at:existingPeerDate});
+ await assert.rejects(review.createOrRescheduleInboundFollowUp(mkform({rowId:ids.ownedSpare,followUpId:peerFollowId,previousScheduledAt:existingPeerDate,scheduledAt:newPeerDate})),/could not be rescheduled/);
+ await review.createOrRescheduleInboundFollowUp(mkform({rowId:ids.peer,followUpId:peerFollowId,previousScheduledAt:existingPeerDate,scheduledAt:newPeerDate}));
+ const peerFollow=rows.inbound_follow_ups.find(x=>x.id===peerFollowId);
+ assert.equal(peerFollow.assigned_user_id,peer); assert.equal(peerFollow.scheduled_at,newPeerDate); assert.equal(peerFollow.reminder_sent_at,null);
+ assert.equal(intake.find(x=>x.id===ids.peer).setu_assigned_user_id,peer);
+ await review.completeInboundFollowUp(mkform({rowId:ids.peer,followUpId:peerFollowId,previousScheduledAt:newPeerDate}));
+ assert.equal(peerFollow.status,'completed'); assert.equal(peerFollow.assigned_user_id,peer);
+ console.log('PASS owner reschedules and completes the existing Sales follow-up without duplicate tasks or reassignment; stale and wrong-inquiry targets rejected.');
  const supportIntake=intake.find(row=>row.id===ids.support);
  const supportNote='Support note on a Sales-owned inquiry';
  await intakeActions.addStarkInboundQuickNote(mkform({rowId:ids.support,note:supportNote}));
@@ -335,8 +353,32 @@ const check=async ()=>{
  assert.equal(dueResult.failed,0);
  assert.deepEqual(rows.calendar_reminder_deliveries.map(x=>x.event_id),[dueEventIds[0]]);
  assert.equal(rows.calendar_reminders.filter(x=>dueEventIds.includes(x.event_id)&&x.sent_at).length,1);
- delete process.env.CRON_SECRET;
  console.log('PASS due cron delivers scheduled reminders only, not completed or no-show sales meetings.');
+ // Same inbound task gets a new occurrence reminder after a real reschedule,
+ // not a duplicate when the processor re-runs for the same occurrence.
+ const reminderIntake=randomUUID();
+ rows.lead_intake_staging.push({id:reminderIntake,organization_id:org,source_provider:'interakt',intake_status:'new',setu_assigned_user_id:sale});
+ const followUpDue=new Date(Date.now()+8*60_000).toISOString(), followUpMoved=new Date(Date.now()+12*60_000).toISOString();
+ const workReminder=()=>reminderRoute.GET(new NextRequest('http://qa.invalid/api/calendar/reminders/process',{
+   headers:{authorization:'Bearer local-fixture-cron'}
+ }));
+ await review.createOrRescheduleInboundFollowUp(mkform({rowId:reminderIntake,scheduledAt:followUpDue,reason:'Synthetic inbound reminder'}));
+ const dueTask=rows.inbound_follow_ups.find(x=>x.inbound_staging_id===reminderIntake);
+ const beforeDueNotices=rows.notifications.length;
+ captureInApp=true;
+ const firstReminder=await payload(await workReminder(),200);
+ assert.equal(firstReminder.inboundFollowUps.processed,1);
+ assert.equal(dueTask.reminder_sent_at != null,true);
+ assert.equal((await payload(await workReminder(),200)).inboundFollowUps.processed,0);
+ await review.createOrRescheduleInboundFollowUp(mkform({rowId:reminderIntake,followUpId:dueTask.id,previousScheduledAt:followUpDue,scheduledAt:followUpMoved}));
+ assert.equal((await payload(await workReminder(),200)).inboundFollowUps.processed,1);
+ const taskNotices=rows.notifications.slice(beforeDueNotices);
+ assert.deepEqual(taskNotices.map(x=>x.entity_ref),[followUpDue,followUpMoved].map(at=>'inbound-follow-up:'+dueTask.id+':'+at));
+ assert.ok(taskNotices.every(x=>x.user_id===sale));
+ captureInApp=false;
+ console.log('PASS inbox reminder sends once per exact scheduled occurrence and a reschedule retains the original owner.');
+ delete process.env.CRON_SECRET;
+
 
  // Sales cannot export corporate reporting solely by having a valid sign-in.
  const report=load('app/api/reports/packaging/route.ts');
@@ -360,7 +402,69 @@ const check=async ()=>{
  const invalid=await report.GET(new NextRequest('http://qa.invalid/api/reports/packaging?biProvider=fake-provider'));
  assert.equal(invalid.status,400);
  console.log('PASS authenticated Sales corporate-export denial; Owner CSV honors provider selection and rejects an invalid filter.');
- assert.deepEqual(forbidden,[]);assert.equal(rows.notifications?.length??0,4);
+ // All-time reporting has no finite chart buckets, but people and workload still load.
+ const {loadPackagingReport}=load('lib/reporting/packaging-kpi-source.ts');
+ const reportTime=future(-0.02);
+ const reply=queued=>({
+   id:randomUUID(),organization_id:org,intake_id:ids.own,provider:'interakt',
+   event_type:'message_api_send_requested',direction:'outbound',actor_type:'agent',
+   sent_at:reportTime,status:queued?'queued':'sent',external_message_id:'fixture-'+(queued?'queued':'accepted'),
+   callback_data:{source:'setu_flow_inbound_sales',intake_id:ids.own,actor_user_id:sale},
+ });
+ rows.lead_intake_messages.push(reply(false),reply(true));
+ const allTime=await loadPackagingReport({biPeriod:'all_time',biCompare:'none'});
+ assert.equal(allTime.summary.trend,null);
+ assert.ok(allTime.summary.inboundScorecard);
+ assert.equal(allTime.summary.inboundScorecard.totals.outboundMessage,1);
+ const {recordedInboundOperatorReply}=load('features/integrations/interakt/actionable-queue.ts');
+ assert.ok(recordedInboundOperatorReply(reply(false)));
+ assert.equal(recordedInboundOperatorReply(reply(true)),null);
+ const recordIds=[randomUUID(),randomUUID(),randomUUID()];
+ rows.quotes=recordIds.map((id,i)=>({id,organization_id:org,status:['approved','sent','approved'][i],created_at:future(-1),quote_number:'FIXTURE-Q'+i}));
+ rows.communications=[
+   {id:randomUUID(),organization_id:org,quote_id:recordIds[1],channel:'whatsapp',direction:'outbound',status:'sent',manual:'true',sent_at:reportTime,created_at:reportTime,provider_message_id:'manual-placeholder'},
+   {id:randomUUID(),organization_id:org,quote_id:recordIds[2],channel:'email',direction:'outbound',status:'sent',sent_at:reportTime,created_at:reportTime,provider_message_id:'confirmed-email'},
+ ];
+ const exact=await loadPackagingReport({biPeriod:'all_time',biCompare:'none',biSection:'evidence',biEvidence:'quoteSends'},'view','evidence');
+ assert.deepEqual(exact.evidence.rows.map(row=>[row.reference,row.target,row.timestamp]),[['FIXTURE-Q2','/quotes?quoteId='+recordIds[2],reportTime]]);
+ const invalidSendFilter=await loadPackagingReport({biPeriod:'all_time',biCompare:'none',biEvidence:'quoteSends',biProvider:'indiamart'},'view','evidence');
+ assert.equal(invalidSendFilter.evidence.rows,null);
+ rows.orders=[{id:randomUUID(),organization_id:org,created_at:reportTime,completed_at:null},
+   {id:randomUUID(),organization_id:randomUUID(),created_at:reportTime,completed_at:null}];
+ const notEntitled=await loadPackagingReport({biPeriod:'all_time',biCompare:'none'},'view','mobile-dashboard');
+ assert.equal(notEntitled.operations,null);
+ rows.org_module_grants.push({organization_id:org,module_key:'orders_compliance',enabled:true});
+ const entitled=await loadPackagingReport({biPeriod:'all_time',biCompare:'none'},'view','mobile-dashboard');
+ assert.equal(entitled.operations.production.opened,1);
+ assert.equal(entitled.operations.enabledTrade,false);
+ assert.equal(entitled.commercial.confirmedSendFacts.length,1);
+
+ console.log('PASS all-time keeps the inbound scorecard; confirmed quote evidence opens only the exact provider-confirmed record and rejects incompatible filters.');
+ // Replay ordinary signed provider callbacks against the real webhook handler
+ // and fictional records. No provider connection or customer messages.
+ process.env.INTERAKT_STARK_PACKMATE_WEBHOOK_SECRET='local-only-fixture-secret';
+ const {processInteraktWebhook}=load('features/integrations/interakt/webhook.ts');
+ const originallySent=rows.lead_intake_messages.find(row=>row.external_message_id==='fixture-accepted');
+ originallySent.actor_name='Synthetic Sales';originallySent.message_text='Synthetic conversation';
+ originallySent.updated_at=reportTime;
+ const contactCount = rows.lead_intake_staging.length;
+ const webhook = async (type, message) => {
+   const raw = JSON.stringify({type,data:{message}});
+   const signature = 'sha256='+createHmac('sha256',process.env.INTERAKT_STARK_PACKMATE_WEBHOOK_SECRET).update(raw,'utf8').digest('hex');
+   return processInteraktWebhook(raw,signature);
+ };
+ assert.equal((await webhook('message_api_read',{id:'fixture-accepted',seen_at_utc:future(-0.001)})).ok,true);
+ assert.equal((await webhook('message_api_delivered',{id:'fixture-accepted',delivered_at_utc:future(-0.002)})).ok,true);
+ assert.equal((await webhook('message_api_sent',{id:'fixture-accepted',received_at_utc:future(-0.01)})).ok,true);
+ assert.equal((await webhook('message_api_read',{id:'fixture-accepted',seen_at_utc:future(-0.001)})).duplicate,true);
+ assert.equal(originallySent.status,'read');assert.equal(originallySent.sent_at,reportTime);assert.equal(originallySent.actor_name,'Synthetic Sales');
+ assert.equal(originallySent.message_text,'Synthetic conversation');assert.ok(recordedInboundOperatorReply(originallySent));
+ assert.equal((await webhook('message_api_delivered',{id:'unrecognized-sparse-receipt'})).ok,false);
+ assert.equal(rows.lead_intake_staging.length,contactCount);
+ console.log('PASS real webhook handler keeps one conversation event with its authored content and first send time through sparse and late receipts, and never creates ghost inquiries without a customer.');
+
+
+ assert.deepEqual(forbidden,[]);assert.equal(rows.notifications?.length??0,6);
  console.log('Fixture only: real app server actions and route handlers, synthetic Auth/PostgREST, no hosted browser, DB, mail, or network.');
 };
 check().catch(error=>{console.error(error);console.error('Last fixture HTTP calls:',calls.slice(-12));process.exitCode=1;});
