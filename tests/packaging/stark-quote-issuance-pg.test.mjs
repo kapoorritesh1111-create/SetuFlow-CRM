@@ -33,6 +33,25 @@ test('Postgres persists one exact quote PDF and approves or rejects its pinned c
   await db.exec(readFileSync(path,'utf8'));
   await db.query('insert into organizations values ($1)',[org]);
   await db.query('insert into organization_members values ($1,$2,true)',[org,actor]);
+  const pipeline = '00000000-0000-0000-0000-000000000020';
+  const openStage = '00000000-0000-0000-0000-000000000021';
+  const wonStage = '00000000-0000-0000-0000-000000000022';
+  await db.exec(`
+    alter table public.orders add column created_at timestamptz not null default now(),
+      add column order_lifecycle_status text not null default 'order_created',
+      add column cancelled_at timestamptz;
+    create table public.pipelines(id uuid primary key, organization_id uuid, lead_type text);
+    create table public.pipeline_stages(id uuid primary key, pipeline_id uuid, is_closed boolean, is_won boolean, is_lost boolean);
+    create table public.leads(id uuid primary key, organization_id uuid, lead_type text, pipeline_id uuid, stage_id uuid, created_at timestamptz);
+    create table public.lead_stage_history(organization_id uuid, lead_id uuid, from_stage_id uuid, to_stage_id uuid, changed_at timestamptz, changed_by uuid, note text);
+  `);
+  await db.query("insert into pipelines values($1,$2,'buyer')",[pipeline,org]);
+  await db.query("insert into pipeline_stages values($1,$3,false,false,false),($2,$3,true,true,false)",[openStage,wonStage,pipeline]);
+  await db.query("insert into leads values($1,$2,'buyer',$3,$4,now()-interval '1 day')",[lead,org,pipeline,openStage]);
+  await db.exec(readFileSync('supabase/migrations/20261208082629_s52_stark_order_lead_won.sql','utf8'));
+  const leadStage = async () => (await db.query('select stage_id from leads where id=$1',[lead])).rows[0].stage_id;
+  const leadWins = async () => (await db.query('select count(*)::int as n from lead_stage_history where lead_id=$1 and to_stage_id=$2',[lead,wonStage])).rows[0].n;
+
   const ids = n => [6,7,8,9].map(x => '00000000-0000-0000-000'+n+'-00000000000'+x);
   const key = c => 'starkq1_'+c.repeat(43);
   const bytes = hex => Buffer.from('%PDF-1.4\n'+hex+'\n%%EOF');
@@ -69,22 +88,28 @@ test('Postgres persists one exact quote PDF and approves or rejects its pinned c
   assert.notEqual(second.issuance_id,first.issuance_id);
   const beforeArchive = await db.query('select * from app_s52_stark_quote_latest_issued_id($1,$2,$3)',[qa.quote,org,qa.version]);
   assert.equal(beforeArchive.rows.length,0);
+  assert.equal(await leadStage(),openStage);
+  assert.equal(await leadWins(),0);
   const outcome=await decide('C');
   assert.equal(outcome.created,true);
   assert.equal(outcome.quote_version_id,qa.version);
   assert.ok(outcome.order_id);
+  assert.equal(await leadStage(),wonStage);
+  assert.equal(await leadWins(),1);
   const archive = await db.query('select * from app_s52_stark_quote_latest_issued_id($1,$2,$3)',[qa.quote,org,qa.version]);
   assert.equal(archive.rows[0].issuance_id,second.issuance_id);
   assert.equal((await db.query('select * from app_s52_stark_quote_latest_issued_id($1,$2,$3)',[qa.quote,org,actor])).rows.length,0);
   assert.equal((await db.query("select count(*)::int as n from quote_lifecycle_events where quote_id=$1 and outcome='accepted_handoff'",[qa.quote])).rows[0].n,1);
   assert.equal((await review('C')).state,'approved');
   assert.equal((await decide('C')).created,false);
+  assert.equal(await leadWins(),1);
   await assert.rejects(decide('C','approved','Different'),/already has a decision/);
   assert.equal(Number((await db.query('select total_order_value from orders where id=$1',[outcome.order_id])).rows[0].total_order_value),390);
   assert.equal((await db.query('select * from app_s52_stark_quote_read_issued_pdf($1,$2)',[qa.quote,key('A')])).rows[0].pdf_hex,bytes('A').toString('hex'));
   const qb=await seed(2); await issue(qb,await context(qb),'D');
   await decide('D','revision_requested',null,'Please update size');
   assert.equal((await review('D')).state,'revision_requested');
+  assert.equal(await leadWins(),1);
   await assert.rejects(decide('D'),/already has a decision/);
   const qc=await seed(3,'draft',JSON.stringify({customer_review_token:'legacy'})); assert.equal(await context(qc), undefined);
   const qe=await seed(5);
