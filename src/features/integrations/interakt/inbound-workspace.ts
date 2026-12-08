@@ -6,7 +6,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { requireWorkspace } from '@/lib/workspace/auth';
 import { createClient } from '@/lib/supabase/server';
 import { classifyInboundAction, type InboundActionMessage } from './actionable-queue';
-import { activeInboundQueue, ACTIVE_INBOUND_QUEUES, hasCompleteInboundQueuePage, InboundActionQueueUnavailableError, type ActiveInboundQueue } from './inbound-action-page';
+import { activeInboundQueue, ACTIVE_INBOUND_QUEUES, hasCompleteInboundQueuePage, InboundActionQueueUnavailableError, type ActiveInboundQueue, type InboundInboxFacet, type InboundQueueFilter } from './inbound-action-page';
 import { readPackagingKpiPages } from '@/lib/reporting/packaging-kpis';
 
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
@@ -31,6 +31,7 @@ export type InboundWorkspaceQuery = {
   source?: string | null;
   provider?: string | null;
   owner?: string | null;
+  inboxScope?: string | null;
   sort?: string | null;
   queue?: string | null;
 };
@@ -124,7 +125,7 @@ async function readInboundRpc(
     sort: string,
     pageSize: number,
     offset: number,
-    queue: ActiveInboundQueue | null = null,
+    queue: InboundQueueFilter | null = null,
     countOnly = false,
   ) {
     const db: any = createAdminSupabaseClient();
@@ -154,7 +155,8 @@ const readInboundRpcCached = unstable_cache(readInboundRpc, ['stark-inbound-work
 const readInboundSummaryCached = unstable_cache(readInboundRpc, ['stark-inbound-workspace-summary'], { revalidate: 60 });
 
 type WorkloadRow = { userId: string | null; assigned: number; pending: number };
-type ActionCounts = Record<ActiveInboundQueue, number>;
+type ActionCounts = Record<keyof typeof ACTIVE_INBOUND_QUEUES, number>;
+type InboxFacets = Record<InboundInboxFacet, number>;
 
 function actionCountSummary(stats?: { actionCounts?: Partial<ActionCounts>; actionTotal?: number }) {
   const counts = stats?.actionCounts;
@@ -197,6 +199,8 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
   const organizationId = workspace.organization.id;
   const scopedUserId = inboundAssignmentScope(workspace);
   const canSeeAll = scopedUserId === null;
+  const unassignedOnly = canSeeAll && input.inboxScope === 'unassigned';
+  const effectiveUserId = canSeeAll && input.inboxScope === 'mine' ? workspace.user.id : scopedUserId;
   const pageSize = Math.max(10, Math.min(Number(input.pageSize ?? 15), 50));
   const page = Math.max(1, Number(input.page ?? 1));
   const q = safeSearch(input.q);
@@ -205,21 +209,27 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
   const source = clean(input.source) || 'all';
   const requestedProvider = clean(input.provider).toLowerCase();
   const provider = ['interakt', 'indiamart'].includes(requestedProvider) ? requestedProvider : 'all';
-  const owner = canSeeAll ? safeSearch(input.owner) : '';
+  const owner = unassignedOnly ? '@unassigned' : canSeeAll && !effectiveUserId ? safeSearch(input.owner).replace(/^@/, '') : '';
   const sort = clean(input.sort) || 'recent';
   const queue = activeInboundQueue(input.queue);
   const offset = (page - 1) * pageSize;
-  const readPage = (rpc: string) => readInboundRpcCached(rpc, organizationId, scopedUserId,
+  const readPage = (rpc: string) => readInboundRpcCached(rpc, organizationId, effectiveUserId,
     q || null, status, guru, source, provider, owner || null, sort, pageSize, offset, queue);
   const data = await readPage('stark_inbound_workspace_action_page').catch(async error => {
     // Preserve the ordinary inbox during a rollout mismatch, but never
     // display a partial sample or a zero as the selected global queue.
-    if (queue) throw new InboundActionQueueUnavailableError(error);
+    if (queue || unassignedOnly) throw new InboundActionQueueUnavailableError(error);
     return readPage('stark_inbound_workspace_page');
   });
-  const payload = (data ?? {}) as { rows?: any[]; stats?: Record<string, number> & { actionCounts?: ActionCounts; actionTotal?: number } };
+  const payload = (data ?? {}) as { rows?: any[]; stats?: Record<string, number> & { actionCounts?: ActionCounts; actionTotal?: number; inboxFacets?: InboxFacets } };
   const actionSummary = actionCountSummary(payload.stats);
-  if (queue && !hasCompleteInboundQueuePage(queue, payload.stats?.filteredCount, actionSummary?.counts[queue], payload.rows, pageSize, offset)) {
+  const rawFacets = payload.stats?.inboxFacets;
+  const inboxFacets = rawFacets && actionSummary &&
+    Number.isSafeInteger(rawFacets.reconnect) && rawFacets.reconnect >= 0 &&
+    Number.isSafeInteger(rawFacets.follow_up_work) && rawFacets.follow_up_work >= 0 &&
+    rawFacets.reconnect + rawFacets.follow_up_work === actionSummary.counts.follow_up ? rawFacets : null;
+  const scopedQueueCount = queue === 'reconnect' || queue === 'follow_up_work' ? inboxFacets?.[queue] : queue ? actionSummary?.counts[queue] : undefined;
+  if ((unassignedOnly && !inboxFacets) || (queue && !hasCompleteInboundQueuePage(queue, payload.stats?.filteredCount, scopedQueueCount, payload.rows, pageSize, offset))) {
     throw new InboundActionQueueUnavailableError();
   }
   const payloadRows = payload.rows ?? [];
@@ -315,7 +325,7 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
   const stats = payload.stats ?? {};
   const filteredCount = Number(stats.filteredCount ?? 0);
   return {
-    rows, count: filteredCount, page, pageSize, actionSummary,
+    rows, count: filteredCount, page, pageSize, actionSummary, inboxFacets, canSeeTeam: canSeeAll,
     totalPages: Math.max(1, Math.ceil(filteredCount / pageSize)),
     kpis: {
       active: Number(stats.active ?? 0), needsReply: Number(stats.needsReply ?? 0), needsInfo: Number(stats.needsInfo ?? 0),

@@ -95,9 +95,9 @@ test('Postgres queue totals and filtered pages share evidence, filters and role 
           followUp,manualReview:f.review?{active:true,reason:'QA review',markedAt:at(-1)}:null}));
       }
     }
-    const read = async (opts: { tenant?: string; assigned?: string; q?: string; provider?: string; queue?: string; countOnly?: boolean; limit?: number; offset?: number; status?: string } = {}) =>
-      (await db.query('select public.stark_inbound_workspace_action_page($1,$2,$3,$9,\'all\',\'all\',null,\'name\',$4,$5,$6,$7,$8) as result',
-        [opts.tenant??org,opts.assigned??null,opts.q??null,opts.limit??50,opts.offset??0,opts.provider??'all',opts.queue??null,opts.countOnly??false,opts.status??'all'])).rows[0].result;
+    const read = async (opts: { tenant?: string; assigned?: string; q?: string; provider?: string; queue?: string; countOnly?: boolean; limit?: number; offset?: number; status?: string; ownerFilter?: string } = {}) =>
+      (await db.query('select public.stark_inbound_workspace_action_page($1,$2,$3,$9,\'all\',\'all\',$10,\'name\',$4,$5,$6,$7,$8) as result',
+        [opts.tenant??org,opts.assigned??null,opts.q??null,opts.limit??50,opts.offset??0,opts.provider??'all',opts.queue??null,opts.countOnly??false,opts.status??'all',opts.ownerFilter??null])).rows[0].result;
     await db.exec('set local role service_role');
     const all = await read();
     assert.equal(all.rows.length, expected.size);
@@ -129,6 +129,35 @@ test('Postgres queue totals and filtered pages share evidence, filters and role 
     await db.exec('set local role service_role');
     for (const [index, opts] of calls.entries()) assert.deepEqual(await read(opts), baseline[index], JSON.stringify(opts));
     await db.exec('reset role');
+    await db.exec("alter table lead_intake_staging add column interakt_assignee_name text, add column setu_assigned_invitation_id uuid; alter table lead_intake_messages add column message_text text, add column created_at timestamptz default now()");
+    await db.query("update lead_intake_messages set message_text='A real test snippet' where intake_id=$1 and direction='inbound'", [uuid(4)]);
+    await db.query("insert into lead_intake_messages(id,organization_id,intake_id,provider,event_type,direction,actor_type,message_type,status,message_text,received_at,external_message_id) values ($1,$2,$3,'interakt','message_received','inbound','customer','text','received','{raw json}',now()-interval '25 hours','raw-qa')", [uuid(7777),org,uuid(4)]);
+    const baselineWithColumns = await read({countOnly:true});
+    await db.query("insert into lead_intake_staging(id,organization_id,source_provider,intake_status,contact_name,interakt_assignee_name) values ($1,$2,'interakt','new','Unowned sample',null),($3,$2,'interakt','new','Unowned sample','External agent'),($4,$5,'interakt','new','Unowned sample',null)", [uuid(72),org,uuid(73),uuid(74),other]);
+    await db.query("insert into lead_intake_staging(id,organization_id,source_provider,intake_status,contact_name,setu_assigned_invitation_id) values ($1,$2,'interakt','new','Unowned sample',$3)", [uuid(75),org,uuid(876)]);
+    const expandedBaseline = await read({countOnly:true});
+    await db.exec(await readFile('supabase/migrations/20261208072806_s52_inbox_facets.sql', 'utf8'));
+    await db.exec('set local role service_role');
+    const unknownOwner = await read({ownerFilter:'@unassigned',q:'Unowned sample'});
+    assert.deepEqual(unknownOwner.rows.map((r:any)=>r.id), [uuid(72)]);
+    assert.deepEqual((await read({ownerFilter:'@unassigned',q:'Unowned sample',assigned:owner})).rows, []);
+    const reconnect = await read({queue:'reconnect',q:'Fixture 04',limit:1});
+    assert.equal(reconnect.rows[0].id, uuid(4));
+    assert.equal(reconnect.rows[0].next_action.reason,'customer_waiting_closed_window');
+    assert.equal(reconnect.rows[0].inbox_message_preview,'A real test snippet');
+    assert.equal(reconnect.stats.filteredCount,reconnect.stats.inboxFacets.reconnect);
+    const follow = await read({queue:'follow_up_work'});
+    assert.ok(follow.rows.length > 0);
+    assert.ok(follow.rows.every((r:any)=>r.next_action.reason!=='customer_waiting_closed_window'));
+    assert.equal(follow.stats.inboxFacets.follow_up_work + follow.stats.inboxFacets.reconnect,follow.stats.actionCounts.follow_up);
+    const { inboxFacets, ...afterStats } = (await read({countOnly:true})).stats;
+    assert.deepEqual(afterStats, expandedBaseline.stats, 'existing dashboard/report totals retain their original meanings');
+    await db.exec('reset role');
+    await db.exec(await readFile('supabase/rollbacks/20261208072806_s52_inbox_facets.sql', 'utf8'));
+    assert.deepEqual((await read({countOnly:true})).stats, expandedBaseline.stats);
+    await db.query("delete from lead_intake_staging where id in ($1,$2,$3,$4)", [uuid(72),uuid(73),uuid(74),uuid(75)]);
+    await db.query("delete from lead_intake_messages where id=$1",[uuid(7777)]);
+    assert.deepEqual((await read({countOnly:true})).stats, baselineWithColumns.stats);
     await db.exec(await readFile('supabase/rollbacks/20261207173700_s52_inbound_compact_message_facts.sql', 'utf8'));
     await db.exec('set local role service_role');
     assert.deepEqual(await read({ countOnly: true }), baseline[1]);

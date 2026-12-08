@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { WorkspaceState } from '@/components/ui/workspace-state';
 import { SystemTime } from '@/components/ui/system-time';
 import { CopyPhoneButton } from '@/components/ui/copy-phone-button';
+import { InboundActionDialog } from '@/features/integrations/interakt/components/inbound-action-dialog';
+import { StarkMeetingPanel } from '@/features/sales-meetings/StarkMeetingPanel';
 import { InboundConversationPanel } from '@/features/integrations/interakt/components/inbound-conversation-panel';
 import { InboundFollowUpCard } from '@/features/integrations/interakt/components/inbound-follow-up-card';
 import { inboundWorkStatus } from '@/features/sales-meetings/stark-work-queue';
@@ -21,7 +23,7 @@ import {
 } from '@/features/integrations/interakt/server';
 import { readSharedInboundConversation } from '@/features/integrations/interakt/shared-inbound-conversation';
 import { readExactActiveInboundInquiry, readLinkedInboundHistory } from '@/features/integrations/interakt/inbound-workspace';
-import { ACTIVE_INBOUND_QUEUES, activeInboundQueue, InboundActionQueueUnavailableError } from '@/features/integrations/interakt/inbound-action-page';
+import { activeInboundQueue, InboundActionQueueUnavailableError } from '@/features/integrations/interakt/inbound-action-page';
 import type { InboundActionResult } from '@/features/integrations/interakt/actionable-queue';
 import {
   addStarkInboundQuickNote,
@@ -54,14 +56,17 @@ function InboundNextAction({ action }: { action?: InboundActionResult | null }) 
     workflow_or_automation_only: 'No request needing a human reply was identified in the automated interaction.',
   };
   const queue = action?.queue ?? 'review';
+  const label = action?.reason === 'customer_waiting_closed_window' ? 'Reconnect' : labels[queue];
   const hint = (action && reasons[action.reason]) || 'Check the conversation and recorded activity before taking action.';
-  return <span title={hint} aria-label={labels[queue] + ': ' + hint} className={`rounded-full px-2 py-1 text-[10px] font-bold ${queue === 'reply_now' ? 'bg-rose-50 text-rose-700' : queue === 'follow_up' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>{labels[queue]}</span>;
+  return <span title={hint} aria-label={label + ': ' + hint} className={`rounded-full px-2 py-1 text-[10px] font-bold ${queue === 'reply_now' ? 'bg-rose-50 text-rose-700' : queue === 'follow_up' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>{label}</span>;
 }
 const DEFAULT_LIST_COLUMNS = ['contact', 'phone', 'company', 'requirement', 'status', 'last_note'];
 const STARK_TIME_ZONE = 'Asia/Kolkata';
 
 type SearchParams = {
   review?: string;
+  inbox?: string;
+  panel?: string;
   work?: string;
   queue?: string;
   page?: string;
@@ -241,23 +246,25 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const view = searchParams.view === 'list' ? 'list' : 'review';
   const rawPage = Number(searchParams.page ?? '1');
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 1_000_000 ? rawPage : 1;
-  const workspaceData = await readInboundWorkspaceV2({ page, pageSize: view === 'list' ? 30 : 15, q: searchParams.q, status: searchParams.status, guru: searchParams.guru, source: searchParams.source, provider: searchParams.provider, owner: searchParams.owner, sort: searchParams.sort, queue: searchParams.queue }).catch(error => {
+  const workspaceData = await readInboundWorkspaceV2({ page, pageSize: view === 'list' ? 30 : 15, q: searchParams.q, status: searchParams.status, guru: searchParams.guru, source: searchParams.source, provider: searchParams.provider, owner: searchParams.owner, inboxScope: searchParams.inbox, sort: searchParams.sort, queue: searchParams.queue }).catch(error => {
     if (error instanceof InboundActionQueueUnavailableError) return null;
     throw error;
   });
   if (!workspaceData) return <WorkspaceState eyebrow="Leads · Inbound" title="Selected action queue unavailable"
     description="We couldn't verify this queue's records or counts. Reload this page to retry, or return to all matching inquiries."
-    primaryActionHref={paramsHref(searchParams, { queue: undefined, page: undefined, review: undefined })}
+    primaryActionHref={paramsHref(searchParams, { queue: undefined, inbox: undefined, page: undefined, review: undefined, panel: undefined })}
     primaryActionLabel="All matching inquiries" />;
   const selectedQueue = activeInboundQueue(searchParams.queue);
   const rows = workspaceData.rows.filter((row: any) => row.next_action?.queue !== 'excluded' && row.next_action?.queue !== 'linked_converted');
-  const actionTabs = <ActionQueueTabs summary={workspaceData.actionSummary} searchParams={searchParams} />;
+  const actionTabs = <ActionQueueTabs summary={workspaceData.actionSummary} facets={workspaceData.inboxFacets} searchParams={searchParams} />;
+  const inboxScopes = <InboxScopes canSeeTeam={workspaceData.canSeeTeam} searchParams={searchParams} ready={Boolean(workspaceData.inboxFacets)} />;
 
   if (view === 'list') {
-    return <div className="space-y-3 pb-8"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{actionTabs}<ListView rows={rows} workspaceData={workspaceData} searchParams={searchParams} canWorkInbound={canWorkInbound} /></div>;
+    return <div className="space-y-3 pb-8"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{inboxScopes}{actionTabs}<ListView rows={rows} workspaceData={workspaceData} searchParams={searchParams} canWorkInbound={canWorkInbound} /></div>;
   }
 
   const requestedId = String(searchParams.review ?? '').trim();
+  const mobilePane = !requestedId ? 'inbox' : searchParams.panel === 'details' ? 'details' : 'chat';
   const { row: selected, outsideQueue } = await resolveVisibleInboundInquiry(rows, requestedId, readExactActiveInboundInquiry);
   const linkedHistory = !selected && requestedId ? await readLinkedInboundHistory(requestedId) : null;
   const conversationId = selected?.id ?? linkedHistory?.id;
@@ -285,7 +292,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
     </section>
   </div>;
 
-  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{actionTabs}{selectedQueue ? <Pagination page={workspaceData.page} totalPages={workspaceData.totalPages} count={workspaceData.count} pageSize={workspaceData.pageSize} searchParams={searchParams} /> : null}<WorkspaceState eyebrow="Leads · Inbound" title={requestedId ? "Requested inquiry is not available in this view" : "No matching inbound records"} description={requestedId ? "No other customer has been opened. Return to the queue and select the inquiry you want to review." : "Try changing the current filters or syncing the selected inbound provider."} primaryActionHref="/leads/inbound" primaryActionLabel={requestedId ? "Return to inbound queue" : "Clear filters"} /></div>;
+  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{inboxScopes}{actionTabs}{selectedQueue ? <Pagination page={workspaceData.page} totalPages={workspaceData.totalPages} count={workspaceData.count} pageSize={workspaceData.pageSize} searchParams={searchParams} /> : null}<WorkspaceState eyebrow="Leads · Inbound" title={requestedId ? "Requested inquiry is not available in this view" : "No matching inbound records"} description={requestedId ? "No other customer has been opened. Return to the queue and select the inquiry you want to review." : "Try changing the current filters or syncing the selected inbound provider."} primaryActionHref="/leads/inbound" primaryActionLabel={requestedId ? "Return to inbound queue" : "Clear filters"} /></div>;
 
   const leadBlockers = (selected.lead_blockers ?? selected.missing_fields ?? []) as string[];
   const laterEnrichment = (selected.later_enrichment ?? []) as string[];
@@ -308,62 +315,87 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
     <Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} />
     {assignmentChanged ? <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><strong>Lead not created.</strong> This inquiry is assigned to {assignedName}. Only the assigned Sales owner, Admin, or Owner can convert it, so it stays visible in the correct queue.</div> : null}
     {convertedLeadId ? <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><strong>Lead created successfully.</strong> It is assigned to {assignedName}. If it is not in your Leads list, it is visible to that owner and Stark managers/admins.</div> : null}
-    <Kpis kpis={workspaceData.kpis} searchParams={searchParams} />
-    <StarkSalesWorkQueueTabs surface="inbound" />
-    <FilterBar searchParams={searchParams} />
-    {actionTabs}
+    {workspaceData.canSeeTeam ? <details className="rounded-card border border-line bg-surface px-3 py-2">
+      <summary className="cursor-pointer text-small font-semibold text-content-primary">Team workload</summary>
+      <div className="mt-2"><ActionQueueTabs summary={workspaceData.actionSummary} facets={workspaceData.inboxFacets} searchParams={searchParams} /></div>
+      <div className="mt-3"><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /></div>
+    </details> : null}
+    <div className={requestedId ? 'hidden xl:block' : ''}><StarkSalesWorkQueueTabs surface="inbound" /></div>
 
-    <div className="grid items-start gap-3 xl:grid-cols-[300px_minmax(0,1fr)_310px]">
-      <aside className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-100 px-4 py-3"><div className="flex items-center justify-between gap-2"><div><h2 className="text-sm font-bold text-slate-950">Inbound queue</h2><p className="mt-0.5 text-[11px] text-slate-500">{selectedQueue ? rows.length.toLocaleString() + ' matching on this page' : rows.length.toLocaleString() + ' inquiries on this page'}</p></div>{canWorkInbound && rows.length ? <form action={evaluateStarkInteraktPage}><input type="hidden" name="rowIds" value={rows.map((row) => row.id).join(',')} /><PendingSubmitButton idleLabel="✨ Evaluate page" pendingLabel="Evaluating…" pendingDetail={`Reviewing ${rows.length} inquiries on this page`} className="rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-[10px] font-bold text-violet-700" /></form> : null}</div></div>
+    <div className={`grid min-w-0 items-start gap-3 ${searchParams.panel === 'chat' ? 'xl:grid-cols-[minmax(255px,310px)_minmax(0,1fr)]' : 'xl:grid-cols-[minmax(255px,310px)_minmax(0,1fr)_minmax(220px,280px)]'}`}>
+      <aside aria-label="Inbox" className={`${mobilePane !== 'inbox' ? 'hidden xl:block' : ''} min-w-0 rounded-card border border-line bg-surface shadow-sm`}>
+        <div className="space-y-2 border-b border-line p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-section font-semibold text-content-primary">Inbox</h2>
+            {canWorkInbound && rows.length ? <form action={evaluateStarkInteraktPage}><input type="hidden" name="rowIds" value={rows.map((row) => row.id).join(',')} /><PendingSubmitButton idleLabel="Evaluate page" pendingLabel="Evaluating…" pendingDetail={`Reviewing ${rows.length} inquiries on this page`} className="rounded-ctl border border-line px-2 py-1 text-caption font-semibold text-content-brand" /></form> : null}
+          </div>
+          <FilterBar searchParams={searchParams} compact />
+          {inboxScopes}
+          {actionTabs}
+        </div>
         <div className="divide-y divide-slate-100">
           {rows.map((row) => {
             const active = row.id === selected.id;
-            const guru = guruLabel(row.guru_evaluation_status);
-            const historyPending = !row.first_inquiry_at && !row.last_inbound_at;
+            const name = row.person_name || row.contact_name || row.company_name || 'Unnamed contact';
+            const initials = name.trim().split(/\s+/).slice(0, 2).map((part: string) => Array.from(part)[0] ?? '').join('').toUpperCase();
             const ctwa = isCtwa(row);
-            const requirement = row.pouch_type || row.packaging_type || (isIndiaMart(row) ? row.traits?.query_product_name : null) || (historyPending ? 'Contact synced · history pending' : 'Requirement not captured');
-            const queueClass = active ? (ctwa ? 'bg-orange-50 ring-1 ring-inset ring-orange-300' : 'bg-blue-50 ring-1 ring-inset ring-blue-200') : (ctwa ? 'bg-orange-50/55 hover:bg-orange-100/70' : 'hover:bg-slate-50');
-            return <Link prefetch={false} key={row.id} href={paramsHref(searchParams, { review: row.id })} className={`block px-4 py-3.5 transition ${queueClass}`}>
-              <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="flex min-w-0 items-center gap-1.5"><p className="truncate text-sm font-bold text-slate-950">{row.person_name || row.contact_name || row.company_name || 'Unnamed contact'}</p><ProviderBadge row={row} compact /><LeadTypeBadge row={row} compact /></div><p className="mt-0.5 truncate text-[11px] text-slate-500">{row.company_name || row.brand_name || (historyPending ? 'Historical conversation not backfilled yet' : 'Company not confirmed')}</p><p className="mt-1 truncate text-[11px] font-semibold text-slate-600">☎ {row.full_phone_number || 'Phone not available'}</p></div><div className="shrink-0 text-right"><p className="text-[10px] font-semibold text-slate-500">{timeAgo(row.last_inbound_at || row.first_inquiry_at || row.source_modified_at)}</p><span className={`mt-1 inline-flex rounded-full border px-2 py-0.5 text-[10px] font-black ${scoreClass(Number(row.computed_score ?? 0))}`}>{row.computed_score ?? 0}</span></div></div>
-              <p className="mt-2 truncate text-xs font-medium text-slate-700">{requirement}{row.quantity_text ? ` · ${row.quantity_text}` : ''}</p>
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap items-center gap-1.5">{ctwa ? <CtwaHotLeadBadge compact /> : null}<span className={`inline-flex rounded-full border px-2 py-0.5 text-[9px] font-bold ${guru.className}`}>{guru.icon} {guru.label}</span>{(() => { const followUp = followUpDisplay(row.follow_up_scheduled_at); return followUp ? <span className={`inline-flex rounded-full border px-2 py-0.5 text-[9px] font-black ${followUp.className}`}>{followUp.label}</span> : null; })()}</div><InboundNextAction action={row.next_action} /></div>
+            const requirement = row.pouch_type || row.packaging_type || (isIndiaMart(row) ? row.traits?.query_product_name : null);
+            const activity = row.inbox_message_preview || requirement || 'Requirement not captured';
+            const followUp = followUpDisplay(row.follow_up_scheduled_at);
+            const queueClass = active ? 'bg-info-bg ring-1 ring-inset ring-info-border' : 'hover:bg-surface-2';
+            return <Link prefetch={false} key={row.id} aria-current={active ? 'true' : undefined}
+              href={paramsHref(searchParams, { review: row.id, panel: undefined, assignmentChanged: undefined, assigned: undefined, converted: undefined })}
+              className={`flex gap-2.5 px-3 py-3 transition ${queueClass}`}>
+              <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-ctl bg-info-bg text-small font-semibold text-info-fg">{initials}</span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-2"><p className="truncate text-small font-semibold text-content-primary">{name}</p><span className="shrink-0 text-caption text-content-muted">{timeAgo(row.last_inbound_at || row.first_inquiry_at || row.source_modified_at)}</span></div>
+                <p className="mt-0.5 truncate text-caption text-content-secondary" title={activity}>{activity}</p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1"><InboundNextAction action={row.next_action} /><ProviderBadge row={row} compact />{ctwa ? <CtwaHotLeadBadge compact /> : null}{followUp ? <span className={`rounded-pill border px-2 py-0.5 text-caption font-semibold ${followUp.className}`}>{followUp.label}</span> : null}</div>
+              </div>
             </Link>;
           })}
         </div>
         <Pagination page={workspaceData.page} totalPages={workspaceData.totalPages} count={workspaceData.count} pageSize={workspaceData.pageSize} searchParams={searchParams} />
       </aside>
 
-      <main className={`min-w-0 rounded-2xl border bg-white shadow-sm ${selectedIsCtwa ? 'border-orange-200 ring-1 ring-orange-100' : 'border-slate-200'}`}>
+      <section id="inbound-conversation" aria-label="Conversation" className={`${mobilePane !== 'chat' ? 'hidden xl:block' : ''} min-w-0 rounded-2xl border bg-white shadow-sm ${selectedIsCtwa ? 'border-orange-200 ring-1 ring-orange-100' : 'border-slate-200'}`}>
         {outsideQueue ? <p className="border-b border-blue-100 bg-blue-50 px-5 py-2 text-xs text-blue-900">Opened the requested inquiry. It is outside the current queue page or filters.</p> : null}
-        <header className={`sticky top-0 z-10 rounded-t-2xl border-b px-5 py-4 backdrop-blur ${selectedIsCtwa ? 'border-orange-100 bg-orange-50/95' : 'border-slate-100 bg-white/95'}`}>
-          <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="text-xl font-black text-slate-950">{selected.person_name || selected.contact_name || 'Unnamed contact'}</h2><ProviderBadge row={selected} /><LeadTypeBadge row={selected} />{selectedIsCtwa ? <CtwaHotLeadBadge /> : null}<span className={`rounded-full border px-2.5 py-1 text-[10px] font-black ${scoreClass(Number(selected.computed_score ?? 0))}`}>{selected.computed_score ?? 0}/100 · {selected.computed_band}</span><span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold ${currentGuru.className}`}>{currentGuru.icon} {currentGuru.label}</span></div><p className="mt-1 text-xs text-slate-500">{selectedIsIndiaMart ? 'IndiaMART enquiry' : selected.computed_source}{selected.company_name ? ` · ${selected.company_name}` : ''}{selected.first_inquiry_at ? <> · First inquiry <SystemTime timestamp={selected.first_inquiry_at} compact timeZone={STARK_TIME_ZONE} /></> : selectedIsIndiaMart ? null : ' · Historical chat backfill pending'}</p>{selected.setu_assigned_name ? <p className="mt-1 text-[11px] text-slate-500">Setu owner <strong className="text-slate-700">{selected.setu_assigned_name}</strong>{selected.interakt_assignee_name ? <span> · Interakt: {selected.interakt_assignee_name}</span> : null}</p> : selected.interakt_assignee_name ? <p className="mt-1 text-[11px] text-slate-500">Interakt assignee <strong className="text-slate-700">{selected.interakt_assignee_name}</strong></p> : null}{selected.full_phone_number ? <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-700"><span className="font-semibold">☎ {selected.full_phone_number}</span><CopyPhoneButton phone={selected.full_phone_number} compact /></div> : null}</div><div className="flex flex-wrap gap-2">{selected.full_phone_number ? <><a href={`tel:${selected.full_phone_number}`} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700">☎ Call</a><CopyPhoneButton phone={selected.full_phone_number} /></> : null}{canWorkInbound ? <a href="#inbound-call-done" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700">Call Done</a> : null}<a href="#message-customer" className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">💬 Message</a>{selected.follow_up_unavailable
-        ? <span role="status" className="text-small text-content-muted">Follow-up status unavailable.</span>
-        : <InboundFollowUpCard key={selected.id}
-          rowId={selected.id}
-          customerName={customerName}
-          canWork={canWorkInbound}
-          followUp={selected.follow_up_id ? {
-            id: selected.follow_up_id,
-            scheduledAt: selected.follow_up_scheduled_at,
-            notes: selected.follow_up_notes,
-          } : null}
-        />}<a href="#create-lead" className="rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white">＋ Create Lead</a><form action={markStarkInboundBadInquiry} className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-2 py-1.5"><input type="hidden" name="rowId" value={selected.id} /><label className="flex items-center gap-1.5 text-[11px] font-bold text-rose-800"><input type="checkbox" name="confirmBadInquiry" value="yes" required className="h-4 w-4 accent-rose-600" /> Mark as bad inquiry</label><button type="submit" className="rounded-lg bg-rose-700 px-2.5 py-1.5 text-[11px] font-bold text-white">Hide</button></form></div></div>
+        <header className="space-y-2 rounded-t-card border-b border-line bg-surface p-3">
+          <div className="flex flex-wrap items-start gap-2">
+            <Link prefetch={false} href={paramsHref(searchParams, { review: undefined, panel: undefined })} className="xl:hidden rounded-ctl border border-line px-2.5 py-2 text-small font-semibold">Inbox</Link>
+            <div className="min-w-0 flex-1"><h2 className="break-words text-section font-semibold text-content-primary">{customerName}</h2>
+              <p className="break-words text-caption text-content-secondary">{selectedIsIndiaMart ? 'IndiaMART' : 'Interakt'} · {selected.setu_assigned_name || selected.interakt_assignee_name || 'Unassigned'}</p>
+            </div>
+            <Link prefetch={false} href={paramsHref(searchParams, { review: selected.id, panel: searchParams.panel === 'details' ? 'chat' : 'details' })} className="rounded-ctl border border-line px-2.5 py-2 text-small font-semibold">{searchParams.panel === 'details' ? 'Hide details' : 'Details'}</Link>
+          </div>
+          <div className="flex flex-wrap items-center gap-2"><InboundNextAction action={selected.next_action} /><LeadTypeBadge row={selected} />{selectedIsCtwa ? <CtwaHotLeadBadge /> : null}</div>
+          <div className="flex flex-wrap items-center gap-1.5" aria-label="Conversation actions">
+            {selected.full_phone_number ? <a href={`tel:${selected.full_phone_number}`} className="rounded-ctl border border-line px-3 py-2 text-small font-semibold">Call</a> : null}
+            {canWorkInbound ? <InboundActionDialog key={selected.id + ':call'} label="Log call"><form action={logStarkInteraktCall} className="space-y-3"><input type="hidden" name="rowId" value={selected.id} /><div className="grid grid-cols-2 gap-2"><select name="disposition" aria-label="Call outcome" required className="rounded-xl border border-slate-200 px-3 py-2 text-xs"><option value="">Choose the outcome</option><option>Connected</option><option>No answer</option><option>Call back requested</option><option>Wrong number</option></select><input name="duration" aria-label="Call duration" maxLength={80} placeholder="Duration, e.g. 4 min" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div><textarea name="notes" aria-label="Call notes" maxLength={2000} rows={4} placeholder="Call notes" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /><PendingSubmitButton disabled={!canWorkInbound} idleLabel="Log call" pendingLabel="Saving call…" className="w-full rounded-xl bg-slate-900 px-3 py-2 text-xs font-black text-white" /><p className="text-[10px] leading-4 text-slate-500">For a callback, save the call and choose Follow-up in the conversation toolbar.</p></form></InboundActionDialog> : null}
+            {selected.follow_up_unavailable ? <span role="status" className="text-caption text-content-muted">Follow-up status unavailable.</span> :
+              <InboundFollowUpCard key={selected.id} rowId={selected.id} customerName={customerName} canWork={canWorkInbound}
+                followUp={selected.follow_up_id ? { id: selected.follow_up_id, scheduledAt: selected.follow_up_scheduled_at, notes: selected.follow_up_notes } : null} />}
+            {canWorkInbound ? <InboundActionDialog key={selected.id + ':meeting'} label="Schedule meeting"><StarkMeetingPanel entityType="inbound_lead" entityId={selected.id} customerName={customerName} customerEmail={selected.email} customerPhone={selected.full_phone_number} companyName={selected.company_name || customerName} canWork={canWorkInbound} compact /></InboundActionDialog> : null}
+            {canWorkInbound ? <InboundActionDialog key={selected.id + ':note'} label="Add note"><form action={addStarkInboundQuickNote} className="space-y-2"><input type="hidden" name="rowId" value={selected.id} /><textarea name="note" required maxLength={2000} rows={3} aria-label="Internal note" placeholder="Add a quick sales note…" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" /><PendingSubmitButton idleLabel="Save note" pendingLabel="Saving note…" className="mt-2 w-full rounded-lg bg-cyan-700 px-3 py-2 text-xs font-black text-white" /></form></InboundActionDialog> : null}
+          </div>
         </header>
 
-        <div className="space-y-4 px-5 py-5">
+        <div className="space-y-3 p-3">
           {!selected.first_inquiry_at && !selectedIsIndiaMart ? <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3"><p className="text-xs font-bold text-amber-900">Historical conversation is not backfilled yet</p><p className="mt-1 text-[11px] leading-5 text-amber-800">This contact may have rich history in Interakt. Setu Flow is not treating missing historical evidence as a negative qualification decision.</p></div> : null}
           {conversation.error ? <p className="rounded-xl bg-rose-50 p-3 text-xs text-rose-700">{conversation.error}</p> : null}
-          <InboundConversationPanel messages={customerMessages} {...history} customerName={customerName} captured={{ companyName: selected.company_name, brandName: selected.brand_name, packagingType: selected.packaging_type || indiaMartProduct, pouchType: selected.pouch_type, quantityText: selected.quantity_text, industry: selected.industry, dimensionsPrint: selected.dimensions_print, deliveryLocation: selected.delivery_location, buyingTimeline: selected.buying_timeline }} evidenceAnswers={compactAnswers.map((answer) => ({ label: answer.label, value: answer.answer_text || '—' }))} />
-          <section className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+          <InboundConversationPanel threadFirst conversationKey={selected.id} messages={customerMessages} {...history} customerName={customerName} captured={{ companyName: selected.company_name, brandName: selected.brand_name, packagingType: selected.packaging_type || indiaMartProduct, pouchType: selected.pouch_type, quantityText: selected.quantity_text, industry: selected.industry, dimensionsPrint: selected.dimensions_print, deliveryLocation: selected.delivery_location, buyingTimeline: selected.buying_timeline }} evidenceAnswers={compactAnswers.map((answer) => ({ label: answer.label, value: answer.answer_text || '—' }))} />
+          <section id="message-customer" className="rounded-card border border-line bg-surface p-3">
+            <SalesMessageComposer compact rowId={selected.id} customerName={customerName} companyName={selected.company_name} packagingType={selected.packaging_type || indiaMartProduct} pouchType={selected.pouch_type} quantityText={selected.quantity_text} replyWindowOpen={whatsappReplyWindowOpen} canSend={canWorkInbound} />
+          </section>
+
+          <details className="rounded-card border border-line p-3"><summary className="cursor-pointer text-small font-semibold text-content-primary">Activity &amp; internal notes</summary>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><p className="text-[10px] font-black uppercase tracking-[0.12em] text-blue-600">Call activity & notes</p><p className="mt-1 text-xs text-slate-500">Internal sales context stays with this inbound inquiry and carries into the Lead notes when converted.</p></div>
-              {canWorkInbound ? <details className="relative"><summary className="cursor-pointer list-none rounded-lg border border-cyan-200 bg-white px-3 py-1.5 text-[10px] font-black text-cyan-700">＋ Add note</summary><form action={addStarkInboundQuickNote} className="absolute right-0 z-20 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-xl"><input type="hidden" name="rowId" value={selected.id} /><textarea name="note" required maxLength={2000} rows={3} placeholder="Add a quick sales note…" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" /><PendingSubmitButton idleLabel="Save note" pendingLabel="Saving note…" className="mt-2 w-full rounded-lg bg-cyan-700 px-3 py-2 text-xs font-black text-white" /></form></details> : null}
+
             </div>
             <div className="mt-3 space-y-2">
               {activityMessages.length ? activityMessages.map((message) => <div key={message.id} className="rounded-lg border border-slate-200 bg-white px-3 py-2"><div className="flex items-center justify-between gap-3"><span className="text-[9px] font-black uppercase tracking-wide text-slate-500">{message.event_type === 'internal_note' ? 'Note' : message.event_type === 'call_logged' ? 'Call' : 'Meeting'}</span><span className="text-[9px] text-slate-400">{timeAgo(message.sent_at || message.received_at)}</span></div><p className="mt-1 text-xs font-semibold text-slate-800">{message.message_text || 'Activity logged'}</p><p className="mt-1 text-[9px] text-slate-400">{message.actor_name || 'Stark Packmate'}</p></div>) : <p className="rounded-lg border border-dashed border-slate-200 bg-white px-3 py-3 text-[10px] text-slate-400">No call activity or notes yet.</p>}
             </div>
-          </section>
+          </details>
           {canWorkInbound ? <details className="rounded-xl border border-line bg-surface p-4">
             <summary className="cursor-pointer text-small font-semibold">{selected.action_review_at ? 'Marked for review' : 'Mark for review'}</summary>
             {selected.action_review_at ? <div className="mt-3 space-y-2">
@@ -375,22 +407,37 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
               <PendingSubmitButton idleLabel="Mark for review" pendingLabel="Saving…" />
             </form>}
             <p className="mt-2 text-small text-content-muted">Internal only. This does not message the customer or change the assigned owner.</p>
+            <form action={markStarkInboundBadInquiry} className="mt-3 space-y-2 border-t border-line pt-3">
+              <input type="hidden" name="rowId" value={selected.id} />
+              <label className="flex items-center gap-2 text-small"><input type="checkbox" name="confirmBadInquiry" value="yes" required /> Mark as bad inquiry</label>
+              <PendingSubmitButton idleLabel="Hide inquiry" pendingLabel="Hiding…" />
+            </form>
           </details> : null}
-          <section id="message-customer" className="grid gap-3 lg:grid-cols-2">
-            <details className="rounded-xl border border-slate-200 bg-white p-4" open><summary className="cursor-pointer text-xs font-black text-slate-800">💬 Message customer</summary><div className="mt-4"><SalesMessageComposer rowId={selected.id} customerName={customerName} companyName={selected.company_name} packagingType={selected.packaging_type || indiaMartProduct} pouchType={selected.pouch_type} quantityText={selected.quantity_text} replyWindowOpen={whatsappReplyWindowOpen} canSend={canWorkInbound} /></div></details>
-            <section id="inbound-call-done" className="scroll-mt-36 rounded-xl border border-slate-200 bg-white p-4"><h3 className="text-xs font-black text-slate-800">Log a call</h3><form action={logStarkInteraktCall} className="mt-4 space-y-3"><input type="hidden" name="rowId" value={selected.id} /><div className="grid grid-cols-2 gap-2"><select name="disposition" aria-label="Call outcome" required className="rounded-xl border border-slate-200 px-3 py-2 text-xs"><option value="">Choose the outcome</option><option>Connected</option><option>No answer</option><option>Call back requested</option><option>Wrong number</option></select><input name="duration" aria-label="Call duration" maxLength={80} placeholder="Duration, e.g. 4 min" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div><textarea name="notes" aria-label="Call notes" maxLength={2000} rows={4} placeholder="Call notes" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /><PendingSubmitButton disabled={!canWorkInbound} idleLabel="Log call" pendingLabel="Saving call…" className="w-full rounded-xl bg-slate-900 px-3 py-2 text-xs font-black text-white" /><p className="text-[10px] leading-4 text-slate-500">Call back requested? Log the call, then use <a href="#inbound-follow-up" className="font-black text-amber-700">Set follow-up</a> to choose the callback time.</p></form></section>
-          </section>
         </div>
-      </main>
+      </section>
 
-      <aside className="sticky top-3 space-y-3">
-        <section className={`rounded-2xl border p-4 shadow-sm ${selectedIsCtwa ? 'border-orange-200 bg-orange-50/70' : 'border-slate-200 bg-white'}`}>
-          <div className="flex items-center justify-between"><h3 className="text-[10px] font-black uppercase tracking-[0.14em] text-blue-600">Lead summary</h3><span className={`rounded-full border px-2 py-0.5 text-[10px] font-black ${scoreClass(Number(selected.computed_score ?? 0))}`}>{selected.computed_score ?? 0}/100</span></div>
+      <aside id="inbound-details" aria-label="Customer details" className={`${searchParams.panel === 'details' && requestedId ? '' : searchParams.panel === 'chat' ? 'hidden' : 'hidden xl:block'} min-w-0 space-y-2`}>
+        <div className="rounded-card border border-line bg-surface p-3">
+          <div className="flex items-start justify-between gap-2"><h2 className="text-section font-semibold text-content-primary">Customer details</h2>
+            <Link prefetch={false} href={paramsHref(searchParams, { review: selected.id, panel: 'chat' })} className="rounded-ctl border border-line px-2 py-1 text-small font-semibold">Close</Link>
+          </div>
+          <p className="mt-1 break-words text-small font-semibold">{customerName}</p>
+          {selected.full_phone_number ? <div className="mt-1 flex items-center gap-2 text-small"><span>{selected.full_phone_number}</span><CopyPhoneButton phone={selected.full_phone_number} compact /></div> : null}
+          <dl className="mt-2 space-y-2 border-t border-line pt-2 text-small">
+            <div><dt className="text-caption text-content-muted">Sales owner</dt><dd className="font-semibold">{selected.setu_assigned_name || 'Unassigned'}</dd></div>
+            <div><dt className="text-caption text-content-muted">Product interest</dt><dd className="font-semibold">{selected.pouch_type || selected.packaging_type || indiaMartProduct || 'Not captured'}</dd></div>
+            <div><dt className="text-caption text-content-muted">Next follow-up</dt><dd className="font-semibold">{selected.follow_up_unavailable ? 'Unavailable' : followUpDisplay(selected.follow_up_scheduled_at)?.label ?? 'Not scheduled'}</dd></div>
+          </dl>
+          {canWorkInbound ? <a href="#create-lead" className="mt-3 block rounded-ctl bg-brand-700 px-3 py-2 text-center text-small font-semibold text-white">Convert to lead</a> : null}
+          {canManageAssignments ? <Link prefetch={false} href="/leads/inbound/assignments" className="mt-2 block rounded-ctl border border-line px-3 py-2 text-center text-small font-semibold">Manage assignments</Link> : null}
+        </div>
+        <details className={`rounded-card border p-3 ${selectedIsCtwa ? 'border-orange-200 bg-orange-50/70' : 'border-slate-200 bg-white'}`}>
+          <summary className="cursor-pointer text-small font-semibold text-content-primary">Qualification details</summary>
           <div className="mt-3 flex flex-wrap gap-2"><ProviderBadge row={selected} /><LeadTypeBadge row={selected} />{selectedIsCtwa ? <CtwaHotLeadBadge /> : null}</div>
           <div className="mt-3 space-y-2 text-xs">{summaryRows.map(([label, value, required]) => { const display = summaryValue(value, required); return <div key={label} className="flex items-start justify-between gap-3"><span className="text-slate-500">{label}</span><span className={`max-w-[170px] text-right font-semibold ${display.className}`}>{display.text}</span></div>; })}</div>
           {selected.quantity_text ? <p className="mt-3 rounded-lg bg-blue-50 px-2.5 py-2 text-[10px] leading-4 text-blue-700">Quantity is sales context, not a gate. Small runs can be samples/prototypes; Sales decides whether to proceed.</p> : null}
           <details className="mt-3 border-t border-slate-100 pt-3"><summary className="cursor-pointer text-[11px] font-bold text-blue-600">Edit qualification details</summary><form action={saveStarkInteraktQualification} className="mt-3 space-y-2"><input type="hidden" name="rowId" value={selected.id} /><input type="hidden" name="status" value="reviewed" />{[['companyName','Company',selected.company_name],['brandName','Brand',selected.brand_name],['packagingType','Packaging',selected.packaging_type || indiaMartProduct],['pouchType','Pouch type',selected.pouch_type],['quantityText','Quantity / requirement size',selected.quantity_text],['dimensionsPrint','Dimensions / print',selected.dimensions_print],['deliveryLocation','Delivery location',selected.delivery_location],['buyingTimeline','Buying timeline',selected.buying_timeline],['industry','Industry',selected.industry]].map(([name,label,value]) => <label key={name} className="block text-[9px] font-bold uppercase text-slate-500">{label}<input name={name} defaultValue={value || ''} className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs normal-case text-slate-800" /></label>)}<input type="hidden" name="personName" value={selected.person_name || selected.contact_name || ''} /><textarea name="qualificationNotes" defaultValue={selected.qualification_notes || ''} placeholder="Qualification notes" rows={3} className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs" /><PendingSubmitButton disabled={!canWorkInbound} idleLabel="Save details" pendingLabel="Saving…" className="w-full rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white" /></form></details>
-        </section>
+        </details>
 
         {(selected.proposed_company_name || selected.proposed_brand_name || latestEvidence) ? <section className="rounded-2xl border border-violet-200 bg-violet-50 p-4 shadow-sm"><h3 className="text-[10px] font-black uppercase tracking-[0.12em] text-violet-700">✨ Setu Guru identity evidence</h3>{selected.proposed_company_name ? <div className="mt-3"><p className="text-[10px] text-violet-600">Suggested company</p><p className="text-sm font-black text-violet-950">{selected.proposed_company_name}</p>{canWorkInbound ? <form action={acceptStarkInteraktCompanySuggestion} className="mt-2"><input type="hidden" name="rowId" value={selected.id} /><input type="hidden" name="kind" value="company" /><PendingSubmitButton idleLabel="Use this company" pendingLabel="Saving…" className="rounded-lg bg-white px-2.5 py-1.5 text-[10px] font-bold text-violet-700" /></form> : null}</div> : null}{selected.proposed_brand_name ? <div className="mt-3"><p className="text-[10px] text-violet-600">Suggested brand</p><p className="text-sm font-black text-violet-950">{selected.proposed_brand_name}</p>{canWorkInbound ? <form action={acceptStarkInteraktCompanySuggestion} className="mt-2"><input type="hidden" name="rowId" value={selected.id} /><input type="hidden" name="kind" value="brand" /><PendingSubmitButton idleLabel="Use this brand" pendingLabel="Saving…" className="rounded-lg bg-white px-2.5 py-1.5 text-[10px] font-bold text-violet-700" /></form> : null}</div> : null}{latestEvidence?.evidence ? <p className="mt-3 text-[10px] leading-4 text-violet-700">Evidence: {latestEvidence.evidence}</p> : null}</section> : null}
 
@@ -429,21 +476,39 @@ function Kpis({ kpis, searchParams }: { kpis: any; searchParams: SearchParams })
   return <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-7">{items.map((item) => <Link prefetch={false} key={item.label} href={paramsHref(searchParams, { ...item.patch, page: '1', review: undefined })} className={`group rounded-2xl border px-4 py-3 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${tones[item.tone]}`}><div className="flex items-center justify-between gap-2"><p className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-500">{item.label}</p><span className="text-sm opacity-70 transition group-hover:scale-110">{item.icon}</span></div><p className="mt-1 text-xl font-black text-slate-950">{String(item.value)}</p><p className="mt-1 truncate text-[9px] text-slate-400">{item.detail}</p></Link>)}</div>;
 }
 
-function ActionQueueTabs({ summary, searchParams }: { summary: Awaited<ReturnType<typeof readInboundWorkspaceV2>>['actionSummary']; searchParams: SearchParams }) {
+function InboxScopes({ canSeeTeam, ready, searchParams }: { canSeeTeam: boolean; ready: boolean; searchParams: SearchParams }) {
+  const scope = canSeeTeam ? searchParams.inbox ?? (searchParams.owner ? 'owner' : 'team') : 'mine';
+  const options = canSeeTeam ? [['mine', 'My Inbox'], ['team', 'Team Inbox'], ...(ready ? [['unassigned', 'Unassigned']] : [])] : [['mine', 'My Inbox']];
+  return <nav aria-label="Inbox scope" className="flex flex-wrap gap-1">{options.map(([id, label]) =>
+    <Link prefetch={false} key={id} aria-current={scope === id ? 'page' : undefined}
+      href={paramsHref(searchParams, { inbox: id === 'team' ? undefined : id, owner: undefined, page: undefined, review: undefined, panel: undefined })}
+      className={scope === id ? 'rounded-ctl bg-info-bg px-2.5 py-1.5 text-caption font-semibold text-info-fg' : 'rounded-ctl border border-line px-2.5 py-1.5 text-caption font-semibold text-content-secondary'}>{label}</Link>)}</nav>;
+}
+
+function ActionQueueTabs({ summary, facets, searchParams }: { facets?: { reconnect: number; follow_up_work: number } | null; summary: Awaited<ReturnType<typeof readInboundWorkspaceV2>>['actionSummary']; searchParams: SearchParams }) {
   const queue = activeInboundQueue(searchParams.queue);
-  return <nav aria-label="Inbound action queues" className="space-y-2 rounded-xl border border-line bg-surface p-3">
-    <p className="text-small text-content-muted">{summary ? 'Counts cover all matching inquiries you can access.' : 'Action queue counts are temporarily unavailable.'}</p>
-    <div className="flex flex-wrap gap-2">
-      <Link prefetch={false} aria-current={!queue ? 'page' : undefined} href={paramsHref(searchParams, { queue: undefined, page: undefined, review: undefined })} className="rounded-ctl border border-line px-3 py-2 text-small">All matching{summary ? ` (${summary.total})` : ''}</Link>
-      {summary ? Object.entries(ACTIVE_INBOUND_QUEUES).map(([key, label]) =>
-        <Link prefetch={false} key={key} aria-current={queue === key ? 'page' : undefined} href={paramsHref(searchParams, { queue: key, page: undefined, review: undefined })} className="rounded-ctl border border-line px-3 py-2 text-small">{label} ({summary.counts[key as keyof typeof summary.counts]})</Link>) : null}
-    </div>
+  const queues = summary ? { ...summary.counts, ...facets } : null;
+  const quickFilters = [
+    [undefined, 'All matching', summary?.total],
+    ['reply_now', 'Reply now', queues?.reply_now],
+    ...(facets ? [['reconnect', 'Reconnect', facets.reconnect]] : []),
+    [facets && queue !== 'follow_up' ? 'follow_up_work' : 'follow_up', 'Follow-ups', facets && queue !== 'follow_up' ? facets.follow_up_work : queues?.follow_up],
+    ['review', 'Review', queues?.review], ['waiting', 'Waiting', queues?.waiting],
+  ] as const;
+  return <nav aria-label="Inbound action queues" className="flex flex-wrap gap-1">
+    {quickFilters.map(([key, label, count]) => key && !summary ? null :
+      <Link prefetch={false} key={label} aria-current={(queue ?? undefined) === key ? 'page' : undefined}
+        href={paramsHref(searchParams, { queue: key as string | undefined, page: undefined, review: undefined, panel: undefined })}
+        className={(queue ?? undefined) === key ? 'rounded-ctl border border-info-border bg-info-bg px-2 py-1.5 text-caption font-semibold text-info-fg' : 'rounded-ctl border border-line bg-surface px-2 py-1.5 text-caption font-semibold text-content-secondary'}>
+        {label}{typeof count === 'number' ? ` (${count.toLocaleString()})` : ''}
+      </Link>)}
+    {!summary ? <p role="status" className="text-caption text-content-muted">Action queue counts are temporarily unavailable.</p> : null}
   </nav>;
 }
 
-function FilterBar({ searchParams }: { searchParams: SearchParams }) {
+function FilterBar({ searchParams, compact = false }: { searchParams: SearchParams; compact?: boolean }) {
   const channelFilterValue = ['ctwa', 'instagram', 'whatsapp'].includes(String(searchParams.source ?? '').toLowerCase()) ? String(searchParams.source) : 'all';
-  const clearHref = paramsHref(searchParams, { q: undefined, status: undefined, guru: undefined, source: undefined, owner: undefined, sort: undefined, queue: undefined, page: undefined, review: undefined });
+  const clearHref = paramsHref(searchParams, { q: undefined, inbox: undefined, panel: undefined, provider: undefined, status: undefined, guru: undefined, source: undefined, owner: undefined, sort: undefined, queue: undefined, page: undefined, review: undefined });
   // With a Next client-side tab change the server filters can change while
   // React preserves uncontrolled input state. Reinitialize on filter changes,
   // not on pagination or when opening another inquiry.
@@ -451,13 +516,19 @@ function FilterBar({ searchParams }: { searchParams: SearchParams }) {
     searchParams.q ?? '', searchParams.status ?? 'all', searchParams.guru ?? 'all',
     channelFilterValue, searchParams.owner ?? '', searchParams.sort ?? 'recent',
   ]);
-  return <div className="flex flex-wrap items-end gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-    <form key={activeFilterKey} method="get" className="flex min-w-0 flex-1 flex-wrap items-end gap-2">
+  const compactSearch = compact ? <form method="get" action="/leads/inbound" role="search" className="flex gap-1.5">
+    {(['view','inbox','queue','provider','columns','status','guru','source','owner','sort'] as const).map(key => searchParams[key] ? <input type="hidden" name={key} key={key} value={searchParams[key]} /> : null)}
+    <input key={searchParams.q ?? ''} name="q" aria-label="Search inbound by name, company or phone" defaultValue={searchParams.q || ''} placeholder="Name, company or phone" className="min-w-0 flex-1 rounded-ctl border border-line px-2 py-2 text-small" />
+    <button className="rounded-ctl bg-brand-700 px-2.5 py-2 text-small font-semibold text-white">Search</button>
+  </form> : null;
+  const controls = <div className={compact ? 'space-y-2 pt-2' : 'flex flex-wrap items-end gap-2 rounded-card border border-line bg-surface px-4 py-3'}>
+    <form key={activeFilterKey} action="/leads/inbound"  method="get" className="flex min-w-0 flex-1 flex-wrap items-end gap-2">
       <input type="hidden" name="view" value={searchParams.view || 'review'} />
+      {searchParams.inbox ? <input type="hidden" name="inbox" value={searchParams.inbox} /> : null}
       {searchParams.queue ? <input type="hidden" name="queue" value={searchParams.queue} /> : null}
       {searchParams.provider ? <input type="hidden" name="provider" value={searchParams.provider} /> : null}
       {searchParams.columns ? <input type="hidden" name="columns" value={searchParams.columns} /> : null}
-      <label className="min-w-[240px] flex-1 text-[9px] font-bold uppercase text-slate-500">Search<input name="q" defaultValue={searchParams.q || ''} placeholder="Search by name, company or phone" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs normal-case" /></label>
+      {compact ? <input type="hidden" name="q" value={searchParams.q ?? ''} /> : <label className="min-w-0 flex-1 text-caption font-semibold text-content-muted">Search<input name="q" defaultValue={searchParams.q || ''} placeholder="Search by name, company or phone" className="mt-1 w-full rounded-ctl border border-line px-3 py-2 text-small" /></label>}
       <Select name="status" label="Segment" value={searchParams.status || 'all'} options={[["all","All"],["new","New"],["needs_info","Needs info"],["ready","Ready"],["follow_up","Follow-ups"],["overdue","Overdue follow-ups"],["due_today","Due today"],["upcoming","Upcoming follow-ups"],["history_pending","History pending"]]} />
       <Select name="guru" label="Setu Guru" value={searchParams.guru || 'all'} options={[["all","All"],["evaluated","Evaluated"],["new_evidence","New evidence"],["partial_history","History pending"],["pending","Pending"]]} />
       <Select name="source" label="Channel" value={channelFilterValue} options={[["all","All channels"],["ctwa","CTWA"],["instagram","Instagram"],["whatsapp","WhatsApp"]]} />
@@ -468,6 +539,10 @@ function FilterBar({ searchParams }: { searchParams: SearchParams }) {
     </form>
     <InboundViewControls view={searchParams.view || 'review'} columns={searchParams.columns} />
   </div>;
+  return compact ? <div className="min-w-0 space-y-2">{compactSearch}<details>
+    <summary className="cursor-pointer text-caption font-semibold text-content-brand">More filters &amp; list view</summary>
+    {controls}
+  </details></div> : controls;
 }
 
 function Select({ name, label, value, options }: { name: string; label: string; value: string; options: string[][] }) {

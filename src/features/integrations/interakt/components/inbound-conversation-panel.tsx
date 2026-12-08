@@ -1,3 +1,4 @@
+import { InboundThreadScroll } from './inbound-thread-scroll';
 import { describeUnavailableInteraktQuotes } from '../conversation-reconciliation';
 
 type ConversationMessage = {
@@ -37,6 +38,8 @@ type Props = {
   unresolvedQuotes?: number;
   customerQuotes?: number;
   historyLimited?: boolean;
+  threadFirst?: boolean;
+  conversationKey?: string;
 };
 
 type GuruCapture = { label: string; value: string };
@@ -155,10 +158,26 @@ function MessageBubble({ message, customerName, latest = false }: { message: Con
   return <div className={`flex ${inbound ? 'justify-start' : 'justify-end'}`}><div className={`${surface} rounded-card px-3.5 py-3`}><div className="flex items-center justify-between gap-4"><span className={`text-caption font-bold uppercase ${latest ? 'text-content-brand' : 'text-content-muted'}`}>{latest ? 'Latest reply' : inbound ? message.actor_name || customerName || 'Customer' : message.actor_name || 'Setu Flow'}</span><span className="text-caption text-content-faint">{formatDateTime(message.received_at || message.sent_at)}</span></div>{message.media_url && /^https:\/\//i.test(message.media_url) ? <div className="mt-2"><img src={message.media_url} alt="Customer supplied attachment" className="max-h-72 rounded-ctl border border-line object-contain" /><a href={message.media_url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-caption font-bold text-content-brand">Open image ↗</a></div> : null}{text ? <p className="mt-1 whitespace-pre-wrap text-small leading-5 text-content-primary">{text}</p> : null}{intelligence && (intelligence.companyName || intelligence.brandName) ? <div className="mt-2 rounded-ctl border border-info-border bg-info-bg px-3 py-2 text-caption leading-4 text-info-fg">✨ Setu Guru: {intelligence.companyName ? `Possible company ${intelligence.companyName}. ` : ''}{intelligence.brandName ? `Possible brand ${intelligence.brandName}. ` : ''}{typeof intelligence.confidence === 'number' ? `${Math.round(intelligence.confidence * 100)}% confidence.` : ''}{intelligence.evidence ? ` ${intelligence.evidence}` : ''}</div> : null}</div></div>;
 }
 
-export function InboundConversationPanel({ messages, customerName, captured = {}, evidenceAnswers = [], unresolvedQuotes = 0, customerQuotes = 0, historyLimited = false }: Props) {
+export function InboundConversationPanel({ messages, customerName, captured = {}, evidenceAnswers = [], unresolvedQuotes = 0, customerQuotes = 0, historyLimited = false, threadFirst = false, conversationKey = '' }: Props) {
   const latestCustomerMessage = [...messages].reverse().find(hasVisibleCustomerContent) ?? null;
   const captures = requirementCaptures(messages, captured);
   const missingQuotes = describeUnavailableInteraktQuotes(unresolvedQuotes, customerQuotes);
+
+  if (threadFirst) return <section className="space-y-2" aria-label="Customer conversation">
+    {missingQuotes ? <p className="rounded-card border border-warning-border bg-warning-bg px-3 py-2 text-small text-warning-fg"><strong>Quoted history incomplete.</strong> {missingQuotes}</p> : null}
+    {historyLimited ? <p className="text-caption text-content-muted">Only recent imported history is shown. Older activity may still be available in Interakt.</p> : null}
+    <InboundThreadScroll conversationKey={conversationKey} messageCount={messages.length}>
+      {messages.length ? messages.map((message) => <MessageBubble key={message.id} message={message} customerName={customerName} />) :
+        <p className="text-small text-content-muted">No conversation content has been imported for this contact yet.</p>}
+    </InboundThreadScroll>
+    <details className="rounded-card border border-line px-3 py-2">
+      <summary className="cursor-pointer text-caption font-semibold text-content-brand">Setu Guru · captured details</summary>
+      <dl className="mt-2 space-y-1 text-small">
+        {captures.length ? captures.map((item) => <div key={item.label} className="break-words"><dt className="inline font-semibold">{item.label}: </dt><dd className="inline">{item.value}</dd></div>) : <div><dt>Requirements</dt><dd>Still collecting buyer details.</dd></div>}
+        {evidenceAnswers.map((item) => <div key={'evidence:' + item.label} className="break-words"><dt className="inline font-semibold">{item.label}: </dt><dd className="inline">{item.value}</dd></div>)}
+      </dl>
+    </details>
+  </section>;
 
   return <section>
     <div className="mb-2 flex items-center justify-between gap-3"><h3 className="text-caption font-bold uppercase text-content-muted">Conversation intelligence</h3><span className="text-caption text-content-faint">{messages.length} {historyLimited ? 'recent ' : ''}loaded {messages.length === 1 ? 'activity' : 'activities'}</span></div>

@@ -7,14 +7,24 @@ export const ACTIVE_INBOUND_QUEUES = {
   review: 'Review',
 } as const satisfies Partial<Record<InboundActionQueue, string>>;
 
+export const INBOX_FACETS = { reconnect: 'Reconnect', follow_up_work: 'Follow-ups' } as const;
+export type InboundInboxFacet = keyof typeof INBOX_FACETS;
 export type ActiveInboundQueue = keyof typeof ACTIVE_INBOUND_QUEUES;
+export type InboundQueueFilter = ActiveInboundQueue | InboundInboxFacet;
 
-export function activeInboundQueue(value: unknown): ActiveInboundQueue | null {
-  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(ACTIVE_INBOUND_QUEUES, value)
-    ? value as ActiveInboundQueue : null;
+export function matchesInboundActionQueue(queue: InboundQueueFilter, action: { queue?: string; reason?: string } | null | undefined) {
+  if (!action) return false;
+  if (queue === 'reconnect') return action.queue === 'follow_up' && action.reason === 'customer_waiting_closed_window';
+  if (queue === 'follow_up_work') return action.queue === 'follow_up' && typeof action.reason === 'string' && action.reason !== 'customer_waiting_closed_window';
+  return action.queue === queue;
 }
 
-export function inboundActionQueueHref(queue: ActiveInboundQueue) {
+export function activeInboundQueue(value: unknown): InboundQueueFilter | null {
+  return typeof value === 'string' && (Object.prototype.hasOwnProperty.call(ACTIVE_INBOUND_QUEUES, value) || Object.prototype.hasOwnProperty.call(INBOX_FACETS, value))
+    ? value as InboundQueueFilter : null;
+}
+
+export function inboundActionQueueHref(queue: InboundQueueFilter) {
   return '/leads/inbound?queue=' + queue;
 }
 
@@ -28,7 +38,7 @@ export class InboundActionQueueUnavailableError extends Error {
 
 /** A genuine empty page and missing/incomplete queue data are distinct. */
 export function hasCompleteInboundQueuePage(
-  queue: ActiveInboundQueue,
+  queue: InboundQueueFilter,
   filteredCount: unknown,
   queueCount: number | undefined,
   rows: unknown,
@@ -38,5 +48,5 @@ export function hasCompleteInboundQueuePage(
   if (typeof filteredCount !== 'number' || !Number.isSafeInteger(filteredCount) || filteredCount < 0
       || filteredCount !== queueCount || !Array.isArray(rows)) return false;
   const expected = Math.min(pageSize, Math.max(filteredCount - offset, 0));
-  return rows.length === expected && rows.every(row => row?.next_action?.queue === queue);
+  return rows.length === expected && rows.every(row => matchesInboundActionQueue(queue, row?.next_action));
 }
