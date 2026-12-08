@@ -83,6 +83,7 @@ const FIXED_SCALE = 9;
 const FIXED_FACTOR = BigInt(10) ** BigInt(FIXED_SCALE);
 const IMMUTABLE = new Set(['approved', 'sent', 'accepted', 'rejected', 'expired']);
 const OPEN = new Set(['draft', 'compiled', 'approved', 'sent', 'viewed', 'revised', 'customer_countered', 'pending_approval', 'approval_pending', 'internal_review']);
+const NON_COMMERCIAL_QUOTE_PACKAGES = new Set(['packaging_design_collaboration', 'packaging_proof_review']);
 const LOCKED_EXTENDED_SOURCE = new Set([
   'canonical_quote_builder', 'packaging_pricing_v4', 'packaging_pricing_v4_charge',
   'packaging_pricing_v5', 'packaging_pricing_v5_frame', 'stark_label_workbook_v5',
@@ -227,6 +228,19 @@ function isProviderConfirmed(evidence: PackagingQuoteCommunication): boolean {
   return false;
 }
 
+/**
+ * Minimize only within the same confirmed channel/receipt. Ambiguous provider
+ * columns are left unjoined; distinct receipts can count on different days.
+ */
+function recordedReceiptId(evidence: PackagingQuoteCommunication, channel: string): string | null {
+  const recorded = new Set([
+    clean(record(evidence.provider_payload).provider_id),
+    clean(evidence.provider_message_id),
+    channel === 'email' ? clean(evidence.email_message_id) : '',
+  ].filter(Boolean));
+  return recorded.size === 1 ? [...recorded][0] : null;
+}
+
 export function summarizePackagingQuotes(input: JoinedQuoteData) {
   const now = instant(input.nowUtc);
   const start = input.period.startUtc === null ? -Infinity : instant(input.period.startUtc);
@@ -243,7 +257,8 @@ export function summarizePackagingQuotes(input: JoinedQuoteData) {
   const versions = uniqueRows(input.versions ?? [], r => JSON.stringify([r.quote_id,r.created_at,r.status,r.display_currency,r.total_line_count]));
   const lines = collect(input.versionLines ?? [], r => r.quote_version_id);
   const communications = collect((input.communications ?? []).filter(row =>
-    row.organization_id === input.organizationId && key(row.direction) === 'outbound',
+    row.organization_id === input.organizationId && key(row.direction) === 'outbound'
+      && !NON_COMMERCIAL_QUOTE_PACKAGES.has(key(record(row.metadata).package_type)),
   ), row => clean(row.quote_id) || (key(row.related_entity) === 'quote' ? clean(row.related_id) : ''));
   const contracts = collect((input.contracts ?? []).filter(row => row.organization_id === input.organizationId), row => row.quote_id);
   const outcomes = collect((input.lifecycleEvents ?? []).filter(row => row.organization_id === input.organizationId), row => row.quote_id);
@@ -332,12 +347,30 @@ export function summarizePackagingQuotes(input: JoinedQuoteData) {
     const cohort = inPeriod(created);
     const comms = communications.get(id) ?? [];
     const confirmedComms = comms.filter(isProviderConfirmed);
-    const providerTimes = confirmedComms.map(commsRow => instant(commsRow.sent_at))
-      .filter((at): at is number => at !== null && at <= asOf);
+    const providerTimes: number[] = [];
+    const firstSendByReceipt = new Map<string, number>();
+    const recordSend = (time: unknown, channel: string, providerId: string | null) => {
+      const at = instant(time);
+      if (at === null || at > asOf) return;
+      if (!providerId) {
+        providerTimes.push(at);
+        return;
+      }
+      const receiptKey = channel + ':' + providerId;
+      const existing = firstSendByReceipt.get(receiptKey);
+      if (existing === undefined || at < existing) firstSendByReceipt.set(receiptKey, at);
+    };
+    for (const row of confirmedComms) {
+      const channel = key(row.channel);
+      recordSend(row.sent_at, channel, recordedReceiptId(row, channel));
+    }
     const parentReview = record(quote.industry_metadata);
-    const reviewAt = instant(parentReview.customer_review_sent_at);
-    const reviewConfirmed = Boolean(clean(parentReview.customer_review_provider_id));
-    if (reviewConfirmed && reviewAt !== null && reviewAt <= asOf) providerTimes.push(reviewAt);
+    const reviewReceiptId = clean(parentReview.customer_review_provider_id);
+    const reviewConfirmed = Boolean(reviewReceiptId);
+    // This field is set only by customer quotation email writers. They also
+    // write the same receipt to communications using a separate clock.
+    if (reviewConfirmed) recordSend(parentReview.customer_review_sent_at, 'email', reviewReceiptId);
+    for (const at of firstSendByReceipt.values()) providerTimes.push(at);
     if (!providerTimes.length && (confirmedComms.length || reviewConfirmed)) lifecycle.confirmedSendTimeUnavailable++;
     const sentInPeriod = providerTimes.filter(inPeriod);
     const sentThisPeriod = sentInPeriod.length > 0;

@@ -80,10 +80,14 @@ async function run() {
           window.apiCalls.push({url, method, payload});
           const ok = (data) => new Response(JSON.stringify(data), { status: 200, headers: {'Content-Type':'application/json'} });
           if (url === '/api/setu-guru/health') return new Response(null,{status:200});
-          if (url === '/api/setu-guru/learning' && method === 'GET') return ok({enabled:actor!=='outside', canTeach:actor==='teacher', expertAvailable:actor==='sales', canReviewExpert:actor==='teacher'});
+          if (url === '/api/setu-guru/learning' && method === 'GET') {
+            if(actor === 'cold-start') await new Promise(resolve => { window.releasePilot = resolve; });
+            return ok({enabled:actor!=='outside', canTeach:actor==='teacher', expertAvailable:actor==='sales'||actor==='cold-start', canReviewExpert:actor==='teacher'});
+          }
           if (url.endsWith('/learning/query')) {
             if (actor==='fallback' || /Courier Bags/i.test(payload.question)) return new Response('Unavailable',{status:503});
             if (/Spout Pouches/i.test(payload.question)) return ok({answer:'Spout Pouches use manual pricing.',citation:{title:'Stark packaging and Quick Quote',version:1,source:'stark_commercial'},href:'/quick-quote'});
+            if (/morning owner review/i.test(payload.question)) return ok({answer:'Start from the Dashboard. Open the 30-minute owner review.',citation:{title:'Owner dashboard daily review',version:2,source:'sprint52_workflow'}});
             if (/phone conversation here/i.test(payload.question)) return ok({answer:'Use Log call or Schedule meeting in the selected inbound conversation.',citation:{title:'Inbound calls and meetings',version:2,source:'sprint52_workflow'}});
             return ok({answer:'Confirm the proof against the current artwork checklist.', citation:{title:'Artwork checks',version:2,knowledgeId:orgLesson}});
           }
@@ -123,6 +127,25 @@ async function run() {
       const calls=await surface.requests();
       assert.equal(calls.filter(r=>r.url.endsWith('/query')).length,before);
       assert.equal(calls.findLast(r=>r.url.endsWith('/org-search')).payload.mode,undefined);
+    }
+    for (const [which, profile, small] of [['desktop', {viewport:{width:1440,height:900}}, false], ['mobile', devices['iPhone 13'], true]]) {
+      const surface=await mount(profile,'cold-start',small);
+      const p=surface.page;
+      const question=p.getByRole('textbox',{name:'Ask Setu Guru'});
+      await p.waitForFunction(() => typeof window.releasePilot === 'function');
+      await question.fill('How do I start my morning owner review?');
+      await question.press('Enter');
+      try {
+        await expect(question,which+' must retain the first question while capabilities are still loading')
+          .toHaveValue('How do I start my morning owner review?',{timeout:1500});
+        await expect(p.getByRole('button',{name:'Send message'})).toBeDisabled();
+        assert.ok(!(await surface.requests()).some(r=>r.url.endsWith('/query')||r.url.endsWith('/org-search')));
+      } finally { await p.evaluate(() => window.releasePilot()); }
+      await p.getByRole('button',{name:'Send message'}).click();
+      await expect(p.getByText('Owner dashboard daily review · Version 2')).toBeVisible();
+      assert.equal((await surface.requests()).filter(r=>r.url.endsWith('/query')).length,1);
+      await surface.context.close();
+      console.log('PASS '+which+' first owner question waits for capability hydration and uses the correct guide.');
     }
     const desktop = await mount({ viewport:{width:1440,height:900} }, 'sales', false);
     const d = desktop.page;

@@ -430,7 +430,7 @@ type VersionLine = Id & {
 };
 type PricingContext = Id & { quote_version_id: string; v4: Record<string, { family_id?: string }> | null; v5: Record<string, { family_id?: string }> | null };
 type MinimalQuote = PackagingQuoteRow & { lead_id: string | null; status: string | null; current_version_id: string | null; review_provider: string | null; review_at: string | null };
-type MinimalComm = PackagingQuoteCommunication & { manual: string | null; delivery_mode: string | null; external_confirmed: string | null; provider_id: string | null };
+type MinimalComm = PackagingQuoteCommunication & { manual: string | null; delivery_mode: string | null; package_type: string | null; external_confirmed: string | null; provider_id: string | null };
 type MinimalOutcome = PackagingQuoteLifecycleEvent & { next_status: string | null; version_id: string | null };
 
 async function readQuoteChildren<T extends Id>(
@@ -481,7 +481,7 @@ async function loadPackagingCommercialReport(scope: Scope, period: PackagingKpiW
       'id,organization_id,lead_id,status,created_at,updated_at,sent_at,archived_at,current_version_id,sent_version_id,accepted_version_id,review_provider:industry_metadata->>customer_review_provider_id,review_at:industry_metadata->>customer_review_sent_at',
       { window: { column: 'created_at', period: createdThroughNow } }),
     available(() => readRows<MinimalComm>(scope, 'communications',
-      'id,organization_id,quote_id,related_entity,related_id,channel,direction,status,sent_at,created_at,provider_message_id,email_message_id,email_delivery_status,email_delivered_at,manual:metadata->>manual_send_required,delivery_mode:metadata->>delivery_mode,external_confirmed:provider_payload->>external_delivery_confirmed,provider_id:provider_payload->>provider_id',
+      'id,organization_id,quote_id,related_entity,related_id,channel,direction,status,sent_at,created_at,provider_message_id,email_message_id,email_delivery_status,email_delivered_at,manual:metadata->>manual_send_required,delivery_mode:metadata->>delivery_mode,package_type:metadata->>package_type,external_confirmed:provider_payload->>external_delivery_confirmed,provider_id:provider_payload->>provider_id',
       { window: { column: 'created_at', period: createdThroughNow }, eq: { column: 'direction', value: 'outbound' } })),
     sendingOnly ? null : available(() => readRows<PackagingQuoteContract>(scope, 'contracts', 'id,organization_id,quote_id,accepted_quote_version_id,accepted_at', {
       window: { column: 'accepted_at', period },
@@ -543,7 +543,7 @@ async function loadPackagingCommercialReport(scope: Scope, period: PackagingKpiW
     }) ?? null,
     communications: commRows?.map(row => ({
       ...row,
-      metadata: { manual_send_required: row.manual === 'true', delivery_mode: row.delivery_mode },
+      metadata: { manual_send_required: row.manual === 'true', delivery_mode: row.delivery_mode, package_type: row.package_type },
       provider_payload: { provider_id: row.provider_id, external_delivery_confirmed: row.external_confirmed === null ? undefined : row.external_confirmed === 'true' },
     })) ?? null,
     contracts,

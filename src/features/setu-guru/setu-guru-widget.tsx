@@ -10,7 +10,7 @@ import { useTrialTour } from '@/features/trial/tour-provider';
 import { getBestSetuGuruHelpTopic, getRouteHelpSummary, getSetuGuruActionHref, getSetuGuruRouteTopics, SETU_GURU_DISPATCH_CHECKLIST, type SetuGuruHelpTopic } from '@/lib/setu-guru/help-registry';
 import { isSetuGuruComplianceQuestion, isSetuGuruOrgSearchQuestion, isSetuGuruPricingDefaultQuestion } from '@/lib/setu-guru/guru-response-policy';
 import { SetuGuruFab } from '@/features/setu-guru/setu-guru-fab';
-import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, STARK_COMMERCIAL_UNAVAILABLE, shouldUseGuruLearning, useGuruLearningCapabilities, type GuruKnowledgeCitation } from './guru-learning-client';
+import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, STARK_COMMERCIAL_UNAVAILABLE, shouldUseGuruLearning, useGuruLearningCapabilities, waitingForGuruAccess, type GuruKnowledgeCitation } from './guru-learning-client';
 import { isStarkCommercialQuestion } from '@/lib/setu-guru/stark-commercial-intent';
 import { GuruLearningCitation, GuruLearningTools } from './guru-learning-tools';
 
@@ -229,6 +229,7 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
   }, [pathname, router, trialTour]);
 
   const [inputValue, setInputValue] = useState('');
+  const waitingForPilot = waitingForGuruAccess(pilot.checkingAccess, inputValue);
   const [feedbackSaved, setFeedbackSaved] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isThinking, setIsThinking] = useState(false);
@@ -362,7 +363,7 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
   async function handleAsk(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const question = inputValue.trim();
-    if (!question || isThinking) return;
+    if (!question || isThinking || waitingForPilot) return;
     setInputValue('');
     const mention = pilot.expertAvailable ? getGuruExpertMention(question) : null;
     if (mention !== null) {
@@ -495,7 +496,8 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
           </div>
           <footer className="shrink-0 border-t border-slate-200 bg-white px-4 pb-4 pt-3">
             <div className="mb-3 flex items-center justify-between gap-2"><div className="flex gap-2"><button type="button" onClick={() => saveFeedback('helpful')} className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">Helpful</button><button type="button" onClick={() => saveFeedback('missing')} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">Missing detail</button></div><span className="text-[11px] text-slate-400">{feedbackSaved ? 'Saved' : 'Live org search ready'}</span></div>
-            <form onSubmit={handleAsk} className="flex items-end gap-2 rounded-panel border border-slate-200 bg-brand-50 p-2 focus-within:border-sky-300 focus-within:ring-4 focus-within:ring-sky-100"><textarea aria-label="Ask Setu Guru" ref={inputRef} value={inputValue} onChange={(event) => setInputValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={1} placeholder={isPackagingPricingRoute(pathname) ? 'Ask how material, add-ons, MOQ or the pouch price is calculated…' : 'Ask about this page, products, pricing defaults, buyers, HSN codes…'} className="max-h-28 min-h-11 flex-1 resize-none bg-transparent px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400" /><button type="submit" disabled={isThinking} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-600 text-white shadow-[0_10px_24px_rgba(2,132,199,0.24)] transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60" aria-label="Send message"><FaIcon icon={isThinking ? 'circle-o-notch' : 'send'} className={isThinking ? 'animate-spin' : undefined} /></button></form>
+            <form onSubmit={handleAsk} className="flex items-end gap-2 rounded-panel border border-slate-200 bg-brand-50 p-2 focus-within:border-sky-300 focus-within:ring-4 focus-within:ring-sky-100"><textarea aria-label="Ask Setu Guru" ref={inputRef} value={inputValue} onChange={(event) => setInputValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={1} placeholder={isPackagingPricingRoute(pathname) ? 'Ask how material, add-ons, MOQ or the pouch price is calculated…' : 'Ask about this page, products, pricing defaults, buyers, HSN codes…'} className="max-h-28 min-h-11 flex-1 resize-none bg-transparent px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400" /><button type="submit" disabled={isThinking || waitingForPilot} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-600 text-white shadow-[0_10px_24px_rgba(2,132,199,0.24)] transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60" aria-label="Send message"><FaIcon icon={isThinking ? 'circle-o-notch' : 'send'} className={isThinking ? 'animate-spin' : undefined} /></button></form>
+            {waitingForPilot && <p role="status" className="mt-2 text-xs text-content-muted">Checking access to workspace guidance…</p>}
             <p className="mt-2 px-1 text-center text-[11px] text-slate-400">Setu Guru checks page context, the help registry, and live organization data. Humans approve prices, compliance, sends, and write-backs.</p>
           </footer>
         </div>

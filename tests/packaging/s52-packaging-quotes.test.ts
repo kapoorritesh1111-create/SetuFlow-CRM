@@ -219,3 +219,51 @@ test('confirmed send drill-through reconciles with the Kolkata day and never cou
   assert.deepEqual(yesterday.confirmedSendFacts, [{id:'yesterday-confirmed',occurredAt:'2026-12-08T18:29:59.000Z'}]);
   assert.equal(summarizePackagingQuotes({...input,communications:null}).confirmedSendFacts, null);
 });
+
+test('a single provider email receipt crossing Kolkata midnight counts on its original send day only', () => {
+  const beforeMidnight = '2026-12-08T18:29:59.900Z';
+  const afterMidnight = '2026-12-08T18:30:00.100Z';
+  const afterReceipt = '2026-12-08T18:30:01.000Z';
+  const input = {
+    ...base, nowUtc: '2026-12-09T12:00:00Z',
+    quotes: [quote('one-email', { industry_metadata: {
+      customer_review_provider_id: 'receipt-1', customer_review_sent_at: afterMidnight,
+    } })],
+    communications: [
+      comm('original', 'one-email', { sent_at: beforeMidnight, provider_payload: { provider_id: 'receipt-1' } }),
+      comm('late-projection', 'one-email', { status: 'delivered', sent_at: afterReceipt, email_message_id: 'receipt-1' }),
+    ],
+  };
+  const yesterday = { startUtc: '2026-12-08T00:00:00+05:30', endUtc: '2026-12-09T00:00:00+05:30' };
+  const today = { startUtc: yesterday.endUtc, endUtc: '2026-12-10T00:00:00+05:30' };
+  const before = summarizePackagingQuotes({ ...input, period: yesterday });
+  assert.equal(before.lifecycle.confirmedSent, 1);
+  assert.deepEqual(before.confirmedSendFacts, [{ id: 'one-email', occurredAt: beforeMidnight }]);
+  const after = summarizePackagingQuotes({ ...input, period: today });
+  assert.equal(after.lifecycle.confirmedSent, 0);
+  assert.deepEqual(after.confirmedSendFacts, []);
+  const reSentToday = summarizePackagingQuotes({ ...input, period: today,
+    communications: [...input.communications, comm('resend', 'one-email', { sent_at: afterReceipt, provider_message_id: 'receipt-2' })],
+  });
+  assert.deepEqual(reSentToday.confirmedSendFacts, [{ id: 'one-email', occurredAt: afterReceipt }]);
+  const differentChannel = summarizePackagingQuotes({ ...input, period: today,
+    communications: [...input.communications, comm('whatsapp', 'one-email', { channel: 'whatsapp', sent_at: afterReceipt, provider_message_id: 'receipt-1' })],
+  });
+  assert.deepEqual(differentChannel.confirmedSendFacts, [{ id: 'one-email', occurredAt: afterReceipt }]);
+});
+
+test('explicit design and proof email packages do not count as commercially confirmed quote sends', () => {
+  const result = summarizePackagingQuotes({
+    ...base,
+    quotes: [quote('design-only'), quote('proof-only'), quote('commercial'), quote('legacy'), quote('unknown-tag')],
+    communications: [
+      comm('design', 'design-only', { provider_message_id: 'receipt-design', metadata: { package_type: 'packaging_design_collaboration' } }),
+      comm('proof', 'proof-only', { provider_message_id: 'receipt-proof', metadata: { package_type: 'packaging_proof_review' } }),
+      comm('commercial', 'commercial', { provider_message_id: 'receipt-commercial', metadata: { package_type: 'stark_issued_quote' } }),
+      comm('legacy', 'legacy', { provider_message_id: 'receipt-legacy' }),
+      comm('unknown-tag', 'unknown-tag', { provider_message_id: 'receipt-unknown', metadata: { package_type: 'older-unknown-tag' } }),
+    ],
+  });
+  assert.equal(result.lifecycle.confirmedSent, 3);
+  assert.deepEqual(result.confirmedSendFacts?.map(row => row.id), ['commercial', 'legacy', 'unknown-tag']);
+});

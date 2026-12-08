@@ -41,12 +41,21 @@ export function useGuruLearningCapabilities(active: boolean, scopeKey = '') {
   useEffect(() => {
     if (!active) { setSession(null); return; }
     const controller = new AbortController();
-    void guruLearningRequest('', { signal: controller.signal }).then((data) => {
-      if (!controller.signal.aborted) setSession({scopeKey, capabilities: readGuruCapabilities(data)});
-    }).catch(() => { if (!controller.signal.aborted) setSession(null); });
-    return () => controller.abort();
+    const finish = (capabilities: GuruLearningCapabilities) => {
+      if (!controller.signal.aborted) setSession({scopeKey, capabilities});
+    };
+    const timeout = setTimeout(() => {
+      finish(disabled);
+      controller.abort();
+    }, 6000);
+    void guruLearningRequest('', { signal: controller.signal })
+      .then((data) => finish(readGuruCapabilities(data)))
+      .catch(() => finish(disabled))
+      .finally(() => clearTimeout(timeout));
+    return () => { clearTimeout(timeout); controller.abort(); };
   }, [active, scopeKey]);
-  return active && session?.scopeKey === scopeKey ? session.capabilities : disabled;
+  if (active && session?.scopeKey === scopeKey) return { ...session.capabilities, checkingAccess: false };
+  return { ...disabled, checkingAccess: active };
 }
 
 export function getGuruExpertMention(question: string): string | null {
@@ -65,6 +74,12 @@ export function isStarkPilotGuidance(question: string) {
 }
 export function shouldUseGuruLearning(question: string) {
   return isStarkPilotGuidance(question) || (!isSetuGuruOrgSearchQuestion(question) && canUseLearnedGuruAnswer(question));
+}
+
+export function waitingForGuruAccess(checkingAccess: boolean, input: string) {
+  const question = input.trim();
+  return checkingAccess && Boolean(question) &&
+    (getGuruExpertMention(question) !== null || shouldUseGuruLearning(question));
 }
 
 export function readGuruLearningAnswer(data: unknown): GuruLearningAnswer | null {

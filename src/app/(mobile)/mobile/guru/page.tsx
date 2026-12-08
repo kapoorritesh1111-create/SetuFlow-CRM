@@ -1,7 +1,7 @@
 "use client";
 import { useState, useRef, useEffect } from 'react';
 import { GuruAvatar } from '@/components/ui/guru-avatar';
-import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, STARK_COMMERCIAL_UNAVAILABLE, useGuruLearningCapabilities, type GuruKnowledgeCitation } from '@/features/setu-guru/guru-learning-client';
+import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, STARK_COMMERCIAL_UNAVAILABLE, useGuruLearningCapabilities, waitingForGuruAccess, type GuruKnowledgeCitation } from '@/features/setu-guru/guru-learning-client';
 import { GuruLearningCitation, GuruLearningTools } from '@/features/setu-guru/guru-learning-tools';
 import { isStarkCommercialQuestion } from '@/lib/setu-guru/stark-commercial-intent';
 import { isSetuGuruOrgSearchQuestion } from '@/lib/setu-guru/guru-response-policy';
@@ -16,6 +16,7 @@ export default function MobileGuruPage() {
     { role: 'assistant', content: "Hi! I'm Setu Guru. I can help with your leads, pipeline, quotes, and pricing. What do you need?" }
   ]);
   const [input, setInput] = useState('');
+  const waitingForPilot = waitingForGuruAccess(pilot.checkingAccess, input);
   const [loading, setLoading] = useState(false);
   const [voiceState, setVoiceState] = useState<'idle' | 'listening' | 'unavailable'>('idle');
   const voiceRef = useRef<{ stop: () => void } | null>(null);
@@ -42,7 +43,7 @@ export default function MobileGuruPage() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   async function send() {
-    if (!input.trim() || loading) return;
+    if (!input.trim() || loading || waitingForPilot) return;
     const question = input.trim();
     setInput('');
     const mention = pilot.expertAvailable ? getGuruExpertMention(question) : null;
@@ -143,13 +144,14 @@ export default function MobileGuruPage() {
 
       {/* Review dictated text before sending; voice never submits autonomously. */}
       {voiceState === 'unavailable' ? <p role="status" className="mb-2 text-xs text-slate-600 dark:text-slate-300">Microphone transcription is unavailable. Use your phone keyboard microphone or type your question.</p> : null}
+      {waitingForPilot && <p role="status" className="mb-2 text-xs text-content-muted">Checking access to workspace guidance…</p>}
       <div className="flex gap-2 sticky bottom-0 bg-transparent pb-2">
         <input aria-label="Ask Setu Guru" value={input} onChange={e => setInput(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && send()}
           placeholder="Ask Setu Guru anything…"
           className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 text-sm outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100" />
         <button type="button" onClick={toggleVoice} aria-pressed={voiceState === 'listening'} aria-label={voiceState === 'listening' ? 'Stop dictation' : 'Dictate question'} className="h-12 w-12 shrink-0 rounded-2xl border border-slate-200 bg-white text-slate-800 dark:bg-slate-900 dark:text-white">{voiceState === 'listening' ? '■' : '🎙'}</button>
-        <button type="button" aria-label="Send message" onClick={send} disabled={loading || !input.trim()}
+        <button type="button" aria-label="Send message" onClick={send} disabled={loading || waitingForPilot || !input.trim()}
           className="h-12 w-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center text-lg font-black disabled:opacity-50 shadow-lg active:scale-[.95] transition">
           →
         </button>
