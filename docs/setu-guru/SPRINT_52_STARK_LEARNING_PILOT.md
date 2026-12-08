@@ -37,3 +37,9 @@ Existing calculators, live data, and secured actions remain authoritative. Priva
 In General, Sales, or Orders, type `@Support` and choose **@Support group** to notify the two approved team accounts: Support and Ritesh. For a one-to-one mention, choose the individual instead. This option never adds people to a conversation and does not send a notification to the sender. It is not available in private DMs or Guru expert threads.
 
 Look in the CRM notification bell under **Chat**, or open Chat to see unread conversations and replies. To receive device alerts, open the CRM bell and choose **Enable push** on each device. On an iPhone, first add Setu Flow to the Home Screen and open that icon. SETU Mail push is separate. Private Guru expert replies remain in-app; they do not send device push.
+
+## Sales question coverage
+
+The workflow guide now recognises natural phrasing about what changed in Inbound, how to log a call or book a meeting, where notes and WhatsApp history went after conversion or reassignment, Reconnect after the reply window closes, and how to distinguish ready-to-send quotes, customer PDFs and revisions. It also covers report filters and exports, Chat alerts, and artwork proofs. It does not retrieve a person's private chat history or automatically publish their questions.
+
+Product families, allowed forms, published minimums and available construction options are checked against the active Stark packaging configuration and scoped to eligible quoting roles. The guide points to the approved Quick Quote calculator for exact estimates. It will not infer a customer-facing rate, silently apply an override, or surface internal costing data. Manual-price product families remain manual. A first-Won question with a supported date uses the Reports definition and time zone; incomplete or unverified filtered requests open the matching report instead of showing an unrelated total.

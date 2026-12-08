@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { isSetuGuruOrgSearchQuestion } from '@/lib/setu-guru/guru-response-policy';
+import { classifyFilteredLeadCount } from '@/lib/setu-guru/lead-count-intent';
+import { isSetuGuruOrgSearchQuestion, shouldUseLiveResearch } from '@/lib/setu-guru/guru-response-policy';
+import { isStarkCommercialQuestion } from '@/lib/setu-guru/stark-commercial-intent';
 import { canUseLearnedGuruAnswer } from '@/lib/setu-guru/learning-knowledge';
 
 export type GuruLearningCapabilities = { enabled: boolean; canTeach: boolean; expertAvailable: boolean; canReviewExpert: boolean };
 export type GuruKnowledgeCitation =
   | { title: string; version: number; knowledgeId: string }
-  | { title: string; version: number; source: 'sprint52_workflow' };
-export type GuruLearningAnswer = { answer: string; citation: GuruKnowledgeCitation };
+  | { title: string; version: number; source: 'sprint52_workflow' | 'stark_commercial' };
+export type GuruLearningAnswer = { answer: string; citation: GuruKnowledgeCitation; href?: '/quick-quote' };
 export type GuruExpertCase = { caseId: string; href: string; question: string; status: 'asked' | 'answered'; answer?: string };
 
 const disabled: GuruLearningCapabilities = { enabled: false, canTeach: false, expertAvailable: false, canReviewExpert: false };
@@ -53,8 +55,16 @@ export function getGuruExpertMention(question: string): string | null {
     : null;
 }
 
+export const STARK_COMMERCIAL_UNAVAILABLE = 'I could not verify the current Stark Packmate rule. Use Quick Quote or ask your pricing owner rather than quoting from this answer.';
+export function isStarkPilotGuidance(question: string) {
+  // Only the server decides whether org-specific help matches. This client
+  // preflight must not bundle the workspace's guide text for other tenants.
+  const q = question.trim();
+  if (shouldUseLiveResearch(q) || classifyFilteredLeadCount(q)) return false;
+  return isStarkCommercialQuestion(q) || /^(?:(?:how|where|what|when|why|can|could|should|do|does|after|if|is|are)\b|(?:i|we) (?:can|need|want|am|think)|(?:ask akshay|teach guru|schedule|log|open|start|use)\b)/i.test(q);
+}
 export function shouldUseGuruLearning(question: string) {
-  return !isSetuGuruOrgSearchQuestion(question) && canUseLearnedGuruAnswer(question);
+  return isStarkPilotGuidance(question) || (!isSetuGuruOrgSearchQuestion(question) && canUseLearnedGuruAnswer(question));
 }
 
 export function readGuruLearningAnswer(data: unknown): GuruLearningAnswer | null {
@@ -63,8 +73,11 @@ export function readGuruLearningAnswer(data: unknown): GuruLearningAnswer | null
   if (typeof payload.answer !== 'string' || !payload.answer.trim()
     || typeof source.title !== 'string' || !source.title.trim()
     || typeof source.version !== 'number' || !Number.isSafeInteger(source.version) || source.version < 1) return null;
-  if (source.source === 'sprint52_workflow') {
-    return { answer: payload.answer, citation: { title: source.title, version: source.version, source: 'sprint52_workflow' } };
+  if (source.source === 'sprint52_workflow' || source.source === 'stark_commercial') {
+    return { answer: payload.answer,
+      citation: { title: source.title, version: source.version, source: source.source },
+      ...(source.source === 'stark_commercial' && payload.href === '/quick-quote' ? { href: '/quick-quote' } : {}),
+    };
   }
   if (typeof source.knowledgeId !== 'string' || !idPattern.test(source.knowledgeId)) return null;
   return { answer: payload.answer, citation: { title: source.title, version: source.version, knowledgeId: source.knowledgeId } };
@@ -76,7 +89,7 @@ export async function askGuruKnowledge(question: string, route: string, signal?:
   const cancel = () => controller.abort();
   if (signal?.aborted) return null;
   signal?.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(cancel, 3500);
+  const timer = setTimeout(cancel, isStarkCommercialQuestion(question) ? 8500 : 3500);
   try {
     return readGuruLearningAnswer(await guruLearningRequest('/query', guruLearningJson({ question, route }, controller.signal)));
   } catch { return null; }

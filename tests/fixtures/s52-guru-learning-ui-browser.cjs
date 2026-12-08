@@ -82,10 +82,15 @@ async function run() {
           if (url === '/api/setu-guru/health') return new Response(null,{status:200});
           if (url === '/api/setu-guru/learning' && method === 'GET') return ok({enabled:actor!=='outside', canTeach:actor==='teacher', expertAvailable:actor==='sales', canReviewExpert:actor==='teacher'});
           if (url.endsWith('/learning/query')) {
-            if (actor==='fallback') return new Response('Unavailable',{status:503});
+            if (actor==='fallback' || /Courier Bags/i.test(payload.question)) return new Response('Unavailable',{status:503});
+            if (/Spout Pouches/i.test(payload.question)) return ok({answer:'Spout Pouches use manual pricing.',citation:{title:'Stark packaging and Quick Quote',version:1,source:'stark_commercial'},href:'/quick-quote'});
+            if (/phone conversation here/i.test(payload.question)) return ok({answer:'Use Log call or Schedule meeting in the selected inbound conversation.',citation:{title:'Inbound calls and meetings',version:2,source:'sprint52_workflow'}});
             return ok({answer:'Confirm the proof against the current artwork checklist.', citation:{title:'Artwork checks',version:2,knowledgeId:orgLesson}});
           }
-          if (url === '/api/setu-guru/org-search') return ok({answer:'Existing live workspace response.'});
+          if (url === '/api/setu-guru/org-search') {
+            if (/won leads this week/i.test(payload.question)) return ok({answer:'2 first recorded sales wins.',mode:'lead_count',actionHref:'/reports?biPeriod=this_week'});
+            return ok({answer:'Existing live workspace response.'});
+          }
           if (url.endsWith('/learning/expert') && method === 'POST') return ok({href:`/dashboard?chat=open&conversation_id=${conId}`, caseId, conversationId:conId});
           if (url.endsWith('/learning/expert')) return ok({cases:[{caseId,href:`/setu-guru?chat=open&conversation_id=${conId}`, question:'How should we check the artwork proof?', answer:'Akshay says to compare dye lines to the approved dieline.',status:'answered'}]});
           if (url.endsWith('/learning/voice')) return ok({transcript:'Compare ink references against the approved artwork proof.'});
@@ -102,6 +107,23 @@ async function run() {
       return { page, context, network, errors, requests: () => page.evaluate(() => window.apiCalls) };
     }
 
+    async function checkSalesGuidance(surface) {
+      const page=surface.page;
+      const ask=async(q)=>{await page.getByRole('textbox',{name:'Ask Setu Guru'}).fill(q);await page.getByRole('button',{name:'Send message'}).click();};
+      await ask('Can we add a meeting or phone conversation here?');
+      await expect(page.getByText('Inbound calls and meetings · Version 2')).toBeVisible();
+      await ask('Can I auto-price Spout Pouches?');
+      await expect(page.getByText('Spout Pouches use manual pricing.')).toBeVisible();
+      await expect(page.getByRole('link',{name:'Open Quick Quote'}).last()).toHaveAttribute('href','/quick-quote');
+      await ask('Can I auto-price Courier Bags?');
+      await expect(page.getByText(/I could not verify the current Stark Packmate rule/)).toBeVisible();
+      const before=(await surface.requests()).filter(r=>r.url.endsWith('/query')).length;
+      await ask('Count of Won leads this week');
+      await expect(page.getByText('2 first recorded sales wins.')).toBeVisible();
+      const calls=await surface.requests();
+      assert.equal(calls.filter(r=>r.url.endsWith('/query')).length,before);
+      assert.equal(calls.findLast(r=>r.url.endsWith('/org-search')).payload.mode,undefined);
+    }
     const desktop = await mount({ viewport:{width:1440,height:900} }, 'sales', false);
     const d = desktop.page;
     await expect(d.getByRole('button',{name:'Ask @Akshay'})).toBeVisible();
@@ -112,6 +134,7 @@ async function run() {
     await d.getByRole('button',{name:'Missing detail'}).click();
     await expect(d.getByText('Use Ask @Akshay to report a correction privately.',{exact:false})).toBeVisible();
     assert.equal(await d.evaluate(() => localStorage.getItem('setu-guru-feedback-log')), null);
+    await checkSalesGuidance(desktop);
     await d.getByRole('textbox',{name:'Ask Setu Guru'}).fill('@Akshay Could you explain how to align the pouch artwork?');
     await d.getByRole('button',{name:'Send message'}).click();
     const draft = d.getByRole('textbox',{name:'Your question for Akshay'});
@@ -207,6 +230,8 @@ async function run() {
       await expect(p.getByText('Existing live workspace response.')).toBeVisible();
       assert.equal((await mobile.requests()).filter((r) => r.url.endsWith('/query')).length,1);
       assert.equal((await mobile.requests()).find((r) => r.url.endsWith('/org-search')).payload.mode,undefined);
+      await checkSalesGuidance(mobile);
+      await expect(p.getByRole('link',{name:'Open matching report or records'})).toHaveAttribute('href','/reports?biPeriod=this_week');
       assert.deepEqual(mobile.errors,[]);
       assert.ok(mobile.network.every(url => /^(?:file|blob):/.test(url)));
       await mobile.context.close();

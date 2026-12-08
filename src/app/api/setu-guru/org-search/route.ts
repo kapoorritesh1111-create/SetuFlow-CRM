@@ -9,6 +9,8 @@ import { buildLiveResearchExecutionAnswer, type SetuGuruHsnCatalogReview, type S
 import { buildConversationalWorkflowStatusAnswer } from '@/lib/setu-guru/workflow-status-answer';
 import { buildTrialCoachAnswer, isTrialJourneyQuestion, resolveTrialCoachContext } from '@/lib/setu-guru/trial-coach';
 import { writeTelemetry } from '@/lib/setu-guru/telemetry';
+import { classifyFilteredLeadCount, guruLeadCountAnswer } from '@/lib/setu-guru/lead-count-intent';
+import { loadPackagingFirstWinCount } from '@/lib/reporting/packaging-kpi-source';
 
 type SetuGuruOrgSearchMode = 'catalog_search' | 'buyer_search' | 'supplier_search' | 'lead_search' | 'quote_compliance' | 'workflow_status' | 'pricing_defaults' | 'hsn_enrichment' | 'document_requirements' | 'margin_benchmark' | 'page_help';
 type TableRow = Record<string, unknown>;
@@ -342,6 +344,16 @@ export async function POST(request: Request) {
     const route = asText(body.route);
     const pageText = asText(body.pageText);
     if (!question) return NextResponse.json({ answer: 'Ask a catalog, product, buyer, supplier, lead, quote blocker, workflow, route help, or live research question.', confidence: 'low', rows: [] }, { status: 400 });
+    const countIntent = classifyFilteredLeadCount(question, asText(body.term));
+    if (countIntent) {
+      const workspace = hasSupabaseEnv ? await getWorkspaceAccess() : null;
+      if (!workspace?.user || !workspace.organization || workspace.membership?.is_active !== true
+        || workspace.membership.organization_id !== workspace.organization.id || workspace.membership.user_id !== workspace.user.id) {
+        return NextResponse.json({ answer: 'Sign in with an active workspace membership to check that lead count.', confidence: 'low', rows: [] }, { status: 401 });
+      }
+      const count = countIntent.kind === 'first-wins' ? await loadPackagingFirstWinCount(workspace, countIntent.period) : null;
+      return NextResponse.json(guruLeadCountAnswer(countIntent, count), { headers: { 'Cache-Control': 'private, no-store' } });
+    }
     const mode = normalizeSetuGuruOrgSearchMode(asText(body.mode), question);
     if (mode === 'page_help') return NextResponse.json({ ...buildPageHelpAnswer(question, route), confidence: 'high' });
     if (isResearchRoutingMode(mode, question)) { let entityContext: SetuGuruResearchEntityContext | null = null; let hsnCatalogReview: SetuGuruHsnCatalogReview | null = null; if (hasSupabaseEnv) { const workspace = await getWorkspaceAccess().catch(() => null); if (workspace?.user && workspace.organization) { const db = await createClient() as unknown as SupabaseReader; entityContext = await resolveActiveResearchEntityContext(db, workspace.organization.id, route).catch(() => null); if (mode === 'hsn_enrichment') hsnCatalogReview = await resolveHsnCatalogReview(workspace.organization.id, question, pageText, entityContext).catch(() => null); } } return NextResponse.json(buildResearchRoutingAnswer(question, route, pageText, mode, entityContext, hsnCatalogReview)); }

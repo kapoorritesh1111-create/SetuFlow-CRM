@@ -15,7 +15,7 @@ import { summarizePackagingScorecard, type PackagingScorecardObservation } from 
 import { summarizePackagingMeetings, type PackagingMeetingLink, type PackagingMeetingRow } from './packaging-meetings';
 import { assignedPackagingRestriction, resolvePackagingVisibility, type PackagingAssignedScope, type AssignedPackagingRestriction } from './packaging-record-scope';
 import { buildPackagingTrendBuckets, type PackagingTrendBucket } from './packaging-trends';
-import { packagingCalendarQueueHorizon } from './packaging-dates';
+import { packagingCalendarQueueHorizon, type PackagingDatePreset } from './packaging-dates';
 import { parsePackagingReportRequest, type PackagingReportSearch } from './packaging-request';
 import { applyPackagingFilters, matchesPackagingCommercialCohort, matchesPackagingPipelineCohort, parsePackagingFilters, selectPackagingFilteredEvidenceIds, selectPackagingOutcomeEvidence, supportsPackagingDetailFilters, supportsPackagingKpiFilter, unavailablePackagingFilter, type FilterOption, type FilterableFacts, type FilterableKpiFact, type PackagingFilterOptions, type PackagingFilterRequest, type PackagingFilters } from './packaging-filters';
 import { assertKpiWindow, countPackagingKpis, firstPackagingWinFacts, readPackagingKpiPages, PACKAGING_KPI_KEYS, type PackagingKpiKey, type PackagingKpiFacts, type PackagingKpiWindow, type PackagingWinTransition, type TimedKpiFact } from './packaging-kpis';
@@ -29,10 +29,18 @@ type QualifiedRow = Id & { intake_id: string; qualified_lead_id: string | null; 
 type LinkRow = Id & { qualified_lead_id: string | null };
 type Source = 'leads' | 'quotes' | 'lead_intake_inquiries' | 'lead_intake_staging' | 'lead_stage_history' | 'pipelines' | 'calendar_events' | 'calendar_event_links' | 'organization_members' | 'lead_intake_messages' | 'communications' | 'contracts' | 'quote_lifecycle_events' | 'packaging_service_families' | 'lead_follow_ups' | 'inbound_follow_ups' | 'trade_event_entries' | 'orders';
 type WindowFilter = { column: string; period: PackagingKpiWindow };
-type Scope = { organizationId: string; organizationName: string; allowExports: boolean; canViewTrade: boolean; canViewProduction: boolean; visibility: PackagingAssignedScope; db: Awaited<ReturnType<typeof createClient>> };
+type WorkspaceAccess = Awaited<ReturnType<typeof getWorkspaceAccess>>;
+type FirstWinReadBudget = { remaining: number; signal: AbortSignal };
+type Scope = { organizationId: string; organizationName: string; allowExports: boolean; canViewTrade: boolean; canViewProduction: boolean; visibility: PackagingAssignedScope; db: Awaited<ReturnType<typeof createClient>>; readBudget?: FirstWinReadBudget };
 
-async function authorizedScope(): Promise<Scope | null> {
-  const workspace = await getWorkspaceAccess();
+function boundedRead<Q extends { abortSignal(signal: AbortSignal): Q }>(query: Q, budget?: FirstWinReadBudget): Q {
+  if (!budget) return query;
+  if (budget.signal.aborted || budget.remaining-- <= 0) throw new Error('First-win lookup exceeded its safe query budget.');
+  return query.abortSignal(budget.signal);
+}
+
+async function authorizedScope(options: { workspace: WorkspaceAccess; budget: FirstWinReadBudget } | null = null): Promise<Scope | null> {
+  const workspace = options?.workspace ?? await getWorkspaceAccess();
   const organization = workspace.organization;
   if (!organization || !workspace.user) return null;
   const organizationId = organization.id;
@@ -42,11 +50,13 @@ async function authorizedScope(): Promise<Scope | null> {
     roles: workspace.currentRoles,
     configuredOrganizationIds: (process.env.SETU_PACKAGING_BI_ORGANIZATIONS ?? '').split(',').map(id => id.trim()).filter(Boolean),
   });
-  if (!visibility) return null;
+  if (!visibility || (options && visibility.tier !== 'corporate')) return null;
 
   const db = await createClient();
-  const grantQuery = db.from('org_module_grants').select('module_key,enabled').eq('organization_id', organizationId).in('module_key', ['analytics', 'full_crm', 'orders_compliance', 'trade_show']) as unknown as PromiseLike<{ data: { module_key: string; enabled: boolean }[] | null; error: unknown }>;
-  const exportQuery = db.from('client_entitlement_profiles').select('allow_exports').eq('organization_id', organizationId).maybeSingle() as unknown as PromiseLike<{ data: { allow_exports: boolean } | null; error: unknown }>;
+  const grantQuery = boundedRead(db.from('org_module_grants').select('module_key,enabled').eq('organization_id', organizationId).in('module_key', ['analytics', 'full_crm', 'orders_compliance', 'trade_show']), options?.budget) as unknown as PromiseLike<{ data: { module_key: string; enabled: boolean }[] | null; error: unknown }>;
+  const exportQuery = !options
+    ? db.from('client_entitlement_profiles').select('allow_exports').eq('organization_id', organizationId).maybeSingle() as unknown as PromiseLike<{ data: { allow_exports: boolean } | null; error: unknown }>
+    : { data: null, error: null };
   const [verticals, grant, exports] = await Promise.all([getOrganizationVerticals(organizationId, db), grantQuery, exportQuery]);
   if (!verticals.packagingEnabled || grant.error || !['analytics', 'full_crm'].every(key => grant.data?.some(row => row.module_key === key && row.enabled === true))) return null;
   const authScope: PackagingAssignedScope = visibility;
@@ -67,7 +77,7 @@ async function authorizedScope(): Promise<Scope | null> {
     authScope.leadIds = leads.value.map(row => row.id);
     authScope.intakeIds = intake.value.map(row => row.id);
   }
-  return { db, organizationId, organizationName: organization.name, visibility: authScope,
+  return { db, organizationId, organizationName: organization.name, visibility: authScope, readBudget: options?.budget,
     canViewTrade: visibility.tier === 'corporate' && Boolean(grant.data?.some(row => row.module_key === 'trade_show' && row.enabled === true)),
     canViewProduction: visibility.tier === 'corporate' && Boolean(grant.data?.some(row => row.module_key === 'orders_compliance' && row.enabled === true)),
     allowExports: visibility.tier === 'corporate' && !exports.error && exports.data?.allow_exports === true };
@@ -75,7 +85,7 @@ async function authorizedScope(): Promise<Scope | null> {
 }
 
 async function readRows<T extends Id>(
-  { db, organizationId, visibility }: Scope,
+  { db, organizationId, visibility, readBudget }: Scope,
   table: Source,
   columns: string,
   filters: { window?: WindowFilter; in?: { column: string; ids: string[] }; eq?: { column: string; value: string | boolean }; notNull?: string } = {},
@@ -105,7 +115,7 @@ async function readRows<T extends Id>(
       if (filters.eq) query = query.eq(filters.eq.column, filters.eq.value);
       if (filters.notNull) query = query.not(filters.notNull, 'is', null);
       if (after !== null) query = query.gt('id', after);
-      const { data, error } = await query.order('id', { ascending: true }).limit(size);
+      const { data, error } = await boundedRead(query.order('id', { ascending: true }).limit(size), readBudget);
       if (error || !Array.isArray(data)) throw new Error('Unable to read packaging KPI fact source.');
       return data as T[];
     }));
@@ -120,12 +130,12 @@ function chunks<T>(values: readonly T[], size = 80): T[][] {
   return result;
 }
 
-async function recordedWins(scope: Scope, period: PackagingKpiWindow) {
+async function recordedWins(scope: Scope, period: PackagingKpiWindow, includeInbound = true) {
   const pipelineIds = (await readRows<Id>(scope, 'pipelines', 'id')).map(row => row.id);
   const winStageIds: string[] = [];
   for (const batch of chunks(pipelineIds)) {
-    const { data, error } = await (scope.db as any).from('pipeline_stages').select('id').in('pipeline_id', batch).eq('is_won', true)
-      .order('id', { ascending: true }).limit(501);
+    const { data, error } = await boundedRead((scope.db as any).from('pipeline_stages').select('id').in('pipeline_id', batch).eq('is_won', true)
+      .order('id', { ascending: true }).limit(501), scope.readBudget);
     if (error || !Array.isArray(data) || data.length > 500) throw new Error('Unable to resolve winning stages safely.');
     winStageIds.push(...data.map((row: Id) => row.id));
   }
@@ -141,6 +151,7 @@ async function recordedWins(scope: Scope, period: PackagingKpiWindow) {
   }
   const evidence = selectFirstPackagingWins(scope.organizationId, transitions);
   const all = evidence.map(row => ({ id: row.lead_id, occurredAt: row.changed_at, actorId: row.changed_by, customerRecordId: row.lead_id }));
+  if (!includeInbound) return { all, inbound: null, evidence };
   const periodFloor = period.startUtc === null ? -Infinity : Date.parse(period.startUtc);
   const selectedIds = all.filter(row => Date.parse(row.occurredAt) >= periodFloor).map(row => row.id);
   let inbound: FilterableKpiFact[] | null;
@@ -697,20 +708,57 @@ async function loadPackagingRecordEvidence(scope: Scope, period: PackagingKpiWin
   };
 }
 
-export async function loadPackagingReport(query?: PackagingReportSearch, purpose: 'view' | 'export' = 'view', detail: 'commercial' | 'pipeline' | 'operations' | 'evidence' | 'dashboard' | null = null) {
-  const scope = await authorizedScope();
-  if (!scope || (purpose === 'export' && !scope.allowExports)) return null;
+function packagingReportingConfig(organizationId: string) {
   // Configuration is per organization, never a guess from client input or server locale.
   const configText = process.env.SETU_PACKAGING_BI_REPORTING_CONFIG ?? '';
   let configured: unknown;
   try { configured = JSON.parse(configText); } catch { return null; }
-  if (!configured || typeof configured !== 'object' || !Object.prototype.hasOwnProperty.call(configured, scope.organizationId)) return null;
-  const config = (configured as Record<string, { timeZone?: unknown; fiscalYearStartMonth?: unknown }>)[scope.organizationId];
+  if (!configured || typeof configured !== 'object' || !Object.prototype.hasOwnProperty.call(configured, organizationId)) return null;
+  const config = (configured as Record<string, { timeZone?: unknown; fiscalYearStartMonth?: unknown }>)[organizationId];
   if (!config || typeof config.timeZone !== 'string' || !config.timeZone) return null;
-  const fiscalYearStartMonth = typeof config.fiscalYearStartMonth === 'number' ? config.fiscalYearStartMonth : undefined;
+  return {
+    timeZone: config.timeZone,
+    fiscalYearStartMonth: typeof config.fiscalYearStartMonth === 'number' ? config.fiscalYearStartMonth : undefined,
+  };
+}
+
+/** The same dated first-win fact and permission gate as the report, without its
+ * unrelated datasets. Only complete, bounded reads can produce a count. */
+export async function loadPackagingFirstWinCount(workspace: WorkspaceAccess, preset: PackagingDatePreset) {
+  const organizationId = workspace.organization?.id;
+  const config = organizationId ? packagingReportingConfig(organizationId) : null;
+  if (!config) return null;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<null>(resolve => {
+    timer = setTimeout(() => { controller.abort(); resolve(null); }, 3500);
+  });
+  try {
+    return await Promise.race([expired, available(async () => {
+      const request = parsePackagingReportRequest({ biPeriod: preset, biCompare: 'none' }, config);
+      if (request.error || request.preset !== preset) return null;
+      const scope = await authorizedScope({ workspace, budget: { remaining: 24, signal: controller.signal } });
+      if (!scope || controller.signal.aborted) return null;
+      const { all } = await recordedWins(scope, request.current, false);
+      const value = countPackagingKpis({
+        inquiriesStarted: null, opportunitiesCreated: null, quotesCreated: null,
+        inboundQualified: null, inboundSalesWon: null, salesWon: all,
+      }, request.current).salesWon;
+      return value.status === 'available' ? { count: value.count, reportingTimeZone: config.timeZone } : null;
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function loadPackagingReport(query?: PackagingReportSearch, purpose: 'view' | 'export' = 'view', detail: 'commercial' | 'pipeline' | 'operations' | 'evidence' | 'dashboard' | null = null) {
+  const scope = await authorizedScope();
+  if (!scope || (purpose === 'export' && !scope.allowExports)) return null;
+  const config = packagingReportingConfig(scope.organizationId);
+  if (!config) return null;
   const now = new Date();
   let request: ReturnType<typeof parsePackagingReportRequest>;
-  try { request = parsePackagingReportRequest(query, { timeZone: config.timeZone, fiscalYearStartMonth }, now); }
+  try { request = parsePackagingReportRequest(query, config, now); }
   catch { return null; }
   const requestedFilters = parsePackagingFilters(query);
   const filterOptions = purpose === 'view' || requestedFilters.active ? await loadPackagingFilterOptions(scope) : { employees: null, productFamilies: null, crmStages: null, recentCustomers: null };
