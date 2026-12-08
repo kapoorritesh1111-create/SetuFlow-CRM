@@ -1,3 +1,4 @@
+import { findSprint52WorkflowGuide } from '@/lib/setu-guru/s52-workflow-guide';
 import { NextResponse } from 'next/server';
 import { getGuruLearningAccess, guruRequestOriginOk } from '@/lib/setu-guru/learning-access.server';
 import { canUseLearnedGuruAnswer, guruLearningTopic } from '@/lib/setu-guru/learning-knowledge';
@@ -13,6 +14,8 @@ export async function POST(request: Request) {
   if (question.length<4 || question.length>500 || !canUseLearnedGuruAnswer(question)) return json({});
   const access=await getGuruLearningAccess().catch(()=>null);
   if (!access) return json({});
+  const workflow = findSprint52WorkflowGuide(question);
+  if (workflow) return json(workflow);
   const {data,error}=await (access.service as any).rpc('app_s52_guru_pilot_answer',{
     p_actor:access.userId,p_question:question,p_topic:guruLearningTopic(question),
   });

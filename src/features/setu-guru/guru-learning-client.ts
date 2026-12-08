@@ -3,7 +3,9 @@ import { isSetuGuruOrgSearchQuestion } from '@/lib/setu-guru/guru-response-polic
 import { canUseLearnedGuruAnswer } from '@/lib/setu-guru/learning-knowledge';
 
 export type GuruLearningCapabilities = { enabled: boolean; canTeach: boolean; expertAvailable: boolean; canReviewExpert: boolean };
-export type GuruKnowledgeCitation = { title: string; version: number; knowledgeId: string };
+export type GuruKnowledgeCitation =
+  | { title: string; version: number; knowledgeId: string }
+  | { title: string; version: number; source: 'sprint52_workflow' };
 export type GuruLearningAnswer = { answer: string; citation: GuruKnowledgeCitation };
 export type GuruExpertCase = { caseId: string; href: string; question: string; status: 'asked' | 'answered'; answer?: string };
 
@@ -60,8 +62,11 @@ export function readGuruLearningAnswer(data: unknown): GuruLearningAnswer | null
   const source = dataObject(payload.citation);
   if (typeof payload.answer !== 'string' || !payload.answer.trim()
     || typeof source.title !== 'string' || !source.title.trim()
-    || typeof source.version !== 'number' || !Number.isSafeInteger(source.version) || source.version < 1
-    || typeof source.knowledgeId !== 'string' || !idPattern.test(source.knowledgeId)) return null;
+    || typeof source.version !== 'number' || !Number.isSafeInteger(source.version) || source.version < 1) return null;
+  if (source.source === 'sprint52_workflow') {
+    return { answer: payload.answer, citation: { title: source.title, version: source.version, source: 'sprint52_workflow' } };
+  }
+  if (typeof source.knowledgeId !== 'string' || !idPattern.test(source.knowledgeId)) return null;
   return { answer: payload.answer, citation: { title: source.title, version: source.version, knowledgeId: source.knowledgeId } };
 }
 

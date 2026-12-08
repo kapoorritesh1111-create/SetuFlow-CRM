@@ -11,6 +11,7 @@ import {
   getUserOrganizationId,
   GURU_EXPERT_ENTITY_TYPE,
 } from "@/lib/chat/api-helpers";
+import { offersStarkSupportGroup, resolveStarkSupportRecipients } from "@/lib/chat/stark-support-mention";
 import { sendWebPushToUsers } from "@/lib/notifications/web-push";
 
 export const dynamic = "force-dynamic";
@@ -120,7 +121,7 @@ export async function GET(request: NextRequest) {
 
     const { data: conversation } = await admin
       .from("chat_conversations")
-      .select("id, conversation_type, entity_type")
+      .select("id, conversation_type, entity_type, channel_key, archived_at")
       .eq("id", conversationId)
       .eq("organization_id", organizationId)
       .maybeSingle();
@@ -143,6 +144,7 @@ export async function GET(request: NextRequest) {
       organization_id: organizationId,
       conversation_type: conversation?.entity_type === GURU_EXPERT_ENTITY_TYPE ? "dm" : conversation?.conversation_type ?? null,
       guru_expert: conversation?.entity_type === GURU_EXPERT_ENTITY_TYPE,
+      support_group_available: offersStarkSupportGroup(organizationId, conversation),
       participants: participants ?? [],
       parent_message_id: parentMessageId,
     });
@@ -161,7 +163,7 @@ export async function POST(request: NextRequest) {
     if (!admin) return NextResponse.json({ error: "Service unavailable" }, { status: 500 });
 
     const body = await request.json();
-    const { content, channel, conversation_id, mentions, sender_name, organization_id, parent_message_id } = body;
+    const { content, channel, conversation_id, mentions, mention_support, sender_name, organization_id, parent_message_id } = body;
     const attachments = sanitizeAttachments(body.attachments);
     const trimmedContent = typeof content === "string" ? content.trim() : "";
 
@@ -189,7 +191,7 @@ export async function POST(request: NextRequest) {
 
     const { data: conversation } = await admin
       .from("chat_conversations")
-      .select("id, title, conversation_type, channel_key, entity_type")
+      .select("id, title, conversation_type, channel_key, entity_type, archived_at")
       .eq("id", convId)
       .eq("organization_id", orgId)
       .maybeSingle();
@@ -201,20 +203,45 @@ export async function POST(request: NextRequest) {
     }
 
     const parentId = uuid(parent_message_id ?? null);
+    let parentAuthor: string | null = null;
     if (parentId) {
       const { data: parent } = await admin
         .from("chat_messages")
-        .select("id")
+        .select("id,sender_id")
         .eq("id", parentId)
         .eq("organization_id", orgId)
         .eq("conversation_id", convId)
         .maybeSingle();
       if (!parent) return NextResponse.json({ error: "Parent message not found" }, { status: 404 });
+      parentAuthor = parent.sender_id ?? null;
     }
 
-    const validMentions = !guruExpert && Array.isArray(mentions)
-      ? mentions.filter((id: string) => /^[0-9a-fA-F-]{36}$/.test(id))
-      : [];
+    const requestedMentions = !guruExpert && Array.isArray(mentions)
+      ? new Set(mentions.flatMap((value: unknown) => typeof value === "string" && uuid(value) ? [value.toLowerCase()] : []))
+      : new Set<string>();
+    const isDm = guruExpert || conversation.conversation_type === "dm";
+    const supportGroup = mention_support === true;
+    if (supportGroup && (!offersStarkSupportGroup(orgId, conversation) || !/(^|\s)@support(?=\s|[,.!?;:]|$)/i.test(trimmedContent))) {
+      return NextResponse.json({ error: "Select the @Support group in a Stark Packmate team channel." }, { status: 422 });
+    }
+    if (supportGroup && !(await getUserOrganizationId(admin, user.id, orgId))) {
+      return NextResponse.json({ error: "Active workspace membership is required." }, { status: 403 });
+    }
+    const { data: participantRows, error: participantsError } = isDm || parentAuthor || requestedMentions.size || supportGroup
+      ? await admin.from("chat_participants").select("user_id, muted")
+          .eq("conversation_id", convId).eq("organization_id", orgId).neq("user_id", user.id)
+      : { data: [], error: null };
+    if (participantsError) console.error("Chat notification recipients unavailable:", participantsError.code);
+    const participants = participantsError ? [] : participantRows ?? [];
+    if (supportGroup) {
+      const supportRecipients = await resolveStarkSupportRecipients(admin, orgId, user.id, participants);
+      if (!supportRecipients) {
+        return NextResponse.json({ error: "Both approved Support accounts must have access to this channel. Remove the group mention to send without it." }, { status: 409 });
+      }
+      for (const id of supportRecipients) requestedMentions.add(id);
+    }
+    const validMentions = participants.map((row) => row.user_id)
+      .filter((id: string) => !!id && id !== user.id && requestedMentions.has(id.toLowerCase()));
 
     const displayName = guruExpert ? getDisplayName(user, "Team member") : sender_name ?? getDisplayName(user, "Unknown");
     const { data, error } = await admin
@@ -252,43 +279,34 @@ export async function POST(request: NextRequest) {
       .eq("organization_id", orgId)
       .eq("user_id", user.id);
 
-    const notificationUserIds = new Set<string>(validMentions.filter((id: string) => id !== user.id));
-
-    if (guruExpert || conversation.conversation_type === "dm") {
-      const { data: participantRows } = await admin
-        .from("chat_participants")
-        .select("user_id, muted")
-        .eq("conversation_id", convId)
-        .eq("organization_id", orgId)
-        .neq("user_id", user.id);
-
-      for (const row of participantRows ?? []) {
-        if (!row.muted && row.user_id) notificationUserIds.add(row.user_id);
+    const notificationUserIds = new Set<string>(validMentions);
+    for (const row of participants) {
+      if (row.user_id && row.user_id !== user.id && !row.muted && (isDm || row.user_id === parentAuthor)) {
+        notificationUserIds.add(row.user_id);
       }
     }
 
     if (notificationUserIds.size > 0) {
       const recipientIds = Array.from(notificationUserIds);
-      const notificationBody = guruExpert ? "Open Setu Chat to read the reply." : trimmedContent ? trimmedContent.slice(0, 140) : "Attachment";
+      const notificationBody = guruExpert ? "Open Setu Chat to read the reply." : supportGroup ? "Open Setu Chat to view the Support mention." : trimmedContent ? trimmedContent.slice(0, 140) : "Attachment";
       const notificationLink = guruExpert
         ? `/setu-guru?chat=open&conversation_id=${encodeURIComponent(convId)}`
-        : `/dashboard?chat=open&conversation_id=${encodeURIComponent(convId)}`;
+        : `/dashboard?mode=all&chat=open&conversation_id=${encodeURIComponent(convId)}`;
       const notifs = recipientIds.map((userId) => {
-        const isMention = validMentions.includes(userId);
-        const isDm = guruExpert || conversation.conversation_type === "dm";
         return {
           organization_id: orgId,
           user_id: userId,
           conversation_id: convId,
           message_id: data.id,
-          type: guruExpert ? "reply" : isDm && !isMention ? "dm" : parentId ? "reply" : "mention",
-          title: guruExpert ? "Private Guru reply" : isDm ? `${displayName} sent you a direct message` : `${displayName} mentioned you in ${conversation?.channel_key ? `#${conversation.channel_key}` : "chat"}`,
+          type: isDm || parentId ? "reply" : "mention",
+          title: guruExpert ? "Private Guru reply" : isDm ? `${displayName} sent you a direct message` : parentId ? `${displayName} replied in Chat` : `${displayName} mentioned you in ${conversation?.channel_key ? `#${conversation.channel_key}` : "chat"}`,
           content: notificationBody,
           link: notificationLink,
         };
       });
       try {
-        await admin.from("chat_notifications").insert(notifs);
+        const { error: notificationError } = await admin.from("chat_notifications").insert(notifs);
+        if (notificationError) console.error("Chat notification record failed:", notificationError.code);
         if (!guruExpert) {
           const pushResult = await sendWebPushToUsers(admin, recipientIds, {
             id: data.id,

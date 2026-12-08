@@ -16,3 +16,24 @@ SMC: S52-ENH-030 through S52-ENH-034. This extends the existing Guru and Setu Ch
 - Hosted feature access requires the active Stark workspace and the enabled pilot row. The app is gated to Vercel preview unless explicitly enabled for production; existing production behavior is not switched on by the database migration. Production release requires separate approval.
 - Operational rollback: disable the pilot row. Retain version and private-case history; reverse migrations refuse to delete or weaken protection on in-use pilot data.
 - Verify same-org and cross-org visibility, expert authorization, no automatic publication, explicit recipient confirmation, duplicate protection, typed and recorded reply paths, old Chat, and both desktop and mobile. A single protected preview must also preserve the integrated Sprint 52 quote, Quick Quote, inbound, lead, Owner, Reports and Analytics paths.
+
+## Versioned workflow guide
+
+The Stark pilot distinguishes the built-in Sprint 52 workflow guide from explicitly published Stark knowledge. Guide answers explain how to use the app, not actual customer records, current commercial facts, or permission decisions. Example questions:
+
+- How do I create a lead from an inbound conversation?
+- Where do I see messages after conversion?
+- How do I schedule a meeting?
+- How can I start a Quick Quote?
+- Where can I download a quote PDF with a QR code?
+- When is a lead Won?
+- How do I filter reports by date?
+- How do I teach Guru?
+
+Existing calculators, live data, and secured actions remain authoritative. Private expert replies and edited voice transcripts do not become reusable answers automatically.
+
+### Stark Packmate Chat notifications
+
+In General, Sales, or Orders, type `@Support` and choose **@Support group** to notify the two approved team accounts: Support and Ritesh. For a one-to-one mention, choose the individual instead. This option never adds people to a conversation and does not send a notification to the sender. It is not available in private DMs or Guru expert threads.
+
+Look in the CRM notification bell under **Chat**, or open Chat to see unread conversations and replies. To receive device alerts, open the CRM bell and choose **Enable push** on each device. On an iPhone, first add Setu Flow to the Home Screen and open that icon. SETU Mail push is separate. Private Guru expert replies remain in-app; they do not send device push.

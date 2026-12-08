@@ -6,6 +6,8 @@ const { require: loadTs } = require('tsx/cjs/api');
 const stark = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const [asker, expert, requestId, conv, questionId, caseId] = Array.from({ length: 6 }, (_,i) => id(i+1));
+const supportAccount='a4328a92-6b99-4168-80e1-c4d995d24259';
+const riteshAccount='180afa12-6ff6-4e16-b8d1-04b13e508970';
 const state={ access: { organizationId: stark, userId: asker, expertUserId: expert },
   guruExpert: true, attempts: [], storage: [], pinned: false };
 let expertRoute, expertReply, upload, pin, messages;
@@ -20,20 +22,27 @@ const service = {
   from(table) {
     const filters={}; let mutation;
     const q={
-      select(){return q}, eq(k,v){filters[k]=v;return q}, neq(){return q},
+      select(){return q}, eq(k,v){filters[k]=v;return q}, neq(){return q}, in(k,v){filters[k]=v;return q},
       update(x){mutation=x;return q},
       insert(x){mutation=x;return q},
       async maybeSingle(){
         assert.equal(filters.organization_id,stark);
-        if(table==='chat_conversations'){assert.equal(filters.id,conv);return {data:{ id:conv, conversation_type:state.guruExpert?'entity_thread':'dm', entity_type:state.guruExpert?'guru_expert':null }}}
-        if(table==='chat_messages'){assert.equal(filters.conversation_id,conv);return {data:filters.id===questionId?{pinned_at:state.pinned}:null}}
+        if(table==='chat_conversations'){assert.equal(filters.id,conv);return {data:{ id:conv, conversation_type:state.guruExpert?'entity_thread':(state.conversationType??'dm'), channel_key:state.channelKey??null, entity_type:state.guruExpert?'guru_expert':null }}}
+        if(table==='chat_messages'){assert.equal(filters.conversation_id,conv);return {data:filters.id===questionId?{pinned_at:state.pinned,sender_id:expert}:null}}
         assert.fail('Unexpected single '+table);
       },
       async single(){assert.equal(table,'chat_messages');state.attempts.push(['message',mutation]);return {data:{...mutation,id:questionId}}},
       then(resolve,reject){
         if(table==='chat_messages'){assert.equal(filters.organization_id,stark);assert.equal(filters.conversation_id,conv);state.pinned=mutation.pinned_at;}
-        if(table==='chat_notifications'){state.attempts.push(['chat-notification',mutation]);}
-        if(table==='chat_participants'&&!mutation)return Promise.resolve({data:[{user_id:expert,muted:false}]}).then(resolve,reject);
+        if(table==='chat_notifications'){assert.ok(mutation.every(n=>['mention','reply','system','assignment','approval','escalation'].includes(n.type)));state.attempts.push(['chat-notification',mutation]);}
+        if(table==='chat_participants'&&!mutation)return Promise.resolve({data:state.participantIds?.map(user_id=>({user_id,muted:false}))??[{user_id:expert,muted:state.recipientMuted??false}]}).then(resolve,reject);
+        if(table==='organization_members') {
+          assert.equal(filters.organization_id,stark);
+          assert.equal(filters.is_active,true);
+          assert.equal(filters.is_internal_support,true);
+          assert.deepEqual(filters.user_id,[supportAccount,riteshAccount]);
+          return Promise.resolve({data:(state.supportIds??[]).map(user_id=>({user_id}))}).then(resolve,reject);
+        }
         return Promise.resolve({data:[]}).then(resolve,reject);
       },
     };return q;
@@ -53,14 +62,15 @@ before(()=>{
     };
     if(name==='@/lib/supabase/service-role')return {createServiceRoleClient:()=>service};
     if(name==='@/lib/chat/api-helpers')return {
-      getAuthenticatedChatUser:async()=>({id:asker}),
+      getAuthenticatedChatUser:async()=>({id:state.actor??asker}),
+      getUserOrganizationId:async(_db,_actor,org)=>org===stark&&state.activeSender!==false?stark:null,
       ensureConversationAccess:async(_db,_id,conversation)=>conversation===conv?stark:null,
       getDisplayName:()=>'Test Staff',
       ensureParticipant:async()=>{},
       extractIssueRefs:()=>[],
       GURU_EXPERT_ENTITY_TYPE:'guru_expert',
     };
-    if(name==='@/lib/notifications/web-push')return {sendWebPushToUsers: async()=>{state.attempts.push(['push']);return {sent:1};}};
+    if(name==='@/lib/notifications/web-push')return {sendWebPushToUsers: async(_db,ids,payload,org)=>{state.attempts.push(['push',ids,payload,org]);return {sent:1};}};
     return orig.call(this,name,...args);
   };
   try {
@@ -121,7 +131,7 @@ test('private Guru replies notify only case participants in-app, with no externa
   assert.equal(ordinary.status,201);
   assert.equal(state.attempts.some(a=>a[0]==='push'),true);
   assert.equal(state.attempts.find(a=>a[0]==='chat-notification')[1][0].link,
-    `/dashboard?chat=open&conversation_id=${conv}`);
+    `/dashboard?mode=all&chat=open&conversation_id=${conv}`);
 });
 
 test('normal Chat uploads and pins still work; private Guru stays off public attachments',async()=>{
@@ -157,4 +167,57 @@ test('reviewed voice transcript is sent as a private text DM only on explicit au
   assert.deepEqual(state.attempts,[['app_s52_reply_guru_expert_case',{
     p_organization_id:stark,p_actor:expert,p_case:caseId,p_reply_id:requestId,p_answer:'Reviewed voice transcription.',
   }]]);
+});
+
+test('a channel reply notifies the eligible parent author without tagging; unrelated mentions do not get notified',async()=>{
+  state.guruExpert=false; state.conversationType='channel'; state.attempts.length=0;
+  const reply=()=>messages.POST(post('/api/chat/messages',{content:'Internal test reply',conversation_id:conv,parent_message_id:questionId,mentions:[id(99)]}));
+  try {
+    assert.equal((await reply()).status,201);
+    assert.deepEqual(state.attempts.find(a=>a[0]==='message')[1].mentions,[]);
+    assert.equal(state.attempts.find(a=>a[0]==='message')[1].parent_message_id,questionId);
+    const notices=state.attempts.find(a=>a[0]==='chat-notification')[1];
+    assert.deepEqual(notices.map(n=>[n.user_id,n.type]),[[expert,'reply']]);
+    state.recipientMuted=true;state.attempts.length=0;
+    assert.equal((await reply()).status,201);
+    assert.ok(!state.attempts.some(a=>a[0]==='chat-notification'||a[0]==='push'));
+  } finally {state.conversationType=undefined;state.recipientMuted=false;}
+});
+
+test('explicit Stark @Support picker alerts only the two approved active channel participants',async()=>{
+  const group=(extra={})=>messages.POST(post('/api/chat/messages',{
+    content:'@Support TEST isolated inspection',conversation_id:conv,mention_support:true,...extra,
+  }));
+  Object.assign(state,{guruExpert:false,conversationType:'channel',channelKey:'sales',
+    supportIds:[supportAccount,riteshAccount],participantIds:[id(99),supportAccount,riteshAccount]});
+  try {
+    state.attempts.length=0;
+    const response=await group();
+    assert.equal(response.status,201);
+    assert.deepEqual((await response.json()).message.mentions,[supportAccount,riteshAccount]);
+    assert.deepEqual(state.attempts.find(a=>a[0]==='chat-notification')[1].map(x=>x.user_id),[supportAccount,riteshAccount]);
+    assert.deepEqual(state.attempts.find(a=>a[0]==='push').slice(1).filter((_,i)=>i!==1),[[supportAccount,riteshAccount],stark]);
+    assert.match(state.attempts.find(a=>a[0]==='push')[2].body,/Open Setu Chat/);
+    assert.doesNotMatch(state.attempts.find(a=>a[0]==='push')[2].body,/isolated inspection/);
+    state.attempts.length=0;
+    assert.equal((await group({mention_support:false})).status,201);
+    assert.ok(!state.attempts.some(a=>a[0]==='chat-notification'));
+    state.attempts.length=0; state.participantIds=[supportAccount,id(99)];
+    assert.equal((await group()).status,409);
+    assert.equal(state.attempts.length,0);
+    state.participantIds=[supportAccount,riteshAccount];state.supportIds=[supportAccount];
+    assert.equal((await group()).status,409);
+    state.supportIds=[supportAccount,riteshAccount];state.activeSender=false;
+    assert.equal((await group()).status,403);
+    state.activeSender=true;state.guruExpert=true;
+    assert.equal((await group()).status,422);
+    state.guruExpert=false;state.channelKey='approvals';
+    assert.equal((await group()).status,422);
+    state.channelKey='sales';state.actor=supportAccount;state.participantIds=[riteshAccount,id(99)];
+    assert.equal((await group()).status,201);
+    assert.deepEqual(state.attempts.find(a=>a[0]==='chat-notification')[1].map(x=>x.user_id),[riteshAccount]);
+  } finally {
+    Object.assign(state,{conversationType:undefined,channelKey:undefined,participantIds:undefined,
+      supportIds:undefined,actor:undefined,activeSender:undefined,guruExpert:false});
+  }
 });

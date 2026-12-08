@@ -47,6 +47,8 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
   const [message, setMessage] = useState("");
   const [members, setMembers] = useState<Member[]>([]);
   const [participants, setParticipants] = useState<Participant[]>([]);
+  const [supportGroupFor, setSupportGroupFor] = useState<string | null>(null);
+  const [supportGroupSelected, setSupportGroupSelected] = useState(false);
   const [conversationType, setConversationType] = useState<string | null>(null);
   const [loadedThread, setLoadedThread] = useState<{ id: string; guruExpert: boolean } | null>(null);
   const knownThread = loadedThread?.id === activeConversationId;
@@ -77,6 +79,8 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
   const enrollKey = useMemo(() => (autoEnrollUsers ?? []).join("|"), [autoEnrollUsers]);
 
   const mentionQuery = message.match(/@([^@\s]*)$/)?.[1]?.toLowerCase() ?? "";
+  const displaySupportOption = !guruExpert && activeConversationId === supportGroupFor &&
+    !!supportGroupFor && 'support'.startsWith(mentionQuery);
   const mentionTargets = useMemo(() => members.filter((m) => m.userId !== currentUserId && (!guruExpert || participants.some((participant) => participant.user_id === m.userId)) && (!mentionQuery || m.name.toLowerCase().includes(mentionQuery) || m.initials.toLowerCase().includes(mentionQuery) || (m.email ?? "").toLowerCase().includes(mentionQuery))).slice(0, 8), [members, currentUserId, mentionQuery, guruExpert, participants]);
   const activeTypers = useMemo(() => Object.entries(typingUsers).filter(([id, t]) => id !== currentUserId && Date.now() - t.at < 3000).map(([, t]) => t.name), [typingUsers, currentUserId]);
 
@@ -127,6 +131,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
       if (parentId) params.set("parent_message_id", parentId);
       const res = await fetch(`/api/chat/messages?${params.toString()}`); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Unable to load discussion");
       setMessages(data.messages ?? []); setActiveConversationId(data.conversation_id ?? convId ?? null); setParticipants(data.participants ?? []); setConversationType(data.conversation_type ?? null);
+      setSupportGroupFor(data.support_group_available === true ? data.conversation_id ?? null : null);
       setLoadedThread(data.conversation_id ? { id: data.conversation_id, guruExpert: data.guru_expert === true } : null);
       if (data.conversation_id) { void loadReactions(data.conversation_id); void markRead(data.conversation_id); }
     } catch (err) { setMessages([]); setError(err instanceof Error ? err.message : "Unable to load discussion"); } finally { setLoading(false); }
@@ -151,8 +156,13 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
     return () => { typingRef.current = null; void supabase.removeChannel(msgSub); void supabase.removeChannel(reactionSub); if (typing) void supabase.removeChannel(typing); };
   }, [activeConversationId, threadParent?.id, currentUserId, knownThread, guruExpert]);
 
-  function updateInput(value: string) { setMessage(value); setShowMentions(/@[^@\s]*$/.test(value)); if (typingRef.current && Date.now() - lastTypingRef.current > 900) { lastTypingRef.current = Date.now(); void typingRef.current.send({ type: "broadcast", event: "typing", payload: { user_id: currentUserId, user_name: currentUserName } }); } }
+  function updateInput(value: string) { setMessage(value); if (!/(^|\s)@support(?=\s|[,.!?;:]|$)/i.test(value)) setSupportGroupSelected(false); setShowMentions(/@[^@\s]*$/.test(value)); if (typingRef.current && Date.now() - lastTypingRef.current > 900) { lastTypingRef.current = Date.now(); void typingRef.current.send({ type: "broadcast", event: "typing", payload: { user_id: currentUserId, user_name: currentUserName } }); } }
   function insertMention(m: Member) { setMessage((cur) => cur.replace(/@[^@\s]*$/, `@${m.name} `)); setMentionIds((cur) => Array.from(new Set([...cur, m.userId]))); setShowMentions(false); }
+  function insertSupportMention() {
+    setMessage((current) => current.replace(/@[^@\s]*$/, "@Support "));
+    setSupportGroupSelected(true);
+    setShowMentions(false);
+  }
   function cancelEdit() { setEditingId(null); setEditingContent(""); }
   async function toggleReaction(id: string, emoji: string) { if (id.startsWith("temp-")) return; const already = (reactions[id] ?? []).some((r) => r.user_id === currentUserId && r.emoji === emoji); const local: Reaction = { id: `local-${Date.now()}`, message_id: id, user_id: currentUserId, user_name: currentUserName, emoji, created_at: new Date().toISOString() }; setReactions((cur) => ({ ...cur, [id]: already ? (cur[id] ?? []).filter((r) => !(r.user_id === currentUserId && r.emoji === emoji)) : [...(cur[id] ?? []), local] })); try { const res = await fetch("/api/chat/reactions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message_id: id, emoji, user_name: currentUserName }) }); if (!res.ok) throw new Error("Reaction failed"); } finally { if (activeConversationId) void loadReactions(activeConversationId); } }
   async function saveEdit() { if (!editingId || !editingContent.trim()) return; const id = editingId, content = editingContent.trim(), previous = messages; cancelEdit(); setMessages((cur) => cur.map((m) => m.id === id ? { ...m, content, edited_at: new Date().toISOString() } : m)); try { const res = await fetch("/api/chat/messages", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, content }) }); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Message was not edited"); if (data.message) setMessages((cur) => cur.map((m) => m.id === id ? data.message : m)); } catch (err) { setMessages(previous); setError(err instanceof Error ? err.message : "Message was not edited"); } }
@@ -161,7 +171,7 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
     event.preventDefault(); const content = message.trim(); if ((!content && attachments.length === 0) || !activeConversationId || sending) return;
     const pending = allowUpload ? attachments : [], parentId = replyingTo?.id ?? threadParent?.id ?? null; const optimistic: Message = { id: `temp-${Date.now()}`, content, sender_id: currentUserId, sender_name: currentUserName, created_at: new Date().toISOString(), attachments: pending, parent_message_id: parentId, reply_count: 0 };
     setMessage(""); setAttachments([]); setReplyingTo(null); setSending(true); setShowMentions(false); setMessages((cur) => [...cur, optimistic]);
-    try { const res = await fetch("/api/chat/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId, conversation_id: activeConversationId, content, sender_name: currentUserName, mentions: mentionIds, attachments: pending, parent_message_id: parentId }) }); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Message was not sent"); if (data.message) setMessages((cur) => [...cur.filter((m) => m.id !== optimistic.id && m.id !== data.message.id), data.message].slice(-50)); }
+    try { const res = await fetch("/api/chat/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId, conversation_id: activeConversationId, content, sender_name: currentUserName, mentions: mentionIds, mention_support: supportGroupSelected && activeConversationId === supportGroupFor, attachments: pending, parent_message_id: parentId }) }); const data = await res.json(); if (!res.ok) throw new Error(data.error ?? "Message was not sent"); setSupportGroupSelected(false); if (data.message) setMessages((cur) => [...cur.filter((m) => m.id !== optimistic.id && m.id !== data.message.id), data.message].slice(-50)); }
     catch (err) { setMessages((cur) => cur.filter((m) => m.id !== optimistic.id)); setMessage(content); setAttachments(pending); setError(err instanceof Error ? err.message : "Message was not sent"); }
     finally { setMentionIds([]); setSending(false); }
   }
@@ -283,13 +293,19 @@ export function ChatThread({ entityType, entityId, conversationId, organizationI
         {/* mention popup */}
         {showMentions && (
           <div style={{ position: "absolute", bottom: "100%", left: 12, zIndex: 20, background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14, padding: 6, minWidth: 240, maxHeight: 260, overflowY: "auto", boxShadow: "0 16px 40px rgba(15,39,68,.16)" }}>
+            {displaySupportOption && (
+              <button type="button" aria-label="@Support group" onClick={insertSupportMention}
+                style={{ display: "block", width: "100%", border: "none", background: "#f1f5f9", color: "#0f2744", padding: 8, cursor: "pointer", textAlign: "left" }}>
+                <strong>@Support group</strong><br /><small>Notify Support and Ritesh</small>
+              </button>
+            )}
             {mentionTargets.length ? mentionTargets.map((m) => (
               <button key={m.userId} type="button" onMouseDown={(e) => { e.preventDefault(); insertMention(m); }}
                 style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", border: "none", background: "transparent", padding: 8, cursor: "pointer", textAlign: "left" }}>
                 <span style={{ width: 24, height: 24, borderRadius: 999, background: m.online ? "#279491" : "#64748b", color: "#fff", display: "grid", placeItems: "center", fontSize: 9, fontWeight: 700 }}>{m.initials}</span>
                 <span><strong>{m.name}</strong><br /><small style={{ color: m.online ? "#16a34a" : "#94a3b8" }}>{m.online ? "Online" : "Away"}</small></span>
               </button>
-            )) : <div style={{ padding: 10, color: "#64748b", fontSize: 12 }}>No active members match this mention.</div>}
+            )) : !displaySupportOption && <div style={{ padding: 10, color: "#64748b", fontSize: 12 }}>No active members match this mention.</div>}
           </div>
         )}
 

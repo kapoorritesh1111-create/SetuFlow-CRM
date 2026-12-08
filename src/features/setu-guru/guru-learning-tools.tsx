@@ -22,7 +22,7 @@ type Status = { text: string; error?: boolean };
 export function GuruLearningCitation({ citation }: { citation: GuruKnowledgeCitation }) {
   return (
     <aside aria-label="Guru answer source" className="mt-3 break-words rounded-ctl border border-info-border bg-info-bg px-3 py-2 text-xs text-info-fg">
-      <span className="font-semibold">Approved Stark Packmate knowledge</span>
+      <span className="font-semibold">{'source' in citation ? 'Sprint 52 workflow guide' : 'Approved Stark Packmate knowledge'}</span>
       <p className="mt-0.5">{citation.title} · Version {citation.version}</p>
     </aside>
   );

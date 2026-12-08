@@ -5,3 +5,23 @@
     visibility: hidden;
   }
 }
+
+.touchReply {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 10px;
+  margin-inline-end: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #1f487c;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .touchReply { display: none; }
+}
