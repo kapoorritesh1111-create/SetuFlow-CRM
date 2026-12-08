@@ -20,7 +20,7 @@ const familyId = 'ceb0072e-5bed-4564-9d5c-4c1ca3d9f8a4';
 const fingerprint = '1'.repeat(64);
 const fakeDB = {
   leads:{data:{id:leadId,company_name:'TEST Buyer',contact_name:'TEST Contact',country:'India'}},
-  profiles:{data:{id:actorId,full_name:'TEST Seller',email:'seller@example.invalid',
+  profiles:{data:{id:actorId,full_name:process.env.S52_STARK_TEST_CREATOR || 'TEST Seller',email:process.env.S52_STARK_TEST_CREATOR_EMAIL || 'seller@example.invalid',
     avatar_url:process.env.S52_STARK_TEST_PHOTO ? 'https://supabase.example.invalid/storage/v1/object/public/avatars/'+actorId+'/avatar-123-photo.png' : null}},
   organization_members:{data:{user_id:actorId}},
   organizations:{data:{id:orgId,name:'Stark Packmate',legal_name:'Stark Packmate',default_currency:'INR',logo_storage_path:process.env.S52_STARK_TEST_LOGO ? 'test/stark.png' : null}},
@@ -127,7 +127,8 @@ const client = {
   assert.ok(pdf.startsWith('%PDF-1.4'));
   assert.ok(pdf.includes(pkg.reviewUrl));
   assert.match(pdf,/\/Logo Do/);
-  assert.match(pdf,/\/Creator Do/);
+  if (process.env.S52_STARK_TEST_PHOTO) assert.match(pdf,/\/Creator Do/);
+  else assert.doesNotMatch(pdf,/\/Creator Do/);
   assert.ok(/SUP-160X240-01/.test(pdf),'Stand-up pouch code includes family, dimensions and number');
   assert.ok(/ROL-300X200-02/.test(pdf),'Roll uses its saved dimensions and a different number');
   assert.doesNotMatch(pdf,/\(3923\*|\(Unverified\) Tj|INTERNAL DRAFT/,'No unverified HSN or draft markers on issued quote');
@@ -136,8 +137,8 @@ const client = {
   assert.equal(pdf.includes('(39219099) Tj'),true);
   assert.match(pdf,/Client Order, Delivery & Rejection Policy follows/);
   assert.match(pdf,/Scan or tap to review and approve/);
-  if (process.env.S52_STARK_TEST_PHOTO) assert.doesNotMatch(pdf,/\(Illustration\) Tj/);
-  else assert.match(pdf,/\(Illustration\) Tj/);
+  assert.doesNotMatch(pdf,/\(Illustration\) Tj/);
+  assert.match(pdf,/Printed Packaging for Modern Brands/);
   assert.equal((pdf.match(/\/OnlineQuoteQR Do/g)??[]).length, 1);
   assert.equal(inProcessQuoteReads,0,'Must render from captured lines/version/charges without re-reading mutable quote');
   // A request outside the trusted dispatcher cannot spoof local request identity.

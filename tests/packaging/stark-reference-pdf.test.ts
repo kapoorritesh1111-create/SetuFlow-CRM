@@ -83,24 +83,52 @@ test('missing and partial HSN cells stay blank without changing draft status or 
   assert.match(pdf,/\(TEST-PARTIAL-HSN\)/);
   assert.match(pdf,/\(39232990\)/);
   assert.match(pdf,/Net Total/);
-  assert.doesNotMatch(pdf,/Unverified|\(3923\*?\)|full tariff code not yet confirmed/);
+  assert.doesNotMatch(pdf,/Unverified|Add size|\(3923\*?\)|full tariff code not yet confirmed/);
   assert.doesNotMatch(pdf,/\/OnlineQuoteQR Do/);
 });
 
-test('blue styling keeps the decorative packaging illustration on page one only', () => {
-  const pdf = renderStarkReferencePdf({
-    ...base,
-    internalDraft:true,
-    rows:Array.from({length:45},(_,i)=>({...row,product:'TEST item '+i})),
-  }).toString('latin1');
-  const pageStreams = [...pdf.matchAll(/<< \/Length \d+ >>\nstream\n([\s\S]*?)\nendstream/g)]
-    .map(m=>m[1]).filter(stream=>stream.includes(' Tj ET'));
-  assert.ok(pageStreams.length>=5);
-  const navy='0.094 0.231 0.427 rg';
-  const pouch='0.314 0.475 0.667 rg';
-  assert.ok(pageStreams[0].includes(pouch));
-  assert.equal(pageStreams.slice(1).some(stream=>stream.includes(pouch)),false);
-  assert.ok(pageStreams.every(stream=>stream.includes(navy) || stream.includes('0.925 0.078 0.09 rg')));
-  assert.match(pdf,/\/Logo Do/);
-  assert.match(pdf,/INTERNAL DRAFT - NOT FOR CUSTOMER SHARING/);
+function quotePageStreams(pdf: string) {
+  return [...pdf.matchAll(/<< \/Length \d+ >>\nstream\n([\s\S]*?)\nendstream/g)]
+    .map(m => m[1]).filter(stream => stream.includes(' Tj ET'));
+}
+
+test('the compact artwork fits the header of a short single-page quote', async () => {
+  const reviewUrl = 'https://example.invalid/public/quote-review/TEST-ART-FIT';
+  const onlineQuoteQrImage = parsePdfImage(await QRCode.toBuffer(reviewUrl, { margin: 4, width: 256 }), 'image/png');
+  const pages = quotePageStreams(renderStarkReferencePdf({ ...base, reviewUrl, onlineQuoteQrImage }).toString('latin1'));
+  assert.equal(pages.length, 3, 'one commercial page plus two policy pages');
+  assert.match(pages[0], /Printed Packaging for Modern Brands/);
+  assert.ok(pages[0].indexOf('/Packaging Do') < pages[0].indexOf('Job Details'));
+  assert.ok(pages[0].indexOf('/Packaging Do') < pages[0].indexOf('/OnlineQuoteQR Do'));
+  assert.equal(pages.slice(1).some(p => p.includes('/Packaging Do')), false);
+});
+
+test('the compact header keeps room for long item text without adding a commercial page', () => {
+  const pages = quotePageStreams(renderStarkReferencePdf({
+    ...base, rows:[{...row, details:Array.from({length:18}, (_,i) => 'TEST construction detail '+i)}],
+    totals:base.totals, bankDetails:['TEST bank information','TEST beneficiary','TEST account information'],
+  }).toString('latin1'));
+  assert.equal(pages.length, 3, 'artwork does not create an extra commercial page');
+  assert.match(pages[0], /Printed Packaging for Modern Brands/);
+  assert.equal(pages.filter(page => page.includes('/Packaging Do')).length, 1);
+  assert.match(pages[0], /TEST construction detail 17/);
+});
+
+test('long quotes keep artwork on page one, repeat table headings, and place QR and total after the last whole item', async () => {
+  const reviewUrl = 'https://example.invalid/public/quote-review/TEST-LONG-ART-FIT';
+  const onlineQuoteQrImage = parsePdfImage(await QRCode.toBuffer(reviewUrl, { margin: 4, width: 256 }), 'image/png');
+  const rows = Array.from({length:17}, (_,i) => ({...row, product:'TEST product '+i, size:undefined, details:['TEST final detail '+i]}));
+  const pdf = renderStarkReferencePdf({ ...base, onlineQuoteQrImage, reviewUrl, rows }).toString('latin1');
+  const pages = quotePageStreams(pdf);
+  const itemPages = pages.filter(p => p.includes('Sr No.'));
+  assert.ok(itemPages.length > 1);
+  assert.match(pages[0], /\/Packaging Do/);
+  assert.ok(pages.slice(1).every(p => !p.includes('/Packaging Do')));
+  rows.forEach((r,i) => assert.ok(itemPages.some(p => p.includes('('+r.product+')') && p.includes('(TEST final detail '+i+')'))));
+  const lastItemPage = pages.findIndex(p => p.includes('(TEST product 16)'));
+  const qrPage = pages.findIndex(p => p.includes('/OnlineQuoteQR Do'));
+  assert.ok(qrPage >= lastItemPage);
+  if (qrPage === lastItemPage) assert.ok(pages[qrPage].indexOf('/OnlineQuoteQR Do') > pages[qrPage].indexOf('(TEST product 16)'));
+  assert.ok(pages.some((p,i) => i >= lastItemPage && p.includes('Net Total')));
+  assert.match(pages[0], /Printed Packaging for Modern Brands/);
 });

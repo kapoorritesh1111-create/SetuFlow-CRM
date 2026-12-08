@@ -1,5 +1,6 @@
 import type { PdfImage } from '../pdf/organization-logo';
 import { bundledStarkQuoteLogo } from './stark-brand-assets';
+import { bundledStarkPackagingHero } from './stark-premium-hero';
 import { isFullIndianHsn } from './stark-item-identity';
 import {
   STARK_PACKMATE_POLICY,
@@ -50,19 +51,23 @@ const L = 42;
 const R = 562;
 const BODY = R - L;
 const BOTTOM = 785;
-const INK = '#222c3a';
+const INK = '#16253d';
 const BODY_TEXT = '#394657';
 const MUTED = '#606673';
-const RULE = '#c3d3e8';
-const TAB = '#eef4fc';
+const RULE = '#ced8e6';
+const TAB = '#f1f4f8';
 const BLUE = '#1b416d';
-const NAVY = '#183b6d';
+const NAVY = '#142b4e';
+const ACCENT = '#abc0da';
+const BRAND_GOLD = '#93652b';
+const BRAND_GOLD_RULE = '#cfb27a';
+const BRAND_MOTTO = 'Printed Packaging for Modern Brands';
 const RED = '#ec1417'; // Keep the internal-only warning conspicuous.
-const QUOTE_CARD = '#f0f5fc';
-const PARTY_CARD = '#f9fbff';
+const QUOTE_CARD = '#f4f7fb';
+const PARTY_CARD = '#fafbfd';
 const POLICY_FOOTER = 'Stark Packmate | Client Order, Delivery & Rejection Policy follows.';
 const WHITE = '#ffffff';
-const COLUMN = [42, 85, 282, 374, 435, 473, 512, 562];
+const COLUMN = [42, 85, 276, 367, 422, 459, 516, 562];
 const HEADERS = ['Sr No.', 'Product', 'Item Code', 'HSN/SAC', 'Qty', 'Rate', 'Total'];
 
 // Adobe Helvetica and Helvetica-Bold advance widths in WinAnsi byte order,
@@ -101,7 +106,7 @@ const BOLD_WIDTHS = [
 ];
 const CP1252 = new Map(Array.from('€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ').map((ch, i) => [ch, 128 + i]));
 
-type ImageName = 'Logo' | 'Creator' | 'OnlineQuoteQR';
+type ImageName = 'Logo' | 'Creator' | 'OnlineQuoteQR' | 'Packaging';
 type Alignment = 'left' | 'center' | 'right';
 type Style = { size: number; bold?: boolean; color?: string };
 type StyledLine = Style & { text: string };
@@ -193,26 +198,26 @@ class Canvas {
     this.ops.push(`q ${fill ? rgb(fill) + ' rg ' : ''}${border ? rgb(border) + ' RG 0.65 w ' : ''}${path} ${fill && border ? 'B' : fill ? 'f' : 'S'} Q`);
   }
 
-  // Generic packaging silhouettes, drawn directly in PDF coordinates with no
-  // sample image, label, or product data. Decorative and first-page-only.
-  pouchIllustration(x: number, y: number) {
-    this.roundedRect(x, y, 109, 31, 5, QUOTE_CARD);
-    this.rule(x + 7, y + 27, x + 102, y + 27, RULE);
-    const pouch = (offset: number, top: number, w: number, h: number, fill: string, border: string) => {
-      const left = x + offset, right = left + w, t = y + top, b = t + h;
-      const p = (a: number, b: number) => `${n(a)} ${n(H - b)}`;
-      const edge = [
-        `${p(left, t)} m ${p(right, t)} l ${p(right - 2.5, b)} l`,
-        `${p(right - w * 0.3, b + 3)} ${p(left + w * 0.3, b + 3)} ${p(left + 2.5, b)} c h`,
-      ].join(' ');
-      this.ops.push(`q ${rgb(fill)} rg ${rgb(border)} RG 0.65 w ${edge} B Q`);
-      this.rule(left + 1.1, t + 3, right - 1.1, t + 3, border);
-      this.rule(left + w * 0.29, t + h * 0.56, right - w * 0.29, t + h * 0.56, WHITE);
-      this.rule(left + w * 0.37, t + h * 0.69, right - w * 0.37, t + h * 0.69, TAB);
-    };
-    pouch(12, 11, 23, 13, '#95afce', '#5f83ad');
-    pouch(39, 4, 30, 21, '#5079aa', '#315687');
-    pouch(74, 13, 22, 11, '#adc1da', '#6f91b8');
+  private circlePath(cx: number, cy: number, r: number) {
+    const k = r * 0.55228475;
+    const p = (x: number, y: number) => `${n(x)} ${n(H-y)}`;
+    return `${p(cx+r,cy)} m ${p(cx+r,cy-k)} ${p(cx+k,cy-r)} ${p(cx,cy-r)} c ${p(cx-k,cy-r)} ${p(cx-r,cy-k)} ${p(cx-r,cy)} c ${p(cx-r,cy+k)} ${p(cx-k,cy+r)} ${p(cx,cy+r)} c ${p(cx+k,cy+r)} ${p(cx+r,cy+k)} ${p(cx+r,cy)} c h`;
+  }
+
+  creatorAvatar(x: number, y: number, size: number, photo?: PdfImage, initials?: string) {
+    const cx = x + size / 2, cy = y + size / 2, radius = size / 2;
+    const path = this.circlePath(cx, cy, radius);
+    if (photo) {
+      // Cover-crop any portrait or landscape profile photo inside the avatar.
+      const scale = Math.max(size / photo.width, size / photo.height);
+      const w = photo.width * scale, h = photo.height * scale;
+      this.images.add('Creator');
+      this.ops.push(`q ${path} W n ${n(w)} 0 0 ${n(h)} ${n(cx-w/2)} ${n(H-cy-h/2)} cm /Creator Do Q`);
+    } else if (initials) {
+      this.ops.push(`q ${rgb(NAVY)} rg ${path} f Q`);
+      print(this, cx, cy + 3.3, initials, S(10, true, WHITE), 'center');
+    }
+    this.ops.push(`q ${rgb(ACCENT)} RG 0.7 w ${path} S Q`);
   }
 
   rule(x: number, y: number, x2: number, y2: number, stroke = RULE) {
@@ -326,25 +331,26 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   const images: Partial<Record<ImageName, PdfImage>> = {};
   const logoAsset = data.logoImage ?? bundledStarkQuoteLogo();
   if (logoAsset) images.Logo = logoAsset;
-  if (data.creatorImage) images.Creator = data.creatorImage;
+  if (data.creatorImage && !data.creatorAvatarIsIllustration) images.Creator = data.creatorImage;
   const approvalUrl = reviewHref(data.reviewUrl);
   if (approvalUrl && data.onlineQuoteQrImage) images.OnlineQuoteQR = data.onlineQuoteQrImage;
 
   function addPage(quote = true) {
     page = new Canvas();
     pages.push(page);
-    page.roundedRect(23, 16, W - 46, H - 31, 8, undefined, RULE);
+    page.rect(24, 16, W - 48, H - 31, undefined, RULE);
     if (quote && data.internalDraft) {
       page.rect(0, 0, W, 12, RED);
       print(page, W/2, 9, 'INTERNAL DRAFT - NOT FOR CUSTOMER SHARING', S(7, true, WHITE), 'center');
     } else {
-      page.roundedRect(L, 8.2, BODY, 3.5, 1.5, NAVY);
+      page.rect(L, 9.2, BODY, 2, NAVY);
     }
   }
 
   function title(y: number) {
-    page.roundedRect(L, y, 166, 20, 4, NAVY);
-    print(page, L + 10, y + 15.3, 'Quotation', S(15.5, true, WHITE));
+    print(page, L, y + 20.4, 'Quotation', S(25, true, NAVY));
+    page.rect(L, y + 27, 69, 1.1, BRAND_GOLD_RULE);
+    print(page, L, y + 40, BRAND_MOTTO, S(9, false, BRAND_GOLD));
   }
 
   function logo(top: number, w: number, h: number) {
@@ -358,7 +364,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
 
   const metadataLines = (value: string) => wrap(value, 183, S(8.35, true));
   const continuationTitleTop = Math.max(68, 36 + (metadataLines(data.quoteNo).length + metadataLines(data.quoteDate).length) * 14.6);
-  const continuationBodyTop = Math.max(106, continuationTitleTop + 38);
+  const continuationBodyTop = Math.max(106, continuationTitleTop + 51);
   if (continuationBodyTop + 45.8 + 60 > BOTTOM) throw new Error('Quotation identifiers exceed the A4 header capacity.');
 
   function meta(top: number, label: string, value: string) {
@@ -401,20 +407,15 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
 
   const createX = 404;
   const seller = linesFrom(data.seller, 289);
-  const creator = [ { ...S(8.9, true), text: 'Created By:' }, ...linesFrom(data.creator, R - createX, S(8.5, false, MUTED)) ];
+  const creator = [ { ...S(8.2, true, MUTED), text: 'Created By:' },
+    ...linesFrom(data.creator, R - createX, S(11.1, true, NAVY), S(8.5, false, MUTED)) ];
   y = Math.max(101, metaTop + 12);
   if (y + 40 > BOTTOM) throw new Error('Quotation dates exceed the A4 header capacity.');
-  if (images.Creator && data.creator.some((value) => clean(value))) {
-    page.image('Creator', images.Creator, 352, y - 11, 43, 43, true);
-    if (data.creatorAvatarIsIllustration) {
-      const initials = clean(data.creator[0]).match(/\p{L}[\p{L}\p{M}]*/gu)?.slice(0, 2)
-        .map((word) => Array.from(word)[0].toUpperCase()).join('');
-      if (initials) {
-        page.rect(380, y + 19, 16, 11, WHITE, RULE);
-        print(page, 388, y + 27, initials, S(5.9, true, BLUE), 'center');
-      }
-      print(page, 373.5, y + 42, 'Illustration', S(5.6, false, MUTED), 'center');
-    }
+  const creatorName = clean(data.creator[0]);
+  if (creatorName) {
+    const initials = creatorName.match(/\p{L}[\p{L}\p{M}]*/gu)?.slice(0, 2)
+      .map((word) => Array.from(word)[0].toUpperCase()).join('');
+    page.creatorAvatar(356, y - 9, 37, images.Creator, initials);
   }
   const sellerCount = Math.max(seller.length, data.creator.some((value) => clean(value)) ? creator.length : 0);
   for (let i = 0; i < sellerCount; i++) {
@@ -423,11 +424,25 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     if (data.creator.some((value) => clean(value)) && creator[i]) page.text(createX, y + 1, creator[i]);
     y += 12.5;
   }
-  y = Math.max(195.5, y + 16);
-  if (y + 54 > BOTTOM) continuation('details');
+  y = Math.max(157, y + 12);
+  if (y + 61 > BOTTOM) continuation('details');
+  // Option C: fit the approved artwork inside the first quotation title
+  // band. Do not change the body start, paginate for artwork, or repeat it.
+  if (page === pages[0]) {
+    const art = bundledStarkPackagingHero();
+    if (art) {
+      const top = y - 10;
+      const height = 56;
+      const artHeight = height - 2;
+      const artWidth = artHeight * art.width / art.height;
+      images.Packaging = art;
+      page.roundedRect(L - 7, top, BODY + 7, height, 5, '#faf6ef', BRAND_GOLD_RULE);
+      page.image('Packaging', art, R - artWidth - 3, top + 1, artWidth, artHeight);
+      page.rule(R - artWidth - 5, top + 5, R - artWidth - 5, top + height - 5, BRAND_GOLD_RULE);
+    }
+  }
   title(y);
-  if (page === pages[0]) page.pouchIllustration(R - 109, y - 2);
-  y += 36.5;
+  y += 53;
 
   const partyX = [L, 221, 400];
   const partyNames = ['Billed to:', 'Shipped to:', 'Shipping Details:'];
@@ -440,7 +455,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     const cardHeight = 30 + Math.max(0, Math.min(remaining, availableRows) - 1) * 11.75 + 9;
     for (let i = 0; i < 3; i++) {
       const right = i < 2 ? partyX[i + 1] - 10 : R + 4;
-      page.roundedRect(partyX[i] - 5, y - 4, right - partyX[i] + 5, cardHeight, 6, PARTY_CARD, RULE);
+      page.rect(partyX[i] - 5, y - 4, right - partyX[i] + 5, cardHeight, PARTY_CARD, RULE);
       tab(page, partyX[i], y, partyNames[i]);
     }
     y += 30;
@@ -451,7 +466,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     parties.forEach((party, j) => { if (party[i]) page.text(partyX[j], y, party[i]); });
     y += 11.75;
   }
-  y = Math.max(pages.length === 1 ? 362 : 0, y + 22);
+  y += 18;
   if (y + 78 > BOTTOM) continuation('items');
   else jobHeading('Job Details:');
 
@@ -478,7 +493,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     const cells = [
       wrap(String(i + 1), cellWidth(0), S(8.4, false, BODY_TEXT)),
       [...wrap(product, cellWidth(1), S(8.65, true)), ...row.details.flatMap((line) => wrap(line, cellWidth(1), S(7.1, false, MUTED)))],
-      shortNumber(row.itemCode || 'Add size', cellWidth(2)),
+      shortNumber(row.itemCode ?? '', COLUMN[3] - COLUMN[2] - 7),
       isFullIndianHsn(row.hsn) ? wrap(clean(row.hsn), cellWidth(3), S(8.35, false, BODY_TEXT)) : [],
       ...[row.quantity, row.rate, row.total].map((value, index) => shortNumber(value, cellWidth(index + 4))),
     ];
@@ -508,7 +523,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   y += 9;
   const financeX = 350;
   const footerText = clean(data.footer) || POLICY_FOOTER;
-  const footerLines = wrap(footerText, BODY - 24, S(8, true, WHITE));
+  const footerLines = wrap(footerText, BODY - 24, S(8, true, NAVY));
   const footerHeight = Math.max(32, footerLines.length * 11 + 16);
   const overviewHeight = images.OnlineQuoteQR ? 88 : 0;
   const bankX = images.OnlineQuoteQR ? L + 95 : L + 4;
@@ -517,10 +532,11 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     ? [{ ...S(9, true), text: 'Bank Details' }, ...linesFrom(data.bankDetails, financeX - bankX - 12, S(8.35, false, MUTED))]
     : [];
   const totalLayouts = data.totals.map(({ label, value, emphasis }) => {
-    const style = S(8.6, emphasis, emphasis ? WHITE : BODY_TEXT);
+    const style = S(emphasis ? 9.7 : 8.6, emphasis, emphasis ? WHITE : BODY_TEXT);
+    const lineHeight = emphasis ? 14 : 11.1;
     const left = wrap(label, 123, style);
     const right = wrap(value, R - financeX - 146, style);
-    return { left, right, emphasis, height: Math.max(1, left.length, right.length) * 11.1 + 6.2 };
+    return { left, right, emphasis, lineHeight, height: Math.max(1, left.length, right.length) * lineHeight + 6.2 };
   });
   const financeHeight = Math.max(72, overviewHeight, bankOffset + bankLines.length * 11.45 + 9, totalLayouts.reduce((sum, row) => sum + row.height, 6));
   const amountText = clean(data.amountInWords);
@@ -558,10 +574,10 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
       while (totalLineOffset < lines && totalY + 5 <= BOTTOM) {
         const a = row.left[totalLineOffset];
         const b = row.right[totalLineOffset++];
-        if (row.emphasis) page.rect(financeX + 4, totalY - 8.65, R - financeX - 4, 11.1, NAVY);
+        if (row.emphasis) page.rect(financeX + 4, totalY - 9.5, R - financeX - 4, row.lineHeight, NAVY);
         if (a) page.text(financeX + 11, totalY, a);
         if (b) page.text(R - 6, totalY, b, 'right');
-        totalY += 11.1;
+        totalY += row.lineHeight;
       }
       if (totalLineOffset < lines) break;
       totalLineOffset = 0;
@@ -593,16 +609,17 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   labeledParagraph('NOTE:', noteText, true);
 
   if (footerHeight <= 485) {
-    y = Math.max(y + 10, pages.length === 1 ? 649 : y + 10);
+    y += 10;
     if (y + footerHeight + 25 > BOTTOM) continuation('summary');
-    page.roundedRect(L, y + 4, BODY, footerHeight - 8, 4, NAVY);
+    page.rect(L, y + 4, BODY, footerHeight - 8, QUOTE_CARD);
+    page.rect(L, y + 4, BODY, 1.1, ACCENT);
     const firstBaseline = y + (footerHeight - footerLines.length * 11) / 2 + 8.5;
     footerLines.forEach((line, i) => page.text(L + 12, firstBaseline + i * 11, line));
     y += footerHeight + 9;
   } else {
     for (const line of footerLines) {
       if (y + 25 > BOTTOM) continuation('summary');
-      page.rect(L, y, BODY, 12, NAVY);
+      page.rect(L, y, BODY, 12, QUOTE_CARD);
       page.text(L + 12, y + 9.5, line);
       y += 12;
     }
@@ -610,7 +627,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   }
 
   if (y + 14 > BOTTOM) continuation('summary');
-  print(page, R, Math.max(pages.length === 1 ? 737 : 0, y + 11), 'This is a computer-generated quotation.', S(7.55, true, BODY_TEXT), 'right');
+  print(page, R, y + 11, 'This is a computer-generated quotation.', S(7.55, true, BODY_TEXT), 'right');
 
   // Policy is assembled from the approved module, without copying reference
   // business terms. Two continuous editorial columns and an approval-only
