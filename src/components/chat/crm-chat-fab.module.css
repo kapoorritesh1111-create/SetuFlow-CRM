@@ -1,0 +1,7 @@
+/* The customer conversation has its own composer. Leave staff chat on the
+   inbox and everywhere else, without covering the mobile reply controls. */
+@media (max-width: 767px) {
+  body:has([data-inbound-pane="chat"]) .launcher {
+    visibility: hidden;
+  }
+}

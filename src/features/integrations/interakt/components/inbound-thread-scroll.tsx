@@ -10,7 +10,7 @@ export function InboundThreadScroll({ conversationKey, messageCount, children }:
   }, [conversationKey, messageCount]);
 
   return <div ref={viewport} tabIndex={0} role="region" aria-label="Conversation messages"
-    className="max-h-[min(49dvh,31rem)] min-h-48 space-y-2 overflow-y-auto rounded-card border border-line bg-surface-2 p-3">
+    className="max-h-[21dvh] min-h-24 md:max-h-[min(40dvh,25rem)] space-y-2 overflow-y-auto rounded-card border border-line bg-surface-2 p-3">
     {children}
   </div>;
 }
