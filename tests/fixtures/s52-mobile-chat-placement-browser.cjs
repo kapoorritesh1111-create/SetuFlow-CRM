@@ -68,6 +68,8 @@ const http = require('node:http');
       await page.evaluate(()=>scrollTo(0,300));
       await expect(launcher).not.toHaveAttribute('data-chat-tucked','true');
       await launcher.click(); await expect(page.getByRole('button',{name:'unread',exact:true})).toBeVisible();
+      await page.getByRole('button',{name:'Close chat',exact:true}).click();
+      await expect(launcher).toBeFocused();
       await page.goto(base+'/mobile?chat=open');
       await expect(page.getByRole('button',{name:'unread',exact:true})).toBeVisible();
       await page.goto(base+'/mobile?chat=open&conversation_id=approved-thread');

@@ -45,6 +45,19 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
   const [mobileShowList, setMobileShowList] = useState(true);
   const [deepLinkedConversationId, setDeepLinkedConversationId] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const closeChat = useCallback(() => {
+    setOpen(false); setView("chat"); setExpanded(false); setMobileShowList(true);
+    requestAnimationFrame(() => launcherRef.current?.focus({ preventScroll: true }));
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) closeChat(); };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, closeChat]);
+
 
   const unreadCounts: Record<string, number> = {};
   convs.forEach((c) => { if (c.channel_key && (c.unread_count ?? 0) > 0) unreadCounts[c.channel_key] = c.unread_count!; });
@@ -218,19 +231,19 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
   const showSidebar = isMobile ? mobileShowList : expanded;
 
   return <>
-    {!open && <button type="button" className={styles.launcher}
+    {!open && <button ref={launcherRef} type="button" className={styles.launcher}
       aria-label={totalUnread > 0 ? `Chat, ${totalUnread} unread` : "Chat"} data-chat-tucked={tucked || undefined}
       onClick={() => { setOpen(true); setMobileShowList(true); setTucked(false); }}>
       <svg className={styles.launcherIcon} viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path strokeLinejoin="round" d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.9 8.9 0 0 1-3.4-.7L4 21l1.6-4.8A8.5 8.5 0 1 1 21 11.5Z"/></svg>
       <span className={styles.launcherText}>Chat</span>
       {totalUnread > 0 && <span className={styles.unreadBadge} aria-hidden="true">{totalUnread > 99 ? "99+" : totalUnread}</span>}
     </button>}
-    {open && <div onClick={() => { setOpen(false); setView("chat"); setExpanded(false); setMobileShowList(true); }} style={{ position: "fixed", inset: 0, zIndex: 9989 }} />}
-    {open && <div ref={panelRef} className="crm-chat-panel" style={isMobile ? { position: "fixed", top: "env(safe-area-inset-top, 0px)", right: 0, bottom: 0, left: 0, width: "100%", height: "auto", maxWidth: "100%", maxHeight: "none", borderRadius: 0, overflow: "hidden", background: "#fff", zIndex: 9990, display: "flex", flexDirection: "column" } : { position: "fixed", bottom: 16, left: 56, width: expanded ? "min(900px,calc(100vw - 72px))" : "min(420px,calc(100vw - 72px))", height: expanded ? "calc(100vh - 32px)" : "min(580px,calc(100vh - 100px))", maxWidth: "calc(100vw - 72px)", maxHeight: "calc(100vh - 32px)", borderRadius: expanded ? 12 : 20, overflow: "hidden", background: "#fff", border: "1px solid #dbe7ea", boxShadow: "0 20px 60px rgba(15,39,68,.2)", zIndex: 9990, display: "flex", transition: "width 200ms ease, height 200ms ease" }}>
+    {open && <div onClick={closeChat} style={{ position: "fixed", inset: 0, zIndex: 9989 }} />}
+    {open && <div ref={panelRef} className="crm-chat-panel" role="dialog" aria-label="Chat conversations" style={isMobile ? { position: "fixed", top: "env(safe-area-inset-top, 0px)", right: 0, bottom: 0, left: 0, width: "100%", height: "auto", maxWidth: "100%", maxHeight: "none", borderRadius: 0, overflow: "hidden", background: "#fff", zIndex: 9990, display: "flex", flexDirection: "column" } : { position: "fixed", bottom: 16, left: 56, width: expanded ? "min(900px,calc(100vw - 72px))" : "min(420px,calc(100vw - 72px))", height: expanded ? "calc(100vh - 32px)" : "min(580px,calc(100vh - 100px))", maxWidth: "calc(100vw - 72px)", maxHeight: "calc(100vh - 32px)", borderRadius: expanded ? 12 : 20, overflow: "hidden", background: "#fff", border: "1px solid #dbe7ea", boxShadow: "0 20px 60px rgba(15,39,68,.2)", zIndex: 9990, display: "flex", transition: "width 200ms ease, height 200ms ease" }}>
 
       {/* SIDEBAR (expanded mode — all views including DM — or the mobile list pane) */}
       {showSidebar && <div style={{ width: isMobile ? "100%" : 220, minHeight: 0, borderRight: isMobile ? "none" : "1px solid #e2e8f0", display: "flex", flexDirection: "column", flexShrink: 0 }}>
-        <div style={{ padding: "10px 12px", background: "#0f2744", color: "#fff", display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={{ fontWeight: 700, fontSize: 14 }}>Chat</span><button type="button" onClick={() => { setView("dm-picker"); if (isMobile) setMobileShowList(false); }} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>+ DM</button></div>
+        <div style={{ padding: "10px 12px", background: "#0f2744", color: "#fff", display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={{ fontWeight: 700, fontSize: 14 }}>Chat</span><button type="button" onClick={() => { setView("dm-picker"); if (isMobile) setMobileShowList(false); }} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>+ DM</button>{isMobile && <button type="button" aria-label="Close chat" className={styles.mobileClose} onClick={closeChat}>×</button>}</div>
         <div style={{ display: "flex", gap: 2, padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>{(["all","unread","channels","dms"] as Filter[]).map((f) => <button key={f} type="button" onClick={() => setFilter(f)} style={{ flex: 1, border: "none", borderRadius: 6, padding: "5px 4px", fontSize: 10, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", textAlign: "center", background: filter === f ? "#e1f5ee" : "transparent", color: filter === f ? "#085041" : "#94a3b8", textTransform: "capitalize" }}>{f}</button>)}</div>
         <div style={{ flex: 1, overflowY: "auto" }}>
           {filter !== "dms" && favChannels.length > 0 && <><div style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", padding: "8px 12px 4px", textTransform: "uppercase", letterSpacing: ".04em" }}>⭐ Favorites</div>{favChannels.map((k) => channelRow(k, true))}</>}
@@ -251,7 +264,7 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
           </div>
           <div style={{ display: "flex", gap: 4 }}>
             {!isMobile && <button type="button" onClick={() => setExpanded(!expanded)} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 13 }}>{expanded ? "↙" : "↗"}</button>}
-            <button type="button" aria-label="Close chat" onClick={() => { setOpen(false); setView("chat"); setExpanded(false); setMobileShowList(true); }} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: isMobile ? 0 : "4px 8px", width: isMobile ? 44 : undefined, height: isMobile ? 44 : undefined, cursor: "pointer", fontSize: 13 }}>✕</button>
+            <button type="button" aria-label="Close chat" onClick={closeChat} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: isMobile ? 0 : "4px 8px", width: isMobile ? 44 : undefined, height: isMobile ? 44 : undefined, cursor: "pointer", fontSize: 13 }}>✕</button>
           </div>
         </div>
 

@@ -83,3 +83,5 @@
     bottom: calc(158px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+.mobileClose { min-width: 44px; min-height: 44px; border: 0; border-radius: 8px; background: rgba(255,255,255,.13); color: #fff; font: inherit; font-size: 20px; }
