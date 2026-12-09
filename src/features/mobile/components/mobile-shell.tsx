@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
+import type { WorkspaceModuleSnapshot } from '@/lib/modules/module-grants';
 import { BrandedMobileTopBar } from './mobile-navigation';
 import { MobileBottomTabs } from './mobile-bottom-tabs';
 import { MobilePermissionsProvider, useMobilePermissions } from './mobile-permissions';
@@ -41,17 +42,19 @@ export function MobileShell({
   signedIn,
   canonical = false,
   organizationId,
+  initialPermissions,
 }: {
   children: ReactNode;
   signedIn?: MobileSignedInIdentity;
   canonical?: boolean;
   organizationId: string;
+  initialPermissions?: WorkspaceModuleSnapshot | null;
 }) {
   const pathname = usePathname();
   const createBar = createBarConfig(pathname);
 
   return (
-    <MobilePermissionsProvider key={organizationId} organizationId={organizationId}>
+    <MobilePermissionsProvider key={`${organizationId}:${signedIn?.userId ?? ""}`} organizationId={organizationId} userId={signedIn?.userId} initialPermissions={initialPermissions}>
     <div
       className="sfm-app min-h-screen min-w-0 overflow-x-clip bg-surface-2 text-slate-950 dark:bg-slate-950 dark:text-white"
       data-feature-flag="feature/mobile_app_v1"
@@ -79,10 +82,12 @@ export function MobileShell({
 }
 
 function MobileWorkspaceConnectivity() {
-  const { error, loaded, refresh } = useMobilePermissions();
+  const { error, loaded, refresh, accessChanged } = useMobilePermissions();
   if (!loaded || !error) return null;
   return <div role="alert" className="mx-auto max-w-[460px] border-b border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-    <strong>Workspace connection interrupted.</strong> Actions already shown remain subject to server permissions.
-    <button type="button" onClick={refresh} className="ml-2 font-bold underline">Retry</button>
+    {accessChanged ? <><strong>Workspace access has changed.</strong><a href="/mobile" className="ml-2 font-bold underline">Reload workspace</a></> : <>
+      <strong>Workspace connection interrupted.</strong> Actions already shown remain subject to server permissions.
+      <button type="button" onClick={refresh} className="ml-2 font-bold underline">Retry</button>
+    </>}
   </div>;
 }

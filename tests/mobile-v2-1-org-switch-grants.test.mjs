@@ -8,9 +8,10 @@ const tabs = readFileSync('src/features/mobile/components/mobile-bottom-tabs.tsx
 const topBar = readFileSync('src/features/mobile/components/mobile-navigation.tsx', 'utf8');
 const home = readFileSync('src/app/(mobile)/mobile/page.tsx', 'utf8');
 const grantsApi = readFileSync('src/app/api/modules/grants/route.ts', 'utf8');
+const snapshot = readFileSync('src/lib/modules/workspace-module-snapshot.server.ts', 'utf8');
 
 test('mobile shell owns one organization-keyed permissions provider', () => {
-  assert.match(shell, /<MobilePermissionsProvider key=\{organizationId\} organizationId=\{organizationId\}>/);
+  assert.match(shell, /<MobilePermissionsProvider key=\{`\$\{organizationId\}.*signedIn\?\.userId/);
   assert.match(shell, /organizationId: string/);
   assert.match(shell, /<MobileBottomTabs canonical=\{canonical\}/);
   assert.match(shell, /<BrandedMobileTopBar signedIn=\{signedIn\}/);
@@ -26,10 +27,11 @@ test('mobile navigation, top bar and home use the same permission state', () => 
 });
 
 test('entitlements match server resolved organization, with abortable requests', () => {
-  assert.match(grantsApi, /organizationId: workspace\.organization\.id/);
+  assert.match(grantsApi, /readWorkspaceModuleSnapshot\(workspace, 5000\)/);
+  assert.match(snapshot, /organizationId = workspace\.organization\.id/);
   assert.match(provider, /payload\.organizationId !== organizationId/);
   assert.match(provider, /controller\.abort\(\)/);
-  assert.match(shell, /key=\{organizationId\}/);
+  assert.match(shell, /organizationId=\{organizationId\} userId=\{signedIn\?\.userId\}/);
 });
 
 test('temporary mobile offline failures retain last verified grants without unlicensed escalation', () => {

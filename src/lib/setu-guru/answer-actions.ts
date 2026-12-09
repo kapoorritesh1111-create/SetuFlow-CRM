@@ -2,6 +2,8 @@ const destinations = {
   quickQuote: { href: '/quick-quote', label: 'Open Quick Quote' },
   inbound: { href: '/leads/inbound', label: 'Open Inbound' },
   leads: { href: '/leads', label: 'Open CRM Leads' },
+  newLead: { href: '/leads?quickLead=1', label: 'Open Quick Add Lead' },
+  meetings: { href: '/leads/meetings', label: 'Open Meetings' },
   quotes: { href: '/quotes', label: 'Open Quotes' },
   approvals: { href: '/approval-send', label: 'Open Approval & Send' },
   orders: { href: '/orders', label: 'Open Orders' },

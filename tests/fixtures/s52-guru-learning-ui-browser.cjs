@@ -86,6 +86,7 @@ async function run() {
           }
           if (url.endsWith('/learning/query')) {
             if (actor==='fallback' || /Courier Bags/i.test(payload.question)) return new Response('Unavailable',{status:503});
+            if (/next meeting for mayank kumar/i.test(payload.question)) return ok({answer:'No matching contact or upcoming meeting was found in the CRM workspace you can access.',citation:{title:'CRM',version:1,source:'crm_record'},recordHref:'/leads/meetings'});
             if (/3 side(?: seal|real).*roll/i.test(payload.question)) return ok({answer:'250 m minimum machine run. Roll pricing is per kg. Which construction, print and order quantity?',citation:{title:'Packaging',version:3,source:'stark_commercial'},href:'/quick-quote'});
             if (/stand(?:[ -]up)? pouch/i.test(payload.question)) return ok({answer:'Largest published size: 280 × 360 mm, BG 60+60 mm. This is not a manufacturing limit.',citation:{title:'Packaging',version:3,source:'stark_commercial'},href:'/quick-quote'});
             if (/lead.*sample packaging/i.test(payload.question)) return ok({answer:'Phone: +1 202-555-0100.',citation:{title:'CRM',version:1,source:'crm_record'},recordHref:'/leads/'+conId});
@@ -140,6 +141,9 @@ async function run() {
       const ask=async(q)=>{await page.getByRole('textbox',{name:'Ask Setu Guru'}).fill(q);await page.getByRole('button',{name:'Send message'}).click();};
       for (const [question, answer, link, href] of [
         ['How do I create a meeting?', /select the customer conversation/, 'Open Inbound', '/leads/inbound'],
+        ['How do I create a new lead?', /Open Quick Add Lead, enter the customer/, 'Open Quick Add Lead', '/leads?quickLead=1'],
+        ['Where should I enter notes for a lead?', /select Notes, then enter and save/, 'Open CRM Leads', '/leads'],
+        ['Where should I schedule a meeting in inbound lead or a CRM lead?', /schedule from the CRM lead instead/, 'Open Inbound', '/leads/inbound'],
         ['Where do I create a quick quote?', /start a new estimate/, 'Open Quick Quote', '/quick-quote'],
         ['What is the MOQ for 3 side seal roll form 120x 320', /250 m minimum machine run/, 'Open Quick Quote', '/quick-quote'],
         ['What is the biggest size of stand pouch we can build?', /Largest published size/, 'Open Quick Quote', '/quick-quote'],
@@ -150,6 +154,9 @@ async function run() {
         await expect(page.getByText(answer).last()).toBeVisible();
         await expect(page.getByRole('link',{name:link,exact:true}).last()).toHaveAttribute('href',href);
       }
+      await ask('When is the next meeting for Mayank Kumar?');
+      await expect(page.getByText(/No matching contact or upcoming meeting/)).toBeVisible();
+      await expect(page.getByRole('link',{name:'Open Meetings',exact:true})).toHaveAttribute('href','/leads/meetings');
       await expect(page.getByRole('complementary',{name:'Guru answer source'})).toHaveCount(0);
       assert.ok(!(await surface.requests()).some(r=>r.url.endsWith('/org-search')));
       console.log('PASS '+name+': screenshot questions, stand-up sizing, and scoped record reply UI with direct links.');

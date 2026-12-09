@@ -13,10 +13,10 @@ test('grant resolver requires explicit rows and resolves deepest nested routes',
 
 test('module grant API never advertises paid modules on missing workspace or query failure', () => {
   const source = read('src/app/api/modules/grants/route.ts');
-  assert.match(source, /error: 'workspace_unavailable' \}, \{ status: 403 \}/);
-  assert.match(source, /error: 'module_grants_unavailable' \}, \{ status: 503 \}/);
+  assert.match(source, /error: 'workspace_unavailable' \}, \{ status: 403, headers \}/);
+  assert.match(source, /error: 'module_grants_unavailable' \}, \{ status: 503, headers \}/);
   assert.doesNotMatch(source, /enabledModules: MODULE_KEYS/);
-  assert.match(source, /effectiveGrants\.filter\(\(grant\) => grant\.enabled\)/);
+  assert.match(source, /snapshot\.grants\.filter\(\(grant\) => grant\.enabled\)/);
 });
 
 test('mobile primary tabs and More derive destinations from explicit grants', () => {
@@ -37,4 +37,4 @@ test('mobile Home keeps no duplicate quote/order shortcuts and guards order/comp
   assert.doesNotMatch(home.slice(home.indexOf('aria-label="Mobile quick actions"'), home.indexOf('<MetricGrid>')), /href: '\/orders'|href: '\/quotes'/);
 });
 
-test('admin is shown only when authenticated access is granted', () => { const nav = read('src/features/mobile/components/mobile-bottom-tabs.tsx'); const api = read('src/app/api/modules/grants/route.ts'); assert.match(api, /canAccessAdmin: workspace.canAccessAdmin/); assert.match(nav, /canAccessAdmin \? <Link href="\/admin\/overview"/); });
+test('admin is shown only when authenticated access is granted', () => { const nav = read('src/features/mobile/components/mobile-bottom-tabs.tsx'); const snapshot = read('src/lib/modules/workspace-module-snapshot.server.ts'); assert.match(snapshot, /canAccessAdmin: workspace.canAccessAdmin/); assert.match(nav, /canAccessAdmin \? <Link href="\/mobile\/owner"/); });

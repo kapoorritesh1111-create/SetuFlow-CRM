@@ -9,6 +9,7 @@ const intentModule = loadTs('../../src/lib/setu-guru/guru-record-faq-intent.ts',
 const { readGuruRecordFaqIntent } = intentModule;
 const quotePolicy = loadTs('../../src/features/quotes/logic/quote-work-state.ts', __filename);
 const permissions = loadTs('../../src/lib/workspace/permissions.ts', __filename);
+const starkMeetingQueue = loadTs('../../src/features/sales-meetings/stark-work-queue.ts', __filename);
 const org = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const otherOrg = '09a335e8-7225-41df-b040-443da2551e31';
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -31,15 +32,15 @@ const receipt = {
 function fixture({
   role='sales', organization=org, member=true,
   leads=[lead], quotes=[quote], comms=[receipt], versions=[frozenVersion],
-  issued = {[id(5)]:{issuanceId:id(5),quoteVersionId:id(4),bytes:'saved INR'}}, fail,
+  issued = {[id(5)]:{issuanceId:id(5),quoteVersionId:id(4),bytes:'saved INR'}}, fail, intakes=[], staff=[], meetings=[],
 } = {}) {
   const trace = [], pdfCalls = [];
-  const data = {leads, quotes, communications:comms, quote_versions:versions};
+  const data = {leads, quotes, communications:comms, quote_versions:versions, lead_intake_staging:intakes, organization_members:staff, calendar_events:meetings};
   const db = {
     from(table) {
       assert(Object.hasOwn(data, table));
       trace.push([table,'from']);
-      const query = Object.fromEntries(['select','eq','or','ilike','order','limit','abortSignal','in'].map(method => [method, (...args) => { trace.push([table,method,...args]); return query; }]));
+      const query = Object.fromEntries(['select','eq','or','ilike','order','limit','abortSignal','in','is','gte'].map(method => [method, (...args) => { trace.push([table,method,...args]); return query; }]));
       query.then = (resolve,reject) => Promise.resolve(fail===table?{data:null,error:{message:'not for chat'}}:{data:data[table],error:null}).then(resolve,reject);
       return query;
     },
@@ -55,6 +56,7 @@ function fixture({
     '@/lib/workspace/permissions':permissions,
     '@/lib/quotes/stark-quote-issuance':{readStarkQuotePdf:async(_,args)=>{pdfCalls.push(args);return issued[args.issuanceId] ?? null;}},
     '@/features/quotes/logic/quote-work-state':quotePolicy,
+    '@/features/sales-meetings/stark-work-queue':starkMeetingQueue,
     './guru-record-faq-intent':intentModule,
     './guru-issued-pdf-total':{readGuruIssuedPdfTotal:bytes=>bytes==='saved INR'?{amount:'36,105.20',currency:'INR'}:bytes==='saved USD'?{amount:'98.00',currency:'USD'}:null},
   };
@@ -171,4 +173,133 @@ test('missing or mismatched issuance, visible version, currency, or frozen amoun
   const f=fixture({fail:'communications'});
   assert.match((await f.ask('How much was the quote sent to Dev Singh?')).answer,/lookup didn’t finish/);
   assert.equal(f.pdfCalls.length,0);
+});
+
+
+const namedMeeting = 'When is the next meeting for Dev Singh?';
+const type = 'lead';
+const link = { organization_id:org, entity_type:type, entity_id:lead.id };
+const scheduled = {
+  id:id(52), organization_id:org, owner_user_id:user, starts_at:'2099-01-02T10:00:00.000Z',
+  visibility:'organization', status:'confirmed', is_all_day:false, meeting_status:'scheduled',
+  sales_meeting:'true', entity_type:type, entity_id:lead.id, calendar_event_links:[link],
+  // An accidental overly broad selection must not leak this.
+  meeting_url:'https://private-company.invalid/agenda', location:'Sensitive meeting address', title:'Confidential deal',
+};
+const staff = name => ({
+  organization_id:org, user_id:id(89), is_active:true, is_internal_support:false, profiles:{full_name:name},
+});
+
+test('recognizes named next-meeting phrasing and the updated quote target article natural phrasing', () => {
+  for (const q of [
+    'When is the next meeting for Mayank Kumar?',
+    'When is Mayank Kumar’s next meeting?',
+    'What time is the upcoming meeting with Mayank Kumar?',
+    'Show me the next customer meeting for Mayank Kumar.',
+  ]) assert.deepEqual(readGuruRecordFaqIntent(q), {kind:'next_meeting',target:{kind:'name',value:'Mayank Kumar'}},q);
+  assert.equal(readGuruRecordFaqIntent('When is the next meeting assigned to Dev Singh?').meetingSubject,'assignee');
+  assert.equal(readGuruRecordFaqIntent('When is the next meeting on Dev Singh’s calendar?').meetingSubject,'assignee');
+  assert.equal(readGuruRecordFaqIntent('When is the next meeting for CRM contact Dev Singh?').meetingSubject,'contact');
+  assert.deepEqual(readGuruRecordFaqIntent('What was the total of the quote sent to the lead with phone number +91 98765-43210?'), {kind:'sent_quote_total',target:{kind:'phone',value:'+919876543210'}});
+  for (const q of ['When is my next meeting?', 'How do I schedule a meeting for Dev Singh?', 'How many upcoming meetings for Dev Singh?', 'Can I reschedule the next meeting with Dev Singh?']) {
+    assert.equal(readGuruRecordFaqIntent(q),null,q);
+  }
+});
+
+test('returns the earliest confirmed future calendar slot for the exact contact, in IST and with a Tasks & Meetings link', async () => {
+  const f=fixture({meetings:[
+    scheduled,
+    {...scheduled,id:id(53),starts_at:'2099-01-01T10:00:00.000Z',meeting_status:'rescheduled'},
+  ]});
+  const out=await f.ask(namedMeeting);
+  assert.match(out.answer,/next customer meeting for Dev Singh \(Safe Pack\).*1 Jan 2099.*3:30 pm IST/i);
+  assert.doesNotMatch(out.answer,/2 Jan|Confidential|private-company|Sensitive/);
+  assert.equal(out.recordHref,`/leads/${lead.id}#tasks`);
+  assert.equal(out.recordLinkLabel,'Open Tasks & Meetings');
+  assert.equal(f.pdfCalls.length,0);
+  for (const key of ['organization_id','calendar_event_links.organization_id','owner_user_id','visibility','status','meeting_metadata->>sales_meeting']) {
+    assert.ok(f.trace.some(x=>x[0]==='calendar_events' && x[1]==='eq' && x[2]===key),key);
+  }
+  assert.ok(f.trace.some(x=>x[0]==='calendar_events' && x[1]==='gte' && x[2]==='starts_at'));
+  assert.ok(f.trace.some(x=>x[0]==='calendar_events' && x[1]==='select' && !/attendees|location|title|meeting_url/.test(x[2])));
+});
+
+test('excludes cross-org, private, wrong-owner, unlinked, generic, no-show, completed, cancelled and past calendar rows', async () => {
+  const forbidden=[
+    {...scheduled,organization_id:otherOrg},
+    {...scheduled,owner_user_id:id(19)},
+    {...scheduled,visibility:'private'},
+    {...scheduled,is_all_day:true},
+    {...scheduled,sales_meeting:'false'},
+    {...scheduled,meeting_status:'completed'},
+    {...scheduled,meeting_status:'no_show'},
+    {...scheduled,status:'cancelled'},
+    {...scheduled,starts_at:'2000-01-01T10:00:00.000Z'},
+    {...scheduled,entity_id:id(31)},
+    {...scheduled,calendar_event_links:[]},
+    {...scheduled,calendar_event_links:[{...link,organization_id:otherOrg}]},
+  ];
+  for (const meeting of forbidden) {
+    const f=fixture({meetings:[meeting]});
+    const out=await f.ask(namedMeeting);
+    assert.match(out.answer,/no upcoming customer meeting .*that you can access/);
+    assert.equal(out.recordHref,'/leads/meetings');
+    assert.doesNotMatch(out.answer,/2099|IST/);
+  }
+});
+
+test('an inherited meeting links to CRM; an authorized intake-only match stays in inbound', async () => {
+  const intake = {
+    id:id(44), organization_id:org, qualified_lead_id:lead.id, setu_assigned_user_id:user,
+    person_name:'Dev Singh', company_name:null, contact_name:null, full_phone_number:'+919876543210',
+  };
+  const inbound = {
+    ...scheduled, entity_type:'inbound_lead', entity_id:intake.id,
+    calendar_event_links:[{organization_id:org,entity_type:'inbound_lead',entity_id:intake.id}],
+  };
+  const converted=fixture({intakes:[intake],meetings:[inbound]});
+  const inCrm=await converted.ask(namedMeeting);
+  assert.match(inCrm.answer,/3:30 pm IST/i);
+  assert.equal(inCrm.recordHref,`/leads/${lead.id}#tasks`);
+  const beforeConversion=fixture({leads:[],intakes:[{...intake,qualified_lead_id:null}],meetings:[inbound]});
+  const inInbox=await beforeConversion.ask('When is the next meeting for the lead with phone number +91 98765 43210?');
+  assert.match(inInbox.answer,/3:30 pm IST/i);
+  assert.equal(inInbox.recordHref,`/leads/inbound?review=${intake.id}`);
+  const noHandoff=fixture({intakes:[{...intake,qualified_lead_id:id(74)}],meetings:[inbound]});
+  assert.match((await noHandoff.ask(namedMeeting)).answer,/no upcoming/);
+  const notAssigned=fixture({leads:[],intakes:[{...intake,qualified_lead_id:null,setu_assigned_user_id:id(72)}],meetings:[inbound]});
+  assert.match((await notAssigned.ask(namedMeeting)).answer,/couldn’t find a matching/);
+});
+
+test('an exact staff/CRM overlap asks which one, and only eligible viewers can see a named staff member’s sales schedule', async () => {
+  const ambiguous=fixture({role:'manager', staff:[staff('Dev Singh')], meetings:[scheduled]});
+  const clarify=await ambiguous.ask(namedMeeting);
+  assert.match(clarify.answer,/CRM contact.*assigned to the salesperson/i);
+  assert.equal(clarify.recordHref,'/leads/meetings');
+  assert.ok(!ambiguous.trace.some(x=>x[0]==='calendar_events'));
+  const manager=fixture({role:'manager',staff:[staff('Dev Singh')],meetings:[{...scheduled,owner_user_id:id(89)}]});
+  assert.match((await manager.ask('When is the next meeting assigned to Dev Singh?')).answer,/assigned to Dev Singh.*3:30 pm IST/i);
+  const sales=fixture({staff:[staff('Dev Singh')],meetings:[{...scheduled,owner_user_id:id(89)}]});
+  assert.match((await sales.ask('When is the next meeting assigned to Dev Singh?')).answer,/couldn’t find a matching/);
+  assert.ok(!sales.trace.some(x=>x[0]==='calendar_events'));
+  const staffOnly=fixture({role:'owner',leads:[],staff:[staff('Dev Singh')],meetings:[{...scheduled,owner_user_id:id(89),visibility:'private'}]});
+  assert.match((await staffOnly.ask(namedMeeting)).answer,/no upcoming customer meeting assigned to Dev Singh/);
+});
+
+test('duplicate or absent contacts and calendar failures return a direct safe reply rather than guessing', async () => {
+  const duplicate=fixture({leads:[lead,{...lead,id:id(892),company_name:'Second Pack'}],meetings:[scheduled]});
+  const clarification=await duplicate.ask(namedMeeting);
+  assert.match(clarification.answer,/more than one match/);
+  assert.equal(clarification.recordHref,'/leads/meetings');
+  assert.ok(!duplicate.trace.some(x=>x[0]==='calendar_events'));
+  const noContact=fixture({leads:[{...lead,contact_name:'Mayank Kumar Deep'}]});
+  const absent=await noContact.ask('When is the next meeting for Mayank Kumar?');
+  assert.match(absent.answer,/couldn’t find a matching CRM contact/);
+  assert.equal(absent.recordHref,'/leads/meetings');
+  assert.ok(!noContact.trace.some(x=>x[0]==='calendar_events'));
+  const failure=fixture({fail:'calendar_events'});
+  const unavailable=await failure.ask(namedMeeting);
+  assert.match(unavailable.answer,/couldn’t verify the next meeting/);
+  assert.equal(unavailable.recordHref,'/leads/meetings');
+  assert.doesNotMatch(unavailable.answer,/not for chat/);
 });

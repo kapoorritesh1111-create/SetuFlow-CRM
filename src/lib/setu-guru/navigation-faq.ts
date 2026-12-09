@@ -13,12 +13,33 @@ export function guruNavigationFaq(question: string): { answer: string; actions: 
       actions: ['quickQuote'],
     };
   }
+  if (/\b(?:create|add|start|make)\b.*\b(?:new |crm )?leads?\b/.test(q)
+    && !/\b(?:notes?|meetings?|quotes?|follow ups?|inbound|conversation|inquir(?:y|ies)|convert|linked|without|bulk|import|duplicat\w*)\b/.test(q)) {
+    return {
+      answer: 'Open Quick Add Lead, enter the customer or company details, then save. If the customer already contacted you in Inbound, open that inquiry and use Create Lead there so the conversation stays linked. If it already has a linked lead, use that instead.',
+      actions: ['newLead', 'inbound'],
+    };
+  }
+  if (/\b(?:enter|add|write|save|record|log|put)\b.*\bnotes?\b/.test(q)
+    && /\b(?:leads?|crm|inbound|inquir(?:y|ies)|conversation)\b/.test(q)
+    && !/\b(?:meeting|call|import|migrat\w*|history|after conversion|lost|past)\b/.test(q)) {
+    const inboundOnly = /\b(?:inbound|inquir(?:y|ies))\b/.test(q) && !/\bcrm\b/.test(q);
+    return {
+      answer: inboundOnly
+        ? 'Open the Inbound inquiry and choose Add note for an internal note. If it already has a linked CRM lead, continue in that lead’s Notes tab.'
+        : 'Open the CRM lead, select Notes, then enter and save your note. If you’re still working an unconverted inquiry, use Add note on that Inbound conversation.',
+      actions: inboundOnly ? ['inbound', 'leads'] : ['leads', 'inbound'],
+    };
+  }
   if (/\b(?:create|schedule|book|add|arrange|set up)\b.*\bmeetings?\b/.test(q)
     && !/\b(?:today|yesterday|tomorrow|upcoming|confirm|count|for [^?]+@|latest|last|past|next week|delete|cancel|reschedule)\b/.test(q)
     && !/\b(?:did i|did we|have i|have we|was|were)\b/.test(q)) {
+    const crmFirst = /\bcrm\b/.test(q) && !/\binbound\b/.test(q);
     return {
-      answer: 'Open Inbound, select the customer conversation, then choose Schedule meeting. Enter the date and time and save. You can also schedule from the linked CRM lead.',
-      actions: ['inbound'],
+      answer: crmFirst
+        ? 'Open the CRM lead and choose Schedule meeting. It appears in Tasks & Meetings. Use Inbound instead only if the inquiry hasn’t been linked to a CRM lead yet. Schedule it once.'
+        : 'If the inquiry isn’t linked yet, open Inbound, select the customer conversation and choose Schedule meeting. Once it’s linked, schedule from the CRM lead instead. Schedule it once, not in both places.',
+      actions: crmFirst ? ['leads','inbound'] : ['inbound','leads'],
     };
   }
   return null;

@@ -30,6 +30,7 @@ Module._load = function(name, ...args) {
   if (name === '@/lib/setu-guru/guru-record-faq.server') return {
     getGuruRecordFaqAnswer: async intent => {
       calls.push({ record: intent });
+      if (intent.kind === 'next_meeting') return { answer: 'No matching contact or upcoming meeting in this workspace.', recordHref: '/leads/meetings' };
       return { answer: 'Confirmed version total: INR 13,000.', recordHref: '/quotes?quoteId=ab9ce2ce-612b-472c-9f9c-9c8476f56875' };
     },
   };
@@ -92,7 +93,7 @@ test('meeting and Quick Quote directions do not read the lesson RPC', async () =
   calls.length = 0; mode = 'match';
   const meet = (await ask('How do I create a meeting?')).body;
   const quote = (await ask('Where do I create a quick quote?')).body;
-  assert.deepEqual(meet.actions, ['inbound']);
+  assert.deepEqual(meet.actions, ['inbound','leads']);
   assert.match(meet.answer, /Schedule meeting/);
   assert.deepEqual(quote.actions, ['quickQuote']);
   assert.match(quote.answer, /Open Quick Quote/);
@@ -106,4 +107,13 @@ test('a named sent-quote request is read-only and does not consult published les
   assert.match(body.answer, /INR 13,000/);
   assert.equal(calls.length, 1);
   assert.ok(calls[0].record);
+});
+
+test('the named next meeting goes to scoped records, never generic user guidance', async () => {
+  calls.length = 0; mode = 'match';
+  const {body} = await ask('When is the next meeting for Mayank Kumar?');
+  assert.equal(body.recordHref, '/leads/meetings');
+  assert.equal(body.citation.source, 'crm_record');
+  assert.equal(calls[0]?.record?.kind, 'next_meeting');
+  assert.equal(calls.length, 1);
 });
