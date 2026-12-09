@@ -268,7 +268,7 @@ test('an inherited meeting links to CRM; an authorized intake-only match stays i
   const noHandoff=fixture({intakes:[{...intake,qualified_lead_id:id(74)}],meetings:[inbound]});
   assert.match((await noHandoff.ask(namedMeeting)).answer,/no upcoming/);
   const notAssigned=fixture({leads:[],intakes:[{...intake,qualified_lead_id:null,setu_assigned_user_id:id(72)}],meetings:[inbound]});
-  assert.match((await notAssigned.ask(namedMeeting)).answer,/couldn’t find a matching/);
+  assert.match((await notAssigned.ask(namedMeeting)).answer,/couldn’t find an upcoming customer meeting/);
 });
 
 test('an exact staff/CRM overlap asks which one, and only eligible viewers can see a named staff member’s sales schedule', async () => {
@@ -276,11 +276,11 @@ test('an exact staff/CRM overlap asks which one, and only eligible viewers can s
   const clarify=await ambiguous.ask(namedMeeting);
   assert.match(clarify.answer,/CRM contact.*assigned to the salesperson/i);
   assert.equal(clarify.recordHref,'/leads/meetings');
-  assert.ok(!ambiguous.trace.some(x=>x[0]==='calendar_events'));
+  assert.ok(!ambiguous.trace.some(x=>x[0]==='calendar_events' && x[1]==='eq' && x[2]==='owner_user_id'));
   const manager=fixture({role:'manager',staff:[staff('Dev Singh')],meetings:[{...scheduled,owner_user_id:id(89)}]});
   assert.match((await manager.ask('When is the next meeting assigned to Dev Singh?')).answer,/assigned to Dev Singh.*3:30 pm IST/i);
   const sales=fixture({staff:[staff('Dev Singh')],meetings:[{...scheduled,owner_user_id:id(89)}]});
-  assert.match((await sales.ask('When is the next meeting assigned to Dev Singh?')).answer,/couldn’t find a matching/);
+  assert.match((await sales.ask('When is the next meeting assigned to Dev Singh?')).answer,/couldn’t find an accessible sales schedule/);
   assert.ok(!sales.trace.some(x=>x[0]==='calendar_events'));
   const staffOnly=fixture({role:'owner',leads:[],staff:[staff('Dev Singh')],meetings:[{...scheduled,owner_user_id:id(89),visibility:'private'}]});
   assert.match((await staffOnly.ask(namedMeeting)).answer,/no upcoming customer meeting assigned to Dev Singh/);
@@ -291,15 +291,45 @@ test('duplicate or absent contacts and calendar failures return a direct safe re
   const clarification=await duplicate.ask(namedMeeting);
   assert.match(clarification.answer,/more than one match/);
   assert.equal(clarification.recordHref,'/leads/meetings');
-  assert.ok(!duplicate.trace.some(x=>x[0]==='calendar_events'));
+  assert.ok(!duplicate.trace.some(x=>x[0]==='calendar_events' && x[1]==='in' && x[2]==='calendar_event_links.entity_id'));
   const noContact=fixture({leads:[{...lead,contact_name:'Mayank Kumar Deep'}]});
   const absent=await noContact.ask('When is the next meeting for Mayank Kumar?');
-  assert.match(absent.answer,/couldn’t find a matching CRM contact/);
+  assert.match(absent.answer,/couldn’t find an upcoming customer meeting/);
   assert.equal(absent.recordHref,'/leads/meetings');
-  assert.ok(!noContact.trace.some(x=>x[0]==='calendar_events'));
+  assert.ok(!noContact.trace.some(x=>x[0]==='lead_intake_staging'));
   const failure=fixture({fail:'calendar_events'});
   const unavailable=await failure.ask(namedMeeting);
   assert.match(unavailable.answer,/couldn’t verify the next meeting/);
   assert.equal(unavailable.recordHref,'/leads/meetings');
   assert.doesNotMatch(unavailable.answer,/not for chat/);
+});
+
+test('an ordinary named lookup with no upcoming inbound meetings does not read or depend on the inbox', async () => {
+  const f=fixture({leads:[], staff:[], fail:'lead_intake_staging'});
+  const out=await f.ask('When is the next meeting for Mayank Kumar?');
+  assert.match(out.answer,/couldn’t find an upcoming customer meeting/);
+  assert.equal(out.recordHref,'/leads/meetings');
+  assert.ok(!f.trace.some(x=>x[0]==='lead_intake_staging'));
+  assert.ok(f.trace.some(x=>x[0]==='calendar_events' && x[1]==='gte' && x[2]==='starts_at'));
+  assert.ok(f.trace.some(x=>x[0]==='calendar_events' && x[1]==='limit' && x[2]===81));
+});
+
+test('link-first inbound discovery uses only exact scoped intake IDs; a partial failure never claims no appointment', async () => {
+  const intake={id:id(44),organization_id:org,qualified_lead_id:null,setu_assigned_user_id:user,person_name:'Dev Singh'};
+  const inbound={...scheduled,entity_type:'inbound_lead',entity_id:intake.id,calendar_event_links:[{organization_id:org,entity_type:'inbound_lead',entity_id:intake.id}]};
+  const success=fixture({leads:[], intakes:[intake], meetings:[inbound]});
+  const valid=await success.ask(namedMeeting);
+  assert.match(valid.answer,/3:30 pm IST/i);
+  assert.ok(success.trace.some(x=>x[0]==='lead_intake_staging' && x[1]==='in' && x[2]==='id' && x[3].join()===intake.id));
+  assert.ok(!success.trace.some(x=>x[0]==='lead_intake_staging' && x[1]==='ilike'));
+  const fail=fixture({leads:[],meetings:[inbound],fail:'lead_intake_staging'});
+  const incomplete=await fail.ask(namedMeeting);
+  assert.match(incomplete.answer,/couldn’t verify the next meeting/);
+  assert.doesNotMatch(incomplete.answer,/no upcoming|3:30/);
+  const scoped=fixture({role:'manager',staff:[staff('Dev Singh')],meetings:[{...scheduled,owner_user_id:id(89)}],fail:'lead_intake_staging'});
+  assert.match((await scoped.ask('When is the next meeting assigned to Dev Singh?')).answer,/assigned to Dev Singh.*3:30 pm IST/i);
+  assert.ok(!scoped.trace.some(x=>x[0]==='lead_intake_staging' || x[0]==='leads'));
+  const contact=fixture({role:'manager',staff:[staff('Dev Singh')],meetings:[scheduled],fail:'organization_members'});
+  assert.match((await contact.ask('What time is the next meeting for CRM contact Dev Singh?')).answer,/for Dev Singh.*3:30 pm IST/i);
+  assert.ok(!contact.trace.some(x=>x[0]==='organization_members'));
 });

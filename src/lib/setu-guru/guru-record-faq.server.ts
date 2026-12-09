@@ -15,6 +15,7 @@ const QUOTE_LIMIT = 40;
 const COMM_LIMIT = 121;
 const MAX_SHOWN = 3;
 const MEETING_LIMIT = 8;
+const INBOUND_MEETING_LIMIT = 81;
 const MEETING_LINK = { recordHref: '/leads/meetings', recordLinkLabel: 'Open Customer Meetings' } as const;
 type RecordLink = { href: string; label: string };
 export type GuruRecordFaqAnswer = { answer: string; recordHref?: string; recordLinkLabel?: string; recordLinks?: RecordLink[] };
@@ -264,31 +265,42 @@ function requireRows<T>(result: { data: T[] | null; error: unknown }, failure: s
   return result.data;
 }
 
-async function readInboundMeetingCandidates(access: MeetingAccess, target: RecordTarget) {
+async function readInboundMeetingCandidates(access: MeetingAccess, target: RecordTarget, now: Date) {
   const {db, userId, all} = access;
-  const scope = () => {
-    const q = db.from('lead_intake_staging').select('id,organization_id,setu_assigned_user_id,qualified_lead_id,person_name,contact_name,company_name,full_phone_number')
-      .eq('organization_id', STARK_ORG).is('qualified_lead_id', null);
-    return all ? q : q.eq('setu_assigned_user_id', userId);
-  };
-  const limit = (q: any) => q.order('id').limit(LEAD_LIMIT).abortSignal(AbortSignal.timeout(3300));
-  const responses = target.kind === 'name'
-    ? await Promise.all(['person_name', 'contact_name', 'company_name'].map(name => limit(scope().ilike(name, namePattern(target.value)))))
-    : [await limit(target.kind === 'id' ? scope().eq('id', target.value) : scope().ilike('full_phone_number', phonePattern(target.value)))];
-  const raw: InboundMeetingRow[][] = responses.map(r => requireRows<InboundMeetingRow>(r, 'inbound lookup unavailable'));
+  // The staging inbox is large and its three display-name columns aren't indexed.
+  // Resolve only intake IDs linked to upcoming visible meetings, using the
+  // calendar's organization/start index; then fetch those intake PKs.
+  let candidates = scheduledMeetingQuery(access, now, true)
+    .eq('calendar_event_links.organization_id', STARK_ORG)
+    .eq('calendar_event_links.entity_type', 'inbound_lead')
+    .eq('meeting_metadata->>entity_type', 'inbound_lead');
+  if (target.kind === 'id') candidates = candidates.eq('calendar_event_links.entity_id', target.value)
+    .eq('meeting_metadata->>entity_id', target.value);
+  const future = requireRows<SalesMeeting>(await candidates.order('starts_at').order('id').limit(INBOUND_MEETING_LIMIT)
+    .abortSignal(AbortSignal.timeout(3300)), 'upcoming inbound meeting lookup unavailable');
+  if (future.length >= INBOUND_MEETING_LIMIT) return { rows: [], bounded: true };
+  const ids = [...new Set(future.filter(event => isScheduledVisible(event, access, now)
+      && event.entity_type === 'inbound_lead' && isGuruRecordId(event.entity_id)
+      && (target.kind !== 'id' || event.entity_id === target.value) && hasMatchingCalendarLink(event))
+    .map(event => event.entity_id))];
+  if (!ids.length) return { rows: [], bounded: false };
+  let inbox = db.from('lead_intake_staging').select('id,organization_id,setu_assigned_user_id,qualified_lead_id,person_name,contact_name,company_name,full_phone_number')
+    .eq('organization_id', STARK_ORG).is('qualified_lead_id', null).in('id', ids);
+  if (!all) inbox = inbox.eq('setu_assigned_user_id', userId);
+  const raw = requireRows<InboundMeetingRow>(await inbox.limit(INBOUND_MEETING_LIMIT).abortSignal(AbortSignal.timeout(3300)), 'inbound meeting contact lookup unavailable');
+  const requested = digits(target.value).replace(/^00(?=\d{10,15}$)/, '').replace(/^0(?=\d{10}$)/, '');
+  const explicitIntl = /^\+|^00(?=\d{10,15}$)/.test(target.value) || requested.length > 10;
   const rows = new Map<string, InboundMeetingRow>();
-  for (const row of raw.flat()) {
-    if (row.organization_id !== STARK_ORG || !isGuruRecordId(row.id) || row.qualified_lead_id !== null
+  for (const row of raw) {
+    if (row.organization_id !== STARK_ORG || !ids.includes(row.id) || row.qualified_lead_id !== null
         || (!all && row.setu_assigned_user_id !== userId)) continue;
     const identity = target.kind === 'phone' ? phoneIdentity(row.full_phone_number, null) : null;
-    const requested = digits(target.value).replace(/^00(?=\d{10,15}$)/, '').replace(/^0(?=\d{10}$)/, '');
-    const explicitIntl = /^\+|^00(?=\d{10,15}$)/.test(target.value) || requested.length > 10;
     const match = target.kind === 'id' ? row.id === target.value
       : target.kind === 'phone' ? identity && (requested === identity.full || (!explicitIntl && requested === identity.full.slice(-10)))
       : [row.person_name, row.contact_name, row.company_name].some(v => normalizeName(v) === normalizeName(target.value));
     if (match) rows.set(row.id, row);
   }
-  return { rows: [...rows.values()], bounded: raw.some(page => page.length === LEAD_LIMIT) };
+  return { rows: [...rows.values()], bounded: false };
 }
 
 async function readNamedSalesStaff(access: MeetingAccess, target: RecordTarget) {
@@ -318,17 +330,33 @@ async function readMeetingHandoffIds(access: MeetingAccess, leadId: string) {
   return [...new Set(rows.filter(row => row.organization_id === STARK_ORG && row.qualified_lead_id === leadId && isGuruRecordId(row.id)).map(row => row.id))];
 }
 
-async function readScheduledMeetings(access: MeetingAccess, now: Date, scope: { type: 'lead' | 'inbound_lead'; ids: string[] } | { type: 'assignee'; id: string }) {
-  const {db, userId, all} = access;
-  if (scope.type !== 'assignee' && !scope.ids.length) return [];
+function scheduledMeetingQuery({db, userId, all}: MeetingAccess, now: Date, linked: boolean) {
   const cols = 'id,organization_id,owner_user_id,visibility,starts_at,status,is_all_day,sales_meeting:meeting_metadata->>sales_meeting,meeting_status:meeting_metadata->>meeting_status,entity_type:meeting_metadata->>entity_type,entity_id:meeting_metadata->>entity_id';
   // Return the time only. Never read titles, agenda, calendar connections, attendee identities or join links.
   let query = db.from('calendar_events')
-    .select(scope.type === 'assignee' ? cols : cols + ',calendar_event_links!inner(organization_id,entity_type,entity_id)')
+    .select(linked ? cols + ',calendar_event_links!inner(organization_id,entity_type,entity_id)' : cols)
     .eq('organization_id', STARK_ORG).eq('visibility', 'organization').eq('is_all_day', false)
     .eq('status', 'confirmed').eq('meeting_metadata->>sales_meeting', 'true')
     .in('meeting_metadata->>meeting_status', ['scheduled', 'rescheduled']).gte('starts_at', now.toISOString());
   if (!all) query = query.eq('owner_user_id', userId);
+  return query;
+}
+
+function isScheduledVisible(row: SalesMeeting, access: MeetingAccess, now: Date) {
+  return row.organization_id === STARK_ORG && isGuruRecordId(row.id)
+    && row.visibility === 'organization' && row.is_all_day === false && row.status === 'confirmed' && row.sales_meeting === 'true'
+    && ['scheduled', 'rescheduled'].includes(row.meeting_status)
+    && (access.all || row.owner_user_id === access.userId) && Date.parse(row.starts_at) >= now.getTime();
+}
+
+function hasMatchingCalendarLink(row: SalesMeeting) {
+  return row.calendar_event_links?.some(link => link.organization_id === STARK_ORG
+    && link.entity_type === row.entity_type && link.entity_id === row.entity_id) === true;
+}
+
+async function readScheduledMeetings(access: MeetingAccess, now: Date, scope: { type: 'lead' | 'inbound_lead'; ids: string[] } | { type: 'assignee'; id: string }) {
+  if (scope.type !== 'assignee' && !scope.ids.length) return [];
+  let query = scheduledMeetingQuery(access, now, scope.type !== 'assignee');
   if (scope.type === 'assignee') {
     query = query.eq('owner_user_id', scope.id).in('meeting_metadata->>entity_type', ['lead', 'inbound_lead']);
   } else {
@@ -338,14 +366,9 @@ async function readScheduledMeetings(access: MeetingAccess, now: Date, scope: { 
   }
   const rows = requireRows<SalesMeeting>(await query.order('starts_at').order('id').limit(MEETING_LIMIT)
     .abortSignal(AbortSignal.timeout(3300)), 'calendar lookup unavailable');
-  const visible = rows.filter(row => row.organization_id === STARK_ORG && isGuruRecordId(row.id)
-    && row.visibility === 'organization' && row.is_all_day === false && row.status === 'confirmed' && row.sales_meeting === 'true'
-    && ['scheduled', 'rescheduled'].includes(row.meeting_status)
-    && (all || row.owner_user_id === userId) && Date.parse(row.starts_at) >= now.getTime()
-    && (scope.type === 'assignee'
-      ? row.owner_user_id === scope.id && ['lead', 'inbound_lead'].includes(row.entity_type) && isGuruRecordId(row.entity_id)
-      : row.entity_type === scope.type && scope.ids.includes(row.entity_id) && row.calendar_event_links?.some(link =>
-          link.organization_id === STARK_ORG && link.entity_type === row.entity_type && link.entity_id === row.entity_id)));
+  const visible = rows.filter(row => isScheduledVisible(row, access, now) && (scope.type === 'assignee'
+    ? row.owner_user_id === scope.id && ['lead', 'inbound_lead'].includes(row.entity_type) && isGuruRecordId(row.entity_id)
+    : row.entity_type === scope.type && scope.ids.includes(row.entity_id) && hasMatchingCalendarLink(row)));
   if (!visible.length && rows.length >= MEETING_LIMIT) throw new Error('calendar candidates could not be verified');
   return visible;
 }
@@ -358,10 +381,11 @@ const meetingTime = new Intl.DateTimeFormat('en-IN', {
 async function readNextMeeting(access: MeetingAccess, intent: GuruRecordFaqIntent): Promise<GuruRecordFaqAnswer> {
   const {target, meetingSubject} = intent;
   if (!target) return { answer: 'What’s the contact’s full name or phone number, or the salesperson’s full name?', ...MEETING_LINK };
+  const now = new Date();
   const empty = { rows: [], bounded: false };
   const [leads, intakes, staff] = await Promise.all([
     meetingSubject === 'assignee' ? empty : readLeadCandidates(access.db, access.userId, access.all, target, true),
-    meetingSubject === 'assignee' ? empty : readInboundMeetingCandidates(access, target),
+    meetingSubject === 'assignee' ? empty : readInboundMeetingCandidates(access, target, now),
     meetingSubject === 'contact' ? empty : readNamedSalesStaff(access, target),
   ]);
   const customers: MeetingSubject[] = [
@@ -369,7 +393,10 @@ async function readNextMeeting(access: MeetingAccess, intent: GuruRecordFaqInten
     ...intakes.rows.map((row): MeetingSubject => ({ type:'inbound_lead', id:row.id,
       label:labelText(row.person_name || row.contact_name || row.company_name) || 'Inbound contact' })),
   ];
-  if (leads.bounded || intakes.bounded || staff.bounded || customers.length > 1 || staff.rows.length > 1) {
+  if (intakes.bounded) {
+    return { answer: 'I couldn’t check all the upcoming inbound meetings. Try the CRM lead ID, or open Customer Meetings.', ...MEETING_LINK };
+  }
+  if (leads.bounded || staff.bounded || customers.length > 1 || staff.rows.length > 1) {
     return { answer: 'There may be more than one match. For a customer, give the full phone number or CRM lead ID. For staff, give their full name and say “assigned to”.', ...MEETING_LINK };
   }
   if (customers.length && staff.rows.length) {
@@ -380,11 +407,12 @@ async function readNextMeeting(access: MeetingAccess, intent: GuruRecordFaqInten
     ? { type:'assignee', id:member.user_id, label:labelText(member.profiles?.full_name ?? null) }
     : undefined);
   if (!subject) return {
-    answer: 'I couldn’t find a matching CRM contact or sales schedule you can access. Try the full contact name, phone number or CRM lead ID.',
+    answer: meetingSubject === 'assignee'
+      ? 'I couldn’t find an accessible sales schedule for that name. Check the salesperson’s full name.'
+      : 'I couldn’t find an upcoming customer meeting for that name in the records you can access. Try the full contact name, phone number or CRM lead ID.',
     ...MEETING_LINK,
   };
 
-  const now = new Date();
   const matches = subject.type === 'lead'
     ? (await Promise.all([
       readScheduledMeetings(access, now, { type:'lead', ids:[subject.id] }),
