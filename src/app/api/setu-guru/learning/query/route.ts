@@ -8,7 +8,7 @@ import { findSprint52WorkflowGuide } from '@/lib/setu-guru/s52-workflow-guide';
 import { NextResponse } from 'next/server';
 import { getGuruLearningAccess, guruRequestOriginOk } from '@/lib/setu-guru/learning-access.server';
 import { isSetuGuruOrgSearchQuestion } from '@/lib/setu-guru/guru-response-policy';
-import { canUseLearnedGuruAnswer, guruLearningTopic } from '@/lib/setu-guru/learning-knowledge';
+import { canUseLearnedGuruAnswer, guruLearningTopic, isLearnedPackagingApplicationQuestion } from '@/lib/setu-guru/learning-knowledge';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -34,13 +34,13 @@ export async function POST(request: Request) {
   if (!access) return json({});
   const navigation = guruNavigationFaq(question);
   if (navigation) return json({ ...navigation, citation: { title: 'Setu Flow navigation', version: 1, source: 'sprint52_workflow' } });
-  if (isStarkCommercialQuestion(question)) {
-    return json(await getStarkCommercialAnswer(access, question) ?? {});
-  }
-  const workflow = findSprint52WorkflowGuide(question);
-  // Only an eligible procedural question can prefer a reviewed tenant answer.
-  // Commercial, live-state and governed requests never search published lessons.
-  if (!isSetuGuruOrgSearchQuestion(question) && canUseLearnedGuruAnswer(question)) {
+  const commercial = isStarkCommercialQuestion(question);
+  const workflow = commercial ? undefined : findSprint52WorkflowGuide(question);
+  // Allow a reviewed application lesson before generic catalog guidance only
+  // for narrow advice questions. Price, MOQ and live limits remain governed.
+  const eligible = !isSetuGuruOrgSearchQuestion(question) &&
+    (commercial ? isLearnedPackagingApplicationQuestion(question) : canUseLearnedGuruAnswer(question));
+  if (eligible) {
     try {
       const {data,error}=await (access.service as any).rpc('app_s52_guru_pilot_answer',{
         p_actor:access.userId,p_question:question,p_topic:guruLearningTopic(question),
@@ -51,5 +51,6 @@ export async function POST(request: Request) {
       // The built-in procedural guide remains available during a failed lookup.
     }
   }
+  if (commercial) return json(await getStarkCommercialAnswer(access, question) ?? {});
   return json(workflow ?? {});
 }

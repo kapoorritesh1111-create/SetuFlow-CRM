@@ -8,14 +8,14 @@ import { isSetuGuruOrgSearchQuestion, shouldUseLiveResearch } from '@/lib/setu-g
 import { isStarkCommercialQuestion } from '@/lib/setu-guru/stark-commercial-intent';
 import { canUseLearnedGuruAnswer } from '@/lib/setu-guru/learning-knowledge';
 
-export type GuruLearningCapabilities = { enabled: boolean; canTeach: boolean; expertAvailable: boolean; canReviewExpert: boolean };
+export type GuruLearningCapabilities = { enabled: boolean; canTeach: boolean; canPracticeTeaching: boolean; expertAvailable: boolean; canReviewExpert: boolean };
 export type GuruKnowledgeCitation =
   | { title: string; version: number; knowledgeId: string }
   | { title: string; version: number; source: 'sprint52_workflow' | 'stark_commercial' | 'crm_record' };
 export type GuruLearningAnswer = { answer: string; citation: GuruKnowledgeCitation; actions: GuruAnswerActionId[]; recordLinks?: GuruRecordAnswerLink[]; href?: '/quick-quote' };
 export type GuruExpertCase = { caseId: string; href: string; question: string; status: 'asked' | 'answered'; answer?: string };
 
-const disabled: GuruLearningCapabilities = { enabled: false, canTeach: false, expertAvailable: false, canReviewExpert: false };
+const disabled: GuruLearningCapabilities = { enabled: false, canTeach: false, canPracticeTeaching: false, expertAvailable: false, canReviewExpert: false };
 const idPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const scope = '/api/setu-guru/learning';
 
@@ -37,7 +37,7 @@ export const guruLearningJson = (body: unknown, signal?: AbortSignal): RequestIn
 export function readGuruCapabilities(data: unknown): GuruLearningCapabilities {
   const options = dataObject(data);
   if (options.enabled !== true) return disabled;
-  return { enabled: true, canTeach: options.canTeach === true, expertAvailable: options.expertAvailable === true, canReviewExpert: options.canReviewExpert === true };
+  return { enabled: true, canTeach: options.canTeach === true, canPracticeTeaching: options.canPracticeTeaching === true, expertAvailable: options.expertAvailable === true, canReviewExpert: options.canReviewExpert === true };
 }
 
 export function useGuruLearningCapabilities(active: boolean, scopeKey = '') {

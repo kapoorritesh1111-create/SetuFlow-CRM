@@ -117,3 +117,44 @@ test('the named next meeting goes to scoped records, never generic user guidance
   assert.equal(calls[0]?.record?.kind, 'next_meeting');
   assert.equal(calls.length, 1);
 });
+
+const applicationQuestions = [
+  'Can a transparent center seal pouch for an air freshener have both a Euro hole and a tear notch?',
+  'What laminate structure do you recommend for a stand up zipper pouch for hygroscopic powder?',
+  'What material do you recommend for a pouch with a clear window, gloss versus matte?',
+  'Can I get a custom 100 mm bottom gusset on a 140 mm wide stand up zipper pouch?',
+];
+
+test('the four packaging application questions can reach tenant lessons', async () => {
+  mode = 'match';
+  for (const question of applicationQuestions) {
+    calls.length = 0;
+    const { body } = await ask(question);
+    assert.equal(body.citation?.knowledgeId, matched.knowledge_id, question);
+    assert.equal(calls[0]?.args?.p_topic, 'packaging', question);
+    assert.equal(calls.length, 1, question);
+  }
+});
+
+test('application lessons cannot take over pricing, MOQ or current size limits', async () => {
+  mode = 'match';
+  for (const question of [
+    'What is the price of a custom 100 mm bottom gusset on a stand up zipper pouch?',
+    'What is the MOQ for a stand up zipper pouch for hygroscopic powder?',
+    'What is the largest size for a stand up zipper pouch with a custom gusset?',
+  ]) {
+    calls.length = 0;
+    const { body } = await ask(question);
+    assert.equal(body.answer, 'Reviewed commercial fixture');
+    assert.deepEqual(calls, [{ commercial: question }]);
+  }
+});
+
+test('when no lesson matches, the existing governed packaging guidance still answers', async () => {
+  mode = 'none';
+  calls.length = 0;
+  const question = applicationQuestions[1];
+  assert.equal((await ask(question)).body.answer, 'Reviewed commercial fixture');
+  assert.equal(calls[0].name, 'app_s52_guru_pilot_answer');
+  assert.deepEqual(calls[1], { commercial: question });
+});

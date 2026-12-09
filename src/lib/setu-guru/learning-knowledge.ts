@@ -9,6 +9,17 @@ export function canUseLearnedGuruAnswer(question: string) {
   return !/\b(?:hsn|hs.code|gst|tax|tariffs?|dut(?:y|ies)|moqs?|minimum order|unit price|prices?|pricing|rate per|margins?|discounts?|payments?|invoices?|bank|waive|waiver|approval state|quote compliance|quote blockers?|packing lists?|coa|dispatch status|shipment status|order status|quote status|current status|latest order|mark as won|how many|list all|find (?:a |my )?(?:lead|buyer|supplier|product)|page help|what can you do|this page)\b|\b(?:sf-[oq]-|q-\d)|[@₹$€]/iu.test(question);
 }
 
+// Product-to-packaging guidance may use a tenant-approved lesson, but may
+// not replace current dimensional limits, quote math, or production approval.
+export function isLearnedPackagingApplicationQuestion(question: string) {
+  if (!canUseLearnedGuruAnswer(question) ||
+      /\b(?:costs?|estimat\w*|rates?|calculat\w*|stock|inventory|food.safe|food.contact|certif\w*|compliance|approv\w*|largest|smallest|max(?:imum)?|min(?:imum)?)\b/i.test(question) ||
+      !/\b(?:pouches?|laminates?|packaging|gussets?|bags?)\b/i.test(question)) return false;
+  if (/\b(?:air[ -]?fresheners?|hygroscopic|moisture[ -]?sensitive|moisture[ -]?absorbing|absorbs moisture)\b/i.test(question)) return true;
+  if (/\b(?:clear|transparent|frosted|hazy|matte|gloss)\b/i.test(question) && /\bwindow\b/i.test(question)) return true;
+  return /\b(?:gussets?)\b/i.test(question) && /\b(?:custom|tool(?:ing)?)\b/i.test(question);
+}
+
 // A deliberately coarse operational category. Never persist the original
 // question, a fingerprint, user ID, or identifying text in shared metrics.
 export function guruLearningTopic(text: string) {

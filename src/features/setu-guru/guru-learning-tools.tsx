@@ -17,7 +17,7 @@ const fieldClass = 'w-full min-w-0 rounded-ctl border border-line bg-surface-1 p
 const buttonClass = 'inline-flex min-h-11 items-center justify-center rounded-ctl border border-line bg-surface-1 px-3 py-2 text-sm font-semibold text-content-primary hover:bg-brand-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50';
 const primaryClass = 'inline-flex min-h-11 items-center justify-center rounded-ctl bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50';
 
-type Panel = 'ask' | 'teach' | 'cases' | 'manage';
+type Panel = 'ask' | 'teach' | 'practice' | 'cases' | 'manage';
 type AskDraft = { version: number; question: string };
 type Status = { text: string; error?: boolean };
 
@@ -129,6 +129,46 @@ function useLocalVoiceNote(active: boolean, setStatus: (status: Status) => void)
   return { audio, url, useFile, clear: () => setAudio(null), recordSupported, recording, openingMicrophone, start, stop: () => releaseCapture(true) };
 }
 
+function GuruTeachingPractice({ id }: { id: string }) {
+  const [question, setQuestion] = useState('');
+  const [answer, setAnswer] = useState('');
+  const [draft, setDraft] = useState<{ question: string; answer: string } | null>(null);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function preview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setDraft(null); setStatus('');
+    try {
+      const out = await guruLearningRequest('', guruLearningJson({practice:true, source:'text', question, answer}));
+      if (out.practice !== true || typeof out.question !== 'string' || typeof out.answer !== 'string')
+        throw new Error('Could not validate the practice lesson.');
+      setDraft({question:out.question, answer:out.answer});
+      setStatus('Practice lesson validated. Nothing was published.');
+    } catch (error) {
+      setStatus(messageOf(error, 'Could not validate the practice lesson.'));
+    } finally {setBusy(false);}
+  }
+  return (
+    <form id={id} className="mt-3 space-y-3 border-t border-line pt-3" onSubmit={preview}>
+      <p className="text-sm text-content-secondary">Try a text lesson here. It stays on this screen and won’t change what other users see. Akshay can publish reviewed text or voice lessons in Teach Guru.</p>
+      <label className="block space-y-1 text-sm">Practice question
+        <textarea className={fieldClass} rows={2} maxLength={maxQuestion} value={question} onChange={(e) => {setQuestion(e.target.value); setDraft(null); setStatus('');}} />
+      </label>
+      <label className="block space-y-1 text-sm">Practice answer
+        <textarea className={fieldClass} rows={4} maxLength={maxAnswer} value={answer} onChange={(e) => {setAnswer(e.target.value); setDraft(null); setStatus('');}} />
+      </label>
+      <p className="text-sm text-content-secondary">Name the product, recommend the pouch and explain the tradeoff. If the answer depends on fill weight, finish, or dimensions, ask for that detail. Leave out customer details and quote numbers.</p>
+      <button type="submit" className={primaryClass} disabled={busy || question.trim().length < 8 || answer.trim().length < 10}>{busy ? 'Checking…' : 'Preview lesson'}</button>
+      {status && <p role="status" className="text-sm">{status}</p>}
+      {draft && <div className="space-y-1 rounded-ctl border border-line p-3 text-sm" aria-label="Practice answer preview">
+        <p className="font-semibold">{draft.question}</p>
+        <p className="whitespace-pre-wrap">{draft.answer}</p>
+      </div>}
+    </form>
+  );
+}
+
 export function GuruLearningTools({ capabilities, route, lastQuestion, lastReviewedAnswer, requestedAsk }: {
   capabilities: GuruLearningCapabilities;
   route: string;
@@ -136,7 +176,7 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
   lastReviewedAnswer?: string;
   requestedAsk?: AskDraft | null;
 }) {
-  const { enabled, canTeach, expertAvailable, canReviewExpert } = capabilities;
+  const { enabled, canTeach, canPracticeTeaching, expertAvailable, canReviewExpert } = capabilities;
   const canOpenCases = expertAvailable || canReviewExpert;
   const canShareContext = safeContextRoutes.has(route);
   const id = useId();
@@ -232,7 +272,7 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
     setBusy(false);
   }, [enabled]);
 
-  if (!enabled || (!canTeach && !canOpenCases)) return null;
+  if (!enabled || (!canTeach && !canPracticeTeaching && !canOpenCases)) return null;
 
   function setMode(next: Panel) {
     const active = panel !== next;
@@ -424,6 +464,7 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
         {expertAvailable && <button type="button" className={buttonClass} aria-expanded={panel === 'ask'} aria-controls={`${id}-ask`} disabled={locked} onClick={() => setMode('ask')}>Ask @Akshay</button>}
         {canOpenCases && <button type="button" className={buttonClass} aria-expanded={panel === 'cases'} aria-controls={`${id}-cases`} disabled={locked} onClick={() => setMode('cases')}>Private questions</button>}
         {canTeach && <button type="button" className={buttonClass} aria-expanded={panel === 'manage'} aria-controls={`${id}-manage`} disabled={locked} onClick={() => setMode('manage')}>Guru knowledge</button>}
+        {canPracticeTeaching && <button type="button" className={buttonClass} aria-expanded={panel === 'practice'} aria-controls={`${id}-practice`} disabled={locked} onClick={() => setMode('practice')}>Practice teaching</button>}
         {canTeach && <button type="button" className={buttonClass} aria-expanded={panel === 'teach'} aria-controls={`${id}-teach`} disabled={locked} onClick={() => setMode('teach')}>Teach Guru</button>}
       </div>
 
@@ -507,8 +548,10 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
         </div>
       )}
 
+      {panel === 'practice' && canPracticeTeaching && <GuruTeachingPractice id={`${id}-practice`} />}
       {panel === 'teach' && canTeach && (
         <form id={`${id}-teach`} className="mt-3 space-y-3 border-t border-line pt-3" onSubmit={activeReply ? sendReply : publish}>
+          {!activeReply && <p className="text-sm text-content-secondary">For a packaging lesson, include the product, recommended pouch or material, the reason, and any condition that changes the answer. Check the transcript before publishing.</p>}
           <div>
             <h3 className="text-sm font-semibold">{activeReply ? 'Reply privately' : replaces ? 'Revise Guru knowledge' : 'Teach Guru'}</h3>
             <p className="mt-1 text-xs text-content-muted">{activeReply ? 'Type a reply or record/upload a voice note. Review the transcript before sending this private DM.' : 'Type a lesson, record up to two minutes, or upload a voice note. Nothing is published until you review the answer.'}</p>

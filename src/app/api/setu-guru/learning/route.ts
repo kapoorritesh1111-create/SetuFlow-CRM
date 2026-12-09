@@ -9,7 +9,7 @@ const json = (value: unknown, status = 200) => NextResponse.json(value, { status
 export async function GET(request: Request) {
   const access = await getGuruLearningAccess().catch(() => null);
   if (!access) return json({ enabled:false, canTeach:false, expertAvailable:false });
-  const basic = { enabled:true, canTeach:access.canPublish, expertAvailable:access.userId !== access.expertUserId, canReviewExpert:access.userId === access.expertUserId };
+  const basic = { enabled:true, canTeach:access.canPublish, canPracticeTeaching:access.canPracticeTeaching, expertAvailable:access.userId !== access.expertUserId, canReviewExpert:access.userId === access.expertUserId };
   if (new URL(request.url).searchParams.get('manage') !== '1' || !access.canPublish) return json(basic);
   const {data,error} = await (access.service as any).rpc('app_s52_guru_pilot_summary',{p_actor:access.userId});
   if(error) return json({...basic,error:'Knowledge and learning activity are temporarily unavailable.'},503);
@@ -19,9 +19,19 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (!guruRequestOriginOk(request)) return json({error:'This request is not allowed.'},403);
   const access = await getGuruLearningAccess().catch(() => null);
-  if (!access?.canPublish) return json({error:'Only the designated Stark Packmate teacher can publish answers.'},403);
+  if (!access) return json({error:'Guru teaching is not available in this workspace.'},403);
   const body = await request.json().catch(() => null);
   if (!body || Array.isArray(body) || typeof body !== 'object') return json({error:'Enter a reusable question and answer.'},400);
+  if (body.practice === true) {
+    if (!access.canPracticeTeaching) return json({error:'Teaching practice is not available for this account.'},403);
+    if (body.source !== 'text' || body.replacesKnowledgeId != null || body.sourceCaseId != null)
+      return json({error:'Practice only accepts a new text lesson.'},400);
+    const draft = approvedGuruText(body);
+    if (!draft) return json({error:'Enter a reusable question and answer without customer links, emails, phone numbers or quote/order IDs.'},400);
+    // Never write a practice lesson to Supabase or expose it to other users.
+    return json({practice:true, question:draft.question, answer:draft.answer});
+  }
+  if (!access.canPublish) return json({error:'Only the designated Stark Packmate teacher can publish answers.'},403);
   const replaces = body.replacesKnowledgeId ?? null;
   if (replaces !== null && (typeof replaces !== 'string' || !GURU_UUID.test(replaces)))
     return json({error:'Select a valid answer to replace.'},400);
