@@ -10,6 +10,7 @@ process.env.NEXT_PUBLIC_APP_URL = 'https://crm.example.invalid';
 globalThis.fetch = async () => { throw new Error('Outbound network blocked by test'); };
 const { issueStarkQuoteCustomerPackage } = require('../../src/lib/quotes/stark-quote-package.server.ts');
 const { GET } = require('../../src/app/api/quotes/[quoteId]/pdf/route.ts');
+const { readStarkQuotePdf } = require('../../src/lib/quotes/stark-quote-issuance.ts');
 const orgId = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const quoteId = '987a2b54-227c-43f8-832a-57fb6b932b8b';
 const versionId = '44ef64d2-166d-4a15-859c-4b0aa78aa8f6';
@@ -140,6 +141,10 @@ const client = {
   assert.match(pdf,/TEST Buyer/,'The buyer name survives a saved billing address');
   assert.match(pdf,/TEST Bill Road/);
   assert.match(pdf,/TEST Ship Road/);
+  assert.match(pdf,/200 kg/,'Saved roll weight is the billed quote quantity');
+  assert.match(pdf,/Est\. 2,000 units/,'Saved production units are shown as an estimate, not a second billable quantity');
+  assert.match(pdf,/roll repeats/,'Roll output is not presented as delivered finished pouches');
+  assert.match(pdf,/185(?:\.00)?\/kg/,'The negotiated stored amount divided by the saved roll weight is the displayed rate');
   assert.match(pdf,/6,000 pcs/);
   assert.match(pdf,/9,000 pcs/);
   assert.ok(pdf.indexOf('Net Total') < pdf.indexOf('Suggested quantities'));
@@ -147,6 +152,11 @@ const client = {
   assert.match(pdf,/Printed Packaging for Modern Brands/);
   assert.equal((pdf.match(/\/OnlineQuoteQR Do/g)??[]).length, 1);
   assert.equal(inProcessQuoteReads,0,'Must render from captured lines/version/charges without re-reading mutable quote');
+  const originalWeight = source.lines[1].pricing_breakdown_json.roll_weight.finished_weight_kg;
+  source.lines[1].pricing_breakdown_json.roll_weight.finished_weight_kg = 999;
+  const archived = await readStarkQuotePdf(client,{quoteId, token:saved.review_token});
+  assert.deepEqual(Buffer.from(archived.bytes),Buffer.from(pkg.bytes),'An issued PDF still returns the original bytes after quote data changes');
+  source.lines[1].pricing_breakdown_json.roll_weight.finished_weight_kg = originalWeight;
   // A request outside the trusted dispatcher cannot spoof local request identity.
   const unauth = new Request('https://crm.example.invalid/api/quotes/'+quoteId+'/pdf?token=not-authorized');
   const denied = await GET(unauth,{params:{quoteId}});

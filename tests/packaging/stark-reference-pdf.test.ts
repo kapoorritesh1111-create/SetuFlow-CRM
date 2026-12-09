@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import QRCode from 'qrcode';
+import { packagingQuantityDisplay } from '../../src/features/quotes/logic/packaging-quantity-display';
 import { buildQuotesPageViewModel } from '../../src/features/quotes/logic/build-quotes-page-view-model';
 import { parsePdfImage } from '../../src/lib/pdf/organization-logo';
 import { renderStarkReferencePdf, type StarkReferencePdfData } from '../../src/lib/quotes/stark-packmate-reference-pdf';
@@ -196,4 +197,44 @@ test('short option overflow flows into the full policy rather than producing a m
   const continuation = pages.find(p=>p.includes('Suggested quantities \\050continued\\051'));
   assert.ok(continuation?.includes('Client Order, Delivery & Rejection Policy'),'policy starts after the remaining options');
   assert.ok(pages.some(p=>p.includes('Samples & Subsequent Changes')),'complete final section retained');
+});
+
+test('quoting by weight keeps billed kg and estimated production units separate without changing quote arithmetic', () => {
+  const quote = { id: 'q', lead_id: 'l', status: 'draft', currency: 'INR', notes: null, quote_number: 'TEST-WEIGHT',
+    created_at: '2026-12-08', updated_at: '2026-12-08', current_version_id: null };
+  const line = {
+    id: 'roll', quote_id: 'q', product_id: null, quantity: 192865, unit_price: 233695.23 / 192865, currency: 'INR',
+    catalog_price_amount: null, catalog_price_currency: null, is_price_overridden: false, override_reason: null, notes: null,
+    line_type: 'packaging', frame_engine: 'frame_formula_v5', frame_supply_form: 'centre_seal_roll',
+    frame_weight_kg: '200',
+  };
+  const baseInput = { quotes:[quote], leads:[], versions:[], negotiations:[], communications:[], contracts:[], selectedQuoteId:'q', organizationId:STARK_PACKMATE_ID };
+  const build = (lineItems: (typeof line & { frame_customer_unit?: string })[]) => buildQuotesPageViewModel({ ...baseInput, lineItems }).items[0];
+  const rolled = build([line]);
+  assert.equal(rolled.subtotal, 233695.23);
+  assert.equal(rolled.lineItems[0].quantity, 192865);
+  assert.equal(rolled.lineItems[0].unitPrice, line.unit_price);
+  assert.deepEqual(rolled.lineItems[0].packagingDisplay, {
+    quantityLabel:'200 kg total weight', estimatedOutputLabel:'Est. 1,92,865 units (roll repeats)',
+    rate:233695.23 / 200, unit:'kg',
+  });
+  const perPiece = build([{ ...line, frame_customer_unit:'pcs' }]);
+  assert.equal(perPiece.subtotal, rolled.subtotal);
+  assert.deepEqual(perPiece.lineItems[0].packagingDisplay, {
+    quantityLabel:'1,92,865 pcs', estimatedOutputLabel:null, rate:line.unit_price, unit:'pcs',
+  });
+  const oldNoWeight = build([{ ...line, frame_weight_kg:'' }]);
+  assert.equal(oldNoWeight.subtotal, rolled.subtotal);
+  assert.deepEqual(oldNoWeight.lineItems[0].packagingDisplay, perPiece.lineItems[0].packagingDisplay);
+});
+
+test('saved weight is not used to guess a missing or fractional output; kg-priced pouches are not labeled roll repeats', () => {
+  assert.deepEqual(packagingQuantityDisplay({ unit:'kg', quantity:200.125, estimatedUnits:375, supplyForm:'centre_seal_pouch', currency:'USD' }),
+    { quantityLabel:'200.125 kg total weight', estimatedOutputLabel:'Est. 375 pcs' });
+  for (const estimatedUnits of [undefined, 0, -1, Number.NaN, 12.5]) {
+    assert.deepEqual(packagingQuantityDisplay({ unit:'kg', quantity:200, estimatedUnits, supplyForm:'centre_seal_roll' }),
+      { quantityLabel:'200 kg total weight', estimatedOutputLabel:null });
+  }
+  assert.deepEqual(packagingQuantityDisplay({ unit:'kg', quantity:NaN, estimatedUnits:10, supplyForm:'centre_seal_roll' }),
+    { quantityLabel:'Quantity not available', estimatedOutputLabel:null });
 });

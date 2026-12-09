@@ -115,7 +115,12 @@ function QuoteDetail({ item, onClose, organizationId, currentUserId, currentUser
           {item.lineItems.length ? item.lineItems.map((line) => (
             <div key={line.id} className="rounded-2xl border border-slate-200 p-3">
               <p className="text-sm font-black text-slate-950">{line.productName}</p>
-              <p className="mt-1 text-xs font-semibold text-slate-500">Qty {line.quantity} · {formatQuoteMoney(line.unitPrice, line.currency)} each</p>
+              <p className="mt-1 text-xs font-semibold text-slate-500">
+                {line.packagingDisplay
+                  ? `${line.packagingDisplay.quantityLabel} · ${formatQuoteMoney(line.packagingDisplay.rate, line.currency)} / ${line.packagingDisplay.unit === 'kg' ? 'kg' : 'pc'}`
+                  : `Qty ${line.quantity} · ${formatQuoteMoney(line.unitPrice, line.currency)} each`}
+              </p>
+              {line.packagingDisplay?.estimatedOutputLabel ? <p className="mt-1 text-xs font-semibold text-slate-500">{line.packagingDisplay.estimatedOutputLabel}</p> : null}
               {line.isPriceOverridden ? <p className="mt-2 rounded-xl bg-amber-50 px-2 py-1 text-xs font-bold text-amber-800">Price override: {line.overrideReason ?? 'No reason captured'}</p> : null}
             </div>
           )) : <p className="rounded-2xl bg-slate-50 p-3 text-sm font-semibold text-slate-500">No line items captured.</p>}

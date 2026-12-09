@@ -2,13 +2,15 @@
 
 import { useMemo, useState, useTransition } from 'react';
 import { convertQuickQuoteDraft } from '@/features/quotes/server/quick-quote-conversion-actions';
-import { findQuickQuoteCustomer, listQuickQuoteEstimates, saveQuickQuoteEstimate } from '@/features/quotes/server/quick-quote-estimate-actions';
+import { findQuickQuoteCustomer, listQuickQuoteEstimates, saveQuickQuoteEstimate, type QuickQuoteItem } from '@/features/quotes/server/quick-quote-estimate-actions';
 import { previewPackagingPricingV5 } from '@/features/packaging/server/pricing-v5-actions';
 import { previewPackagingFramePricingV5 } from '@/features/packaging/server/pricing-v5-frame-actions';
 import { previewStarkLabelQuote } from '@/features/packaging/server/stark-label-quote-actions';
 import { STARK_LABEL_WORKBOOK_SEED } from '@/lib/packaging-pricing-v5/stark-label-workbook';
+import { quickQuoteQuantityUnits, quickQuoteQuantityWeight, quickQuoteRollDisplay, type QuickQuoteRollDisplay } from './quick-quote-quantity-presentation';
 
 type Result = { quantity:number; unit:number; total:number; currency:string; weight:number|null; perKg:number|null; minimumOrder?:boolean };
+type BasketItem = QuickQuoteItem & { rollDisplay?: QuickQuoteRollDisplay };
 type Props = { sup:any; frame:any; manualFamilies:any[] };
 const LADDER=[1000,2000,3000,5000,10000,20000,30000,50000];
 const money=(n:number,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency:c,maximumFractionDigits:2}).format(n);
@@ -49,11 +51,11 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
   const [draftLabel,setDraftLabel]=useState('Call estimate');
   const [draftStatus,setDraftStatus]=useState('');
   const [savedDrafts,setSavedDrafts]=useState<any[]>([]);
-  const [basket,setBasket]=useState<any[]>([]);
+  const [basket,setBasket]=useState<BasketItem[]>([]);
 
-  const all=[...(sup?.families??[]).map((f:any)=>({id:'sup:'+f.id,label:f.name,kind:'sup',templateId:sup.templates?.[0]?.id})),
-    ...(frame?.templates??[]).map((t:any)=>({id:'frame:'+t.id,label:t.supply_label??t.name,kind:'frame',templateId:t.id})),
-    ...manualFamilies.map((f:any)=>({id:(f.slug==='labels'?'label:':'manual:')+f.id,label:f.name,kind:f.slug==='labels'?'label':'manual',templateId:''}))];
+  const all=[...(sup?.families??[]).map((f:any)=>({id:'sup:'+f.id,label:f.name,kind:'sup' as const,templateId:sup.templates?.[0]?.id})),
+    ...(frame?.templates??[]).map((t:any)=>({id:'frame:'+t.id,label:t.supply_label??t.name,kind:'frame' as const,templateId:t.id})),
+    ...manualFamilies.map((f:any)=>({id:(f.slug==='labels'?'label:':'manual:')+f.id,label:f.name,kind:f.slug==='labels'?('label' as const):('manual' as const),templateId:''}))];
   const chosen=all.find(f=>f.id===mode)??null;
   const frameTemplate=(frame?.templates??[]).find((t:any)=>String(t.id)===String(templateId))??null;
   const isFrameRoll=chosen?.kind==='frame'&&String(frameTemplate?.supply_form??'').endsWith('_roll');
@@ -68,6 +70,8 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
   const frameKey=JSON.stringify([templateId,construction?.id,width,height,print,qty,quantityUnit,extras]);
   const rows=chosen?.kind==='frame'&&pricedFrameKey!==frameKey?[]:pricedRows;
   const minimumOrder=rows.some(r=>r.minimumOrder);
+  const requestedRow=rows.find((r,i)=>!r.minimumOrder&&(isFrameRoll?i===0:r.quantity===Number(qty)));
+  const offerLabel=(r:Result)=>r.minimumOrder?'Minimum order':r===requestedRow?'Requested':null;
   // Mirror the canonical V5 Sales configurator: only conditional gusset routing
   // offers an actual choice. Required modes are resolved from size metadata.
   const askBottomPrint=chosen?.kind==='sup'
@@ -194,9 +198,12 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
       :rows.find(r=>r.quantity===selected);
     if(!r||!(r.unit>0)||!(r.quantity>0))return setError('Calculate or enter an approved price first.');
     const input=chosen.kind==='sup'?{size_profile_id:size?.id,custom_size:custom?{width_mm:Number(width),height_mm:Number(height),bottom_gusset_each_mm:Number(gusset)}:null,construction_id:construction?.id,print,quantity:r.quantity,bottom_print_mode:resolvedBottom,selected_charge_codes:currentExtras,manual_quote_charges:manualQuoteCharges}:chosen.kind==='frame'?{supply_form:frameTemplate?.supply_form,width_mm:Number(width),height_mm:Number(height),construction_id:construction?.id,print,quantity:r.quantity,commercial_bucket:null,selected_charge_codes:extras}:chosen.kind==='label'?{code:labelCode,width_mm:Number(width),height_mm:Number(height),quantity:r.quantity}:null;
-    setBasket(b=>[...b,{name:chosen.label,quantity:r.quantity,price:r.unit,currency:r.currency,engine:chosen.kind,templateId:templateId||null,familyId:chosen.kind==='frame'?String(frameTemplate?.family_id??''):chosen.id.split(':')[1],input,notes:chosen.kind==='sup'
+    const rollDisplay=isFrameRoll&&'weight' in r
+      ?quickQuoteRollDisplay({weightKg:r.weight,ratePerKg:r.perKg})
+      :undefined;
+    setBasket(b=>[...b,{name:chosen.label,quantity:r.quantity,price:r.unit,currency:r.currency,engine:chosen.kind,templateId:templateId||null,familyId:chosen.kind==='frame'?String(frameTemplate?.family_id??''):chosen.id.split(':')[1],input,rollDisplay,notes:chosen.kind==='sup'
       ?(custom?`Custom ${width} x ${height} mm`:`Size ${size?.name??''}`)+` · ${construction?.name??''}`
-      :chosen.kind==='frame'?`${width} x ${height} mm · ${construction?.name??''}${isFrameRoll?' · '+Number('weight' in r ? r.weight??0 : 0).toFixed(2)+' kg finished roll':''}`:chosen.kind==='label'?`${width} x ${height} mm · ${labelCode} · workbook-priced`:'Manual price · requires formal quote approval'}]);
+      :chosen.kind==='frame'?`${width} x ${height} mm · ${construction?.name??''}`:chosen.kind==='label'?`${width} x ${height} mm · ${labelCode} · workbook-priced`:'Manual price · requires formal quote approval'}]);
     setRows([]);setError('');
   }
   function convertDraft(){
@@ -277,27 +284,60 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
     {rows.length>0?<section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
       <h2 className="text-lg font-bold">3. Compare all valid quantity prices</h2>
       <p className="mb-3 text-xs text-slate-600">{minimumOrder?'Only the priced minimum order is shown. Your requested quantity has not been added.':'Requested quantity and valid engine-calculated alternatives appear. Frame-family alternatives offer genuine savings.'}</p>
+      {isFrameRoll?<p className="mb-3 text-xs text-slate-600 dark:text-slate-300">Rolls are quoted by finished laminate weight. Estimated output units are the unit-equivalent yield of the roll, not a count of finished pouches.</p>:null}
       <div className="grid gap-2 sm:hidden" aria-label="Mobile quantity price comparison">
         {rows.map(r=>{
-          const requested=rows.find(item=>!item.minimumOrder&&item.quantity===Number(qty));
-          const isRoll=chosen?.kind==='frame'&&String(frameTemplate?.supply_form??'').endsWith('_roll');
-          const displayPrice=isRoll&&r.perKg?r.perKg:r.unit;
-          const requestedPrice=isRoll&&requested?.perKg?requested.perKg:requested?.unit;
-          const saving=requestedPrice&&r.quantity>requested!.quantity&&requestedPrice>displayPrice
+          const roll=quickQuoteRollDisplay({weightKg:r.weight,ratePerKg:r.perKg});
+          const displayPrice=isFrameRoll?roll.ratePerKg:r.unit;
+          const requestedPrice=isFrameRoll?requestedRow?.perKg:requestedRow?.unit;
+          const saving=displayPrice!==null&&requestedPrice&&r.quantity>requestedRow!.quantity&&requestedPrice>displayPrice
             ?Math.round((1-displayPrice/requestedPrice)*1000)/10:null;
+          const label=offerLabel(r);
           return <button type="button" key={r.quantity} onClick={()=>setSelected(r.quantity)} aria-pressed={selected===r.quantity} className={'w-full rounded-2xl border p-3 text-left transition '+(selected===r.quantity?'border-blue-600 bg-blue-50 text-blue-950':'border-slate-200 bg-white text-slate-800')}>
-            <span className="flex items-center justify-between gap-2"><span className="text-sm font-bold">{r.quantity.toLocaleString('en-IN')} pcs{isRoll&&r.minimumOrder&&r.weight!=null?' · '+r.weight.toLocaleString('en-IN',{maximumFractionDigits:2})+' kg':''}{r.minimumOrder?' · Minimum order':r.quantity===Number(qty)?' · Requested':''}</span><span className="text-xs font-semibold">{selected===r.quantity?'✓ Selected':'Select'}</span></span>
-            <span className="mt-2 flex items-baseline justify-between gap-2"><span className="text-lg font-bold">{money(displayPrice,r.currency)} <span className="text-xs font-normal">{isRoll&&r.perKg?'/kg':'/unit'}</span></span>{saving!==null?<span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-bold text-emerald-800">{saving}% lower unit price</span>:null}</span>
-            <span className="mt-1 block text-xs">Total {money(r.total,r.currency)}{r.perKg&&!isRoll?' · '+money(r.perKg,r.currency)+'/kg':''}</span>
+            <span className="flex items-start justify-between gap-2">
+              <span className="text-sm font-bold">
+                {isFrameRoll?<><span className="block">Total weight: {quickQuoteQuantityWeight(roll.weightKg)}</span><span className="block">Est. output: {quickQuoteQuantityUnits(r.quantity)} units</span></>:<>{quickQuoteQuantityUnits(r.quantity)} pcs</>}
+                {label?<span className="block text-xs font-semibold">{label}</span>:null}
+              </span>
+              <span className="text-xs font-semibold">{selected===r.quantity?'✓ Selected':'Select'}</span>
+            </span>
+            <span className="mt-2 flex items-baseline justify-between gap-2"><span className="text-lg font-bold">{displayPrice===null?'Rate not available':money(displayPrice,r.currency)} {displayPrice===null?null:<span className="text-xs font-normal">{isFrameRoll?'/kg':'/unit'}</span>}</span>{saving!==null?<span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-bold text-emerald-800">{saving}% lower {isFrameRoll?'per-kg':'unit'} price</span>:null}</span>
+            <span className="mt-1 block text-xs">Total {money(r.total,r.currency)}{r.perKg&&!isFrameRoll?' · '+money(r.perKg,r.currency)+'/kg':''}</span>
           </button>;
         })}
       </div>
-      <div className="hidden overflow-x-auto sm:block"><table className="w-full min-w-[480px] text-sm"><thead><tr className="border-b text-left"><th className="p-2">Qty</th><th className="p-2">Unit price</th><th className="p-2">Total</th><th className="p-2">Per kg (if available)</th><th className="p-2">Pick</th></tr></thead><tbody>{rows.map(r=><tr key={r.quantity} className={'border-b '+(selected===r.quantity?'bg-blue-50 text-blue-900':'')}><td className="p-2 font-semibold">{r.quantity.toLocaleString('en-IN')}{r.minimumOrder?' · Minimum order':r.quantity===Number(qty)?' · Requested':''}{isFrameRoll&&r.minimumOrder&&r.weight!=null?<span className="block text-xs font-normal">{r.weight.toLocaleString('en-IN',{maximumFractionDigits:2})} kg finished roll</span>:null}</td><td className="p-2">{money(r.unit,r.currency)}</td><td className="p-2">{money(r.total,r.currency)}</td><td className="p-2">{r.perKg?money(r.perKg,r.currency):'—'}</td><td className="p-2"><input aria-label={'Select '+r.quantity} type="radio" checked={selected===r.quantity} onChange={()=>setSelected(r.quantity)}/></td></tr>)}</tbody></table></div>
+      <div className="hidden overflow-x-auto sm:block">
+        <table className="w-full min-w-[480px] text-sm">
+          <thead><tr className="border-b text-left">
+            {isFrameRoll?<><th scope="col" className="p-2">Total weight (kg)</th><th scope="col" className="p-2">Est. output (units)</th><th scope="col" className="p-2">Rate per kg</th></>:<><th scope="col" className="p-2">Quantity (pcs)</th><th scope="col" className="p-2">Unit price</th></>}
+            <th scope="col" className="p-2">Total</th>{!isFrameRoll?<th scope="col" className="p-2">Per kg (if available)</th>:null}<th scope="col" className="p-2">Pick</th>
+          </tr></thead>
+          <tbody>{rows.map(r=>{
+            const roll=quickQuoteRollDisplay({weightKg:r.weight,ratePerKg:r.perKg});
+            const label=offerLabel(r);
+            return <tr key={r.quantity} className={'border-b '+(selected===r.quantity?'bg-blue-50 text-blue-900':'')}>
+              {isFrameRoll?<><td className="p-2 font-semibold">{quickQuoteQuantityWeight(roll.weightKg)}{label?<span className="block text-xs font-normal">{label}</span>:null}</td><td className="p-2">{quickQuoteQuantityUnits(r.quantity)}</td><td className="p-2">{roll.ratePerKg===null?'Not available':money(roll.ratePerKg,r.currency)+'/kg'}</td></>:<><td className="p-2 font-semibold">{quickQuoteQuantityUnits(r.quantity)}{label?' · '+label:''}</td><td className="p-2">{money(r.unit,r.currency)}</td></>}
+              <td className="p-2">{money(r.total,r.currency)}</td>{!isFrameRoll?<td className="p-2">{r.perKg?money(r.perKg,r.currency):'—'}</td>:null}
+              <td className="p-2"><input aria-label={isFrameRoll?`Select ${quickQuoteQuantityWeight(roll.weightKg)}, estimated ${quickQuoteQuantityUnits(r.quantity)} units`:`Select ${r.quantity} pieces`} type="radio" checked={selected===r.quantity} onChange={()=>setSelected(r.quantity)}/></td>
+            </tr>;
+          })}</tbody>
+        </table>
+      </div>
       <button disabled={pending||!rows.some(r=>r.quantity===selected)} onClick={addLine} className="mt-4 min-h-12 w-full rounded-xl bg-emerald-700 px-4 py-3 font-bold text-white disabled:opacity-50">Add Selected Price to Internal Basket</button>
     </section>:null}
     <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
       <h2 className="text-lg font-bold">4. Internal estimate basket ({basket.length})</h2>
-      {basket.length?basket.map((b,i)=><div key={i} className="my-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div className="text-sm"><strong>{b.name}</strong><p>{b.notes}</p><p>{b.quantity.toLocaleString('en-IN')} × {money(b.price,b.currency)}</p></div><button onClick={()=>setBasket(v=>v.filter((_,n)=>i!==n))} className="min-h-11 rounded-lg border px-3 text-sm">Remove</button></div>):<p className="mt-2 text-sm text-slate-500">Add a priced product to begin. No lead or formal quote has been created.</p>}
+      {basket.length?basket.map((b,i)=>{
+        const roll=b.engine==='frame'&&String(b.input?.supply_form??'').endsWith('_roll')
+          ?quickQuoteRollDisplay(b.rollDisplay,b.notes):null;
+        const notes=roll?b.notes.replace(/ · \d+(?:\.\d{1,2})? kg finished roll$/,''):b.notes;
+        return <div key={i} className="my-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3">
+          <div className="text-sm"><strong>{b.name}</strong><p>{notes}</p>
+            {roll?<><p>Total weight: {quickQuoteQuantityWeight(roll.weightKg)} · Est. output: {quickQuoteQuantityUnits(b.quantity)} units</p><p>{roll.ratePerKg===null?'Rate per kg not available':`Rate: ${money(roll.ratePerKg,b.currency)}/kg`} · Total {money(b.quantity*b.price,b.currency)}</p></>:<p>{quickQuoteQuantityUnits(b.quantity)} pcs × {money(b.price,b.currency)}</p>}
+          </div>
+          <button onClick={()=>setBasket(v=>v.filter((_,n)=>i!==n))} className="min-h-11 rounded-lg border px-3 text-sm">Remove</button>
+        </div>;
+      }):<p className="mt-2 text-sm text-slate-500">Add a priced product to begin. No lead or formal quote has been created.</p>}
       {basket.length?<p className="mt-3 text-sm font-bold">Total internal estimate: {money(basket.reduce((s,r)=>s+r.quantity*r.price,0))}</p>:null}
       <div className="mt-4 space-y-3 rounded-xl border border-slate-200 p-3">
         <label className="block text-sm">Internal estimate name<input className={field} value={draftLabel} maxLength={100} onChange={e=>setDraftLabel(e.target.value)}/></label>

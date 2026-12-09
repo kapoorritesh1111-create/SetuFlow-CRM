@@ -1,3 +1,5 @@
+import { resolveFrameQuotePresentation } from '@/lib/packaging-pricing-v5/customer-quote-unit';
+import { packagingQuantityDisplay } from './packaging-quantity-display';
 import type { QuoteHistoryItem, QuoteWorkspaceListItem, QuotesWorkspaceViewModel } from '@/features/quotes/types/workspace';
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
 import { buildApprovalSendHref, buildLeadQuoteHref, buildLeadWorkflowHref, buildOrdersHref } from '@/lib/workflow/handoffs';
@@ -34,6 +36,11 @@ type QuoteLineItemRow = {
   quote_id: string | null;
   product_id: string | null;
   quantity: number | string | null;
+  line_type?: string | null;
+  frame_engine?: string | null;
+  frame_supply_form?: string | null;
+  frame_customer_unit?: string | null;
+  frame_weight_kg?: string | null;
   unit_price: number | string | null;
   currency: string | null;
   catalog_price_amount: number | string | null;
@@ -203,12 +210,27 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
       const lineCurrency = unitPrice === catalogPriceAmount && catalogPriceAmount != null
         ? (line.catalog_price_currency ?? (product as ProductRow | null | undefined)?.catalogPriceCurrency ?? line.currency ?? quote.currency)
         : (line.currency ?? quote.currency);
+      const frame = line.line_type === 'packaging' ? resolveFrameQuotePresentation({
+        quantity: line.quantity,
+        unit_price: line.unit_price,
+        input_snapshot_json: { calculation_engine_key: line.frame_engine, input: { supply_form: line.frame_supply_form } },
+        pricing_breakdown_json: {
+          customer_quote_unit: line.frame_customer_unit,
+          roll_weight: { finished_weight_kg: line.frame_weight_kg },
+        },
+      }) : null;
       return {
         id: line.id,
         quoteId: quote.id,
         productId: line.product_id,
         productName: product?.name ?? product?.sku ?? line.notes ?? `Line ${index + 1}`,
         quantity,
+        ...(frame ? { packagingDisplay: {
+          ...packagingQuantityDisplay({ unit: frame.unit, quantity: frame.displayQuantity, estimatedUnits: frame.productionQuantity,
+            supplyForm: line.frame_supply_form, currency: lineCurrency }),
+          rate: frame.unit === 'kg' ? frame.displayPrice : unitPrice,
+          unit: frame.unit,
+        } } : {}),
         unitPrice,
         currency: lineCurrency,
         catalogPriceAmount,

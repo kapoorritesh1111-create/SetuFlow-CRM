@@ -161,7 +161,9 @@ export default async function QuotePage({
         templateId:String(line.packaging_template_id??''),notes:String(line.notes??'')};
     }) : [];
   const savedPricingV5Lines = activeQuote ? listPricingV5SavedLineSummaries(activeQuote.lineItems as any[]) : [];
-  const savedPricingV5FrameLines = activeQuote ? listPricingV5FrameSavedLineSummaries(activeQuote.lineItems as any[]) : [];
+  const savedFrameQuantities = new Map((activeQuote?.lineItems ?? []).map((line: any) => [String(line.id), Number(line.quantity)]));
+  const savedPricingV5FrameLines = activeQuote ? listPricingV5FrameSavedLineSummaries(activeQuote.lineItems as any[])
+    .map(line => ({ ...line, productionQuantity: savedFrameQuantities.get(line.lineId) })) : [];
   const savedLabelLines = activeQuote ? (activeQuote.lineItems as any[])
     .filter((line:any)=>String(line.input_snapshot_json?.calculation_engine_key??'')==='label_workbook_v5')
     .map((line:any)=>({

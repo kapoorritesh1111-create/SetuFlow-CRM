@@ -1,3 +1,5 @@
+import { packagingQuantityDisplay } from '@/features/quotes/logic/packaging-quantity-display';
+import { resolveFrameQuotePresentation } from '@/lib/packaging-pricing-v5/customer-quote-unit';
 import StarkPackagingHsnPanel from './stark-packaging-hsn-panel';
 import { quoteLineGst, STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { summarizeStarkQuotePreview, useStarkReference } from '@/lib/quotes/stark-reference-data';
@@ -93,11 +95,26 @@ function ReviewStep({ data, quote, embedded = false }: { data: LeadProfileData; 
           const customerItemLabel=isCustomSup
             ? `Stand Up Pouches · ${Number(customSize.width_mm)} × ${Number(customSize.height_mm)} mm · BG ${Number(customSize.bottom_gusset_each_mm)}+${Number(customSize.bottom_gusset_each_mm)}`
             : (item.notes||item.product_name||'Product');
+          const currency = item.currency || quoteCurrency(data,quote);
+          const supplyForm = item.input_snapshot_json?.input?.supply_form;
+          const view = isPackaging ? resolveFrameQuotePresentation(item) : null;
+          const quantity = view ? packagingQuantityDisplay({
+            unit: view.unit, quantity: view.displayQuantity, estimatedUnits: view.productionQuantity, supplyForm, currency,
+          }) : null;
+          const inlineQuantityUnit = view?.unit === 'kg'
+            ? String(supplyForm ?? '').endsWith('_roll') ? 'Roll repeats' : 'Pieces'
+            : undefined;
           return <div key={item.id||index} className="grid min-w-0 gap-3 p-3 text-sm md:grid-cols-[minmax(0,1fr)_100px_120px_minmax(180px,1fr)] md:items-center">
             <div><div className="font-bold text-slate-900">{customerItemLabel}</div>{isV5&&!isCustomSup?<div className="mt-1 text-[10px] font-black uppercase tracking-wide text-emerald-600">Approved pricing</div>:source==='lead_requirement'?<div className="mt-1 text-[10px] font-black uppercase tracking-wide text-amber-600">Captured Requirement</div>:null}</div>
-            <span className="font-semibold text-slate-600">Qty {defaultMoq(item).toLocaleString()}</span>
-            <span className="font-black text-slate-950">{money(finalPrice(item)*defaultMoq(item),item.currency||quoteCurrency(data,quote))}</span>
-            {embedded&&item.id?<QuoteReviewLineActions quoteId={quote.id} leadId={data.lead!.id} lineId={String(item.id)} editHref={editHref} editLabel={editLabel} quantity={defaultMoq(item)} isPricingV5={isV5}/>:null}
+            <div className="font-semibold text-slate-600">
+              {quantity?.quantityLabel ?? `Qty ${defaultMoq(item).toLocaleString()}`}
+              {quantity?.estimatedOutputLabel ? <div className="mt-1 text-xs">{quantity.estimatedOutputLabel}</div> : null}
+            </div>
+            <div className="font-black text-slate-950">
+              {money(finalPrice(item)*defaultMoq(item),currency)}
+              {view?.unit === 'kg' ? <div className="mt-1 text-xs font-semibold text-slate-600">{money(view.displayPrice,currency)} / kg</div> : null}
+            </div>
+            {embedded&&item.id?<QuoteReviewLineActions quoteId={quote.id} leadId={data.lead!.id} lineId={String(item.id)} editHref={editHref} editLabel={editLabel} quantity={defaultMoq(item)} quantityUnit={inlineQuantityUnit} isPricingV5={isV5}/>:null}
           </div>;
         })}
         {optionalCharges.map((charge:any,index:number)=><div key={charge.id||`charge-${index}`} className="grid grid-cols-[minmax(0,1fr)_65px_95px] gap-2 p-3 text-xs sm:grid-cols-[minmax(0,1fr)_80px_120px] sm:gap-3 sm:text-sm"><span className="font-bold">{charge.label||'Additional charge'}</span><span>Qty 1</span><span className="text-right font-black">{money(Number(charge.amount??0),charge.currency||quoteCurrency(data,quote))}</span></div>)}

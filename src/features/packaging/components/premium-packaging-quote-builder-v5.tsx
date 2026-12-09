@@ -1,4 +1,5 @@
 'use client';
+import { packagingQuantityDisplay } from '@/features/quotes/logic/packaging-quantity-display';
 import {setStarkFrameCustomerQuoteUnit} from '@/features/packaging/server/customer-quote-unit-actions';
 
 import { useEffect, useMemo, useState, useTransition } from 'react';
@@ -11,6 +12,18 @@ import { adjustPackagingPricingV5QuoteLine, removePackagingPricingV5QuoteLine } 
 
 type FamilyKey='sup'|'center-seal'|'3ss'|'labels';
 type Intent={lineId:string;mode:'edit'|'duplicate'}|null;
+
+function savedQuantityLabel(line: any, currency: string){
+  const perKg = line.customerQuoteUnit === 'kg' && Number(line.finishedWeightKg) > 0;
+  const labels = packagingQuantityDisplay({
+    unit: perKg ? 'kg' : 'pcs',
+    quantity: Number(perKg ? line.finishedWeightKg : line.quantity),
+    estimatedUnits: line.productionQuantity,
+    supplyForm: line.supplyForm,
+    currency,
+  });
+  return [labels.quantityLabel, labels.estimatedOutputLabel].filter(Boolean).join(' · ');
+}
 
 function money(value:number,currency:string){
   if (!Number.isFinite(value)) return '—';
@@ -89,6 +102,11 @@ export default function PremiumPackagingQuoteBuilderV5({
     return frameSavedLines.filter((line:any)=>ids.has(String(line.templateId)));
   },[filteredFrame,frameSavedLines]);
   const pricedLineCount=supSavedLines.length+frameSavedLines.length+labelSavedLines.length;
+  const quotedWeight = frameSavedLines.reduce((total, line) => (
+    line.customerQuoteUnit === 'kg' && Number.isFinite(Number(line.finishedWeightKg)) && Number(line.finishedWeightKg) > 0
+      ? total + Number(line.finishedWeightKg)
+      : total
+  ), 0);
   const lineCount=Math.max(quoteLineCount,pricedLineCount);
   useEffect(()=>{setStep(Math.min(4,Math.max(1,initialStep||1)));},[initialStep]);
   useEffect(()=>{
@@ -213,7 +231,7 @@ export default function PremiumPackagingQuoteBuilderV5({
     <div className="bg-[radial-gradient(circle_at_top_right,_rgba(45,212,191,0.20),_transparent_32%),linear-gradient(135deg,#07111f_0%,#0f2137_52%,#123c4b_100%)] px-5 py-5 text-white sm:px-6">
       <div className="flex flex-wrap items-start justify-between gap-5">
         <div><div className="flex flex-wrap items-center gap-2"><span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.16em] text-teal-200">Packaging Quote Studio</span><span className="rounded-full border border-emerald-300/20 bg-emerald-300/10 px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.14em] text-emerald-200">Approved pricing</span></div><h1 className="mt-3 text-2xl font-black sm:text-3xl">{buyerName||'Buyer quote'}</h1><div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-slate-300"><span>{quoteNumber}</span><span className="capitalize">{status}</span><span>{currency}</span></div></div>
-        <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:w-auto sm:min-w-[360px] sm:grid-cols-3"><div className="rounded-2xl border border-white/10 bg-white/10 p-3"><div className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">Priced items</div><div className="mt-1 text-xl font-black">{pricedLineCount}</div></div><div className="rounded-2xl border border-white/10 bg-white/10 p-3"><div className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">Requested qty</div><div className="mt-1 text-lg font-black">{requestedQuantity>0?Number(requestedQuantity).toLocaleString():'—'}</div></div><div className="rounded-2xl border border-white/10 bg-white/10 p-3"><div className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">Current value</div><div className="mt-1 break-words text-base font-black sm:text-lg">{quoteTotal>0?money(quoteTotal,currency):lineCount>0?'Pricing pending':'—'}</div></div></div>
+        <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:w-auto sm:min-w-[360px] sm:grid-cols-3"><div className="rounded-2xl border border-white/10 bg-white/10 p-3"><div className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">Priced items</div><div className="mt-1 text-xl font-black">{pricedLineCount}</div></div><div className="rounded-2xl border border-white/10 bg-white/10 p-3"><div className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">{quotedWeight > 0 ? 'Quoted weight' : 'Requested qty'}</div><div className="mt-1 text-lg font-black">{quotedWeight > 0 ? quotedWeight.toLocaleString('en-IN', { maximumFractionDigits: 6 }) + ' kg' : requestedQuantity>0?Number(requestedQuantity).toLocaleString():'—'}</div></div><div className="rounded-2xl border border-white/10 bg-white/10 p-3"><div className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">Current value</div><div className="mt-1 break-words text-base font-black sm:text-lg">{quoteTotal>0?money(quoteTotal,currency):lineCount>0?'Pricing pending':'—'}</div></div></div>
       </div>
       <div className="mt-5 grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">{steps.map(([no,label,sub],idx)=>{const n=idx+1;const current=n===step;const complete=n<step;return <button type="button" onClick={()=>goStep(n)} key={label} className={'rounded-2xl border px-3 py-3 text-left transition '+(current?'border-teal-300 bg-teal-300/15':complete?'border-emerald-300/20 bg-emerald-300/10':'border-white/10 bg-white/5 hover:bg-white/10')}><div className={'flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-black '+(current?'bg-teal-300 text-slate-950':complete?'bg-emerald-400 text-slate-950':'bg-white/10 text-white')}>{complete?'✓':no}</div><div className="mt-2 text-xs font-black">{label}</div><div className="mt-0.5 text-[9px] font-semibold text-slate-400">{sub}</div></button>})}</div>
     </div>
@@ -238,7 +256,7 @@ export default function PremiumPackagingQuoteBuilderV5({
             const family:FamilyKey=labelSavedLines.some((saved:any)=>String(saved.lineId)===id)?'labels':supSavedLines.some((saved:any)=>String(saved.lineId)===id)?'sup':String(line.familySlug??line.family_slug??'').includes('3') || String(line.supplyForm??'').includes('three_side')?'3ss':'center-seal';
             return <div key={id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-100 bg-white p-3">
               <div><p className="text-sm font-black text-slate-900">{String(line.label??familyMeta(family).label)}</p>
-                <p className="text-xs font-semibold text-slate-600">{savedSizeLabel(line,family,supSizeById)} · {line.customerQuoteUnit==='kg'&&Number(line.finishedWeightKg)>0?`${Number(line.finishedWeightKg).toLocaleString()} kg · ${money(Number(line.displayUnitPrice),currency)}/kg`:`Qty ${Number(line.quantity??0).toLocaleString()} · ${money(Number(line.unitPrice??0),currency)}/pc`}</p></div>
+                <p className="text-xs font-semibold text-slate-600">{savedSizeLabel(line,family,supSizeById)} · {savedQuantityLabel(line,currency)} · {line.customerQuoteUnit==='kg'&&Number(line.finishedWeightKg)>0?money(Number(line.displayUnitPrice),currency)+'/kg':money(Number(line.unitPrice??0),currency)+'/pc'}</p></div>
               {family!=='sup'&&family!=='labels'?<label className="text-xs font-bold text-slate-700">Customer quotation price
                 <select aria-label="Customer quotation price unit" disabled={pending} value={line.customerQuoteUnit??(String(line.supplyForm).endsWith('_roll')?'kg':'pcs')} onChange={e=>updateQuoteUnit(id,e.target.value as 'kg'|'pcs')} className="ml-2 rounded-lg border border-blue-200 bg-white p-2">
                   <option value="pcs">Per piece</option><option value="kg" disabled={!(Number(line.finishedWeightKg)>0)}>Per kg</option>
@@ -303,7 +321,7 @@ export default function PremiumPackagingQuoteBuilderV5({
                     <option value="pcs">Per piece</option><option value="kg" disabled={!(Number(line.finishedWeightKg)>0)}>Per kg</option>
                   </select>
                 </label>:null}
-                <p className="mt-2 text-xs font-semibold text-slate-700">{line.customerQuoteUnit==='kg'&&Number(line.finishedWeightKg)>0?`${Number(line.finishedWeightKg).toLocaleString()} kg · ${money(Number(line.displayUnitPrice),currency)} / kg`:`Qty ${Number(line.quantity??0).toLocaleString()} · ${money(Number(line.unitPrice??0),currency)} / pc`}</p>
+                <p className="mt-2 text-xs font-semibold text-slate-700">{savedQuantityLabel(line,currency)} · {line.customerQuoteUnit==='kg'&&Number(line.finishedWeightKg)>0?money(Number(line.displayUnitPrice),currency)+' / kg':money(Number(line.unitPrice??0),currency)+' / pc'}</p>
                 <p className="text-sm font-black text-slate-900">{money(Number(line.quantity??0)*Number(line.unitPrice??0),currency)}</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button type="button" onClick={()=>manageLine(id,family,'edit')} className="rounded-lg border border-blue-200 bg-white px-2.5 py-2 text-[11px] font-bold text-blue-800">Edit</button>
@@ -357,11 +375,10 @@ export default function PremiumPackagingQuoteBuilderV5({
         {[...supSavedLines,...frameSavedLines,...labelSavedLines].length ? [...supSavedLines,...frameSavedLines,...labelSavedLines].map((line:any)=>{
           const lineId=String(line.lineId??'');
           const basePrice=Number(line.baseUnitPrice??line.unitPrice??0);
-          const quantity=Number(line.quantity??0);
           const lineFamily:FamilyKey = labelSavedLines.some((item:any)=>String(item.lineId)===lineId)?'labels':supSavedLines.some((item:any)=>String(item.lineId)===lineId) ? 'sup' : (String(line.familySlug??line.family_slug??'').includes('3') || String(line.supplyForm??'').includes('three_side')?'3ss':'center-seal');
           return <div key={lineId} className="rounded-2xl border border-slate-200 p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div><p className="text-sm font-black text-slate-950">{String(line.label??familyMeta(lineFamily).label)}</p><p className="mt-1 text-xs font-semibold text-slate-500">{savedSizeLabel(line,lineFamily,supSizeById)} · {lineFamily!=='sup'&&line.customerQuoteUnit==='kg'&&Number(line.finishedWeightKg)>0?`${Number(line.finishedWeightKg).toLocaleString('en-IN',{maximumFractionDigits:2})} kg · ${money(Number(line.displayUnitPrice),currency)} / kg`:`Qty ${quantity>0?quantity.toLocaleString():'—'} · ${basePrice>0?money(Number(line.unitPrice??basePrice),currency)+' / pc':'Approved pricing'}`}</p></div>
+              <div><p className="text-sm font-black text-slate-950">{String(line.label??familyMeta(lineFamily).label)}</p><p className="mt-1 text-xs font-semibold text-slate-500">{savedSizeLabel(line,lineFamily,supSizeById)} · {savedQuantityLabel(line,currency)} · {lineFamily!=='sup'&&line.customerQuoteUnit==='kg'&&Number(line.finishedWeightKg)>0?money(Number(line.displayUnitPrice),currency)+' / kg':basePrice>0?money(Number(line.unitPrice??basePrice),currency)+' / pc':'Approved pricing'}</p></div>
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={()=>manageLine(lineId,lineFamily,'edit')} className="min-h-11 rounded-xl border border-blue-200 px-3 text-xs font-bold text-blue-700">Edit qty / spec</button>
                 <button type="button" onClick={()=>manageLine(lineId,lineFamily,'duplicate')} className="min-h-11 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700">Duplicate</button>

@@ -46,7 +46,11 @@ test('mobile Quick Quote shows usable price cards without overriding the pricing
   assert.match(quote, /sm:hidden/);
   assert.match(quote, /hidden overflow-x-auto sm:block/);
   assert.match(quote, /requestedPrice>displayPrice/);
-  assert.match(quote, /r\.perKg\?r\.perKg:r\.unit/);
+  assert.match(quote, /weightKg:r\.weight,ratePerKg:r\.perKg/);
+  assert.match(quote, /isFrameRoll\?roll\.ratePerKg:r\.unit/);
+  assert.match(quote, /Total weight:/);
+  assert.match(quote, /Est\. output:/);
+  assert.match(quote, /displayPrice===null\?'Rate not available'/);
   assert.match(quote, /previewPackagingPricingV5/);
   assert.match(quote, /previewPackagingFramePricingV5/);
   assert.match(quote, /previewStarkLabelQuote/);

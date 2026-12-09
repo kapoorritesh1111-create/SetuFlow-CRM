@@ -1,3 +1,4 @@
+import { packagingQuantityDisplay } from '@/features/quotes/logic/packaging-quantity-display';
 import { resolveStarkPackagingIdentity, resolveVerifiedStarkPackagingHsn } from '@/lib/quotes/stark-item-identity';
 import { allocateStarkItemCodes, readStarkHsnReviews } from '@/lib/quotes/stark-hsn-reviews.server';
 import { getFrozenStarkRender } from '@/lib/quotes/stark-quote-render-context.server';
@@ -30,7 +31,7 @@ const NL = String.fromCharCode(10);
 const BS = String.fromCharCode(92);
 
 type PdfText = { x: number; y: number; text: string; size: number; bold: boolean; color: string; right: boolean };
-type PdfRow = { sku: string; itemCode?: string; hsn?: string; referenceDetails?: string[]; product: string; family?: string; size?: string; construction?: string; detailLine?: string; specification?: string; specification2?: string; qty: number; basis: string; casePrice: number; total: number };
+type PdfRow = { sku: string; itemCode?: string; hsn?: string; referenceDetails?: string[]; estimatedOutputLabel?: string | null; product: string; family?: string; size?: string; construction?: string; detailLine?: string; specification?: string; specification2?: string; qty: number; basis: string; casePrice: number; total: number };
 type PdfData = {
   quoteNo: string;
   volumeSuggestions?: string[];
@@ -291,6 +292,7 @@ function buildPdf(data: PdfData) {
     const constructionLines=wrapPdf(row.construction || row.specification2 || '-', 174, 4.65, false, 2);
     constructionLines.forEach((value,lineIndex)=>put(236,y-5-lineIndex*9,value,4.65,lineIndex===0, lineIndex===0?INK:MUTED));
     if(row.detailLine) put(236,y-27,clip(row.detailLine,70),4.2,false,MUTED);
+    if(row.estimatedOutputLabel) put(48,y-30,row.estimatedOutputLabel,5,false,MUTED);
     put(424, y-8, Number(row.qty||0).toLocaleString('en-IN',{maximumFractionDigits:2}),5.25,true,INK,true);
     put(458, y-8, row.basis,5.1,false,MUTED);
     put(526, y-8, money(row.casePrice,data.currency),5.25,true,INK,true);
@@ -471,6 +473,7 @@ function buildPdf(data: PdfData) {
       if(row.specification2)cPut(58,cy-19,clip(row.specification2,112),4.15,false,MUTED);
       cPut(362,cy-6,Number(row.qty || 0).toLocaleString('en-IN',{maximumFractionDigits:2}),5.2,false,INK,true);
       cPut(404,cy-6,row.basis,5.2);
+      if(row.estimatedOutputLabel) cPut(439,cy-15,row.estimatedOutputLabel,4.9,false,MUTED,true);
       cPut(478,cy-6,money(row.casePrice,data.currency),5.2,false,INK,true);
       cPut(582,cy-6,money(row.total,data.currency),5.2,false,INK,true);
       cy -= rowHeight;
@@ -715,7 +718,7 @@ async function buildStarkReferenceData(input: {
     shippedTo: shipping,
     shippingDetails: strings(settings.dispatch_lines, input.exportDestination ? 'Destination: ' + input.exportDestination : ''),
     rows: input.rows.map(row => ({
-      product: row.product, size: row.size, details: row.referenceDetails ?? [],
+      product: row.product, size: row.size, details: [...(row.estimatedOutputLabel ? [row.estimatedOutputLabel] : []), ...(row.referenceDetails ?? [])],
       itemCode: row.itemCode, hsn: row.hsn,
       quantity: row.qty.toLocaleString(currency === 'INR' ? 'en-IN' : 'en-GB', { maximumFractionDigits: 6 }) +
         (['pcs','kg'].includes(row.basis) ? ' ' + row.basis : ''),
@@ -970,7 +973,11 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
         ? resolveVerifiedStarkPackagingHsn(identity,identity && reviewedHsn.get(identity.key),
           line.product_variant_id ? (variant.product_id === line.product_id ? variant : null) : product)
         : savedHsnCodes.map(value=>text(value,'')).find(Boolean) || '';
-      return { sku: text(product.sku_code ?? product.sku,'PKG'), product: productName, itemCode, hsn,
+      const { estimatedOutputLabel } = packagingQuantityDisplay({
+        unit: view.unit, quantity: view.displayQuantity, estimatedUnits: view.productionQuantity,
+        supplyForm: input.supply_form, currency,
+      });
+      return { sku: text(product.sku_code ?? product.sku,'PKG'), product: productName, itemCode, hsn, estimatedOutputLabel,
         referenceDetails, family: text(family.name,''), size, construction: constructionName || structureLabel, detailLine, specification: details, specification2: technical, qty: view.isFrame?view.displayQuantity:qty, basis:view.isFrame?(view.unit==='kg'?'kg':'pcs'):'pcs', casePrice:view.isFrame?view.displayPrice:unitPrice, total:qty*unitPrice };
     }
     const product: any = productMap.get(line.product_id) ?? {};

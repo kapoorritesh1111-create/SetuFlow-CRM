@@ -546,19 +546,20 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
   const leadIds = [...new Set(quotes.map((q: any) => q.lead_id).filter(Boolean))];
   const quoteIds = quotes.map((q: any) => q.id);
 
+  const lineItemFields = 'id, quote_id, product_id, quantity, unit_price, currency, catalog_price_amount, catalog_price_currency, is_price_overridden, override_reason, notes, line_type, frame_engine:input_snapshot_json->>calculation_engine_key, frame_supply_form:input_snapshot_json->input->>supply_form, frame_customer_unit:pricing_breakdown_json->>customer_quote_unit, frame_weight_kg:pricing_breakdown_json->roll_weight->>finished_weight_kg';
   const [leadsResult, versionsResult, negotiationsResult, communicationsResult, contractsResult, lineItemsResult, lifecycleEventsResult] = await Promise.all([
     db.from('leads').select('id, company_name, contact_name, lead_type').eq('organization_id', organizationId).in('id', leadIds),
     db.from('quote_versions').select('id, quote_id, version_no, status, created_at, approved_at, sent_at, valid_until').in('quote_id', quoteIds).order('created_at', {ascending: false}),
     db.from('quote_negotiation_events').select('id, quote_id, event_type, message, created_at, actor_name').in('quote_id', quoteIds).order('created_at', {ascending: false}),
     db.from('communications').select('id, quote_id, subject, summary, status, created_at').in('quote_id', quoteIds).order('created_at', {ascending: false}),
     db.from('contracts').select('id, quote_id, status, signed_at, starts_on, commercial_lock_state, commercial_snapshot').eq('organization_id', organizationId).in('quote_id', quoteIds),
-    db.from('quote_line_items').select('id, quote_id, product_id, quantity, unit_price, currency, catalog_price_amount, catalog_price_currency, is_price_overridden, override_reason, notes').in('quote_id', quoteIds),
+    db.from('quote_line_items').select(lineItemFields).in('quote_id', quoteIds),
     db.from('quote_lifecycle_events').select('id, quote_id, event_type, outcome, message, created_at').eq('organization_id', organizationId).in('quote_id', quoteIds).order('created_at', { ascending: false }),
   ]);
 
   const focusId = requestedQuote?.id;
   const [focusedLines, focusedVersions, focusedLead, focusedContract] = focusId ? await Promise.all([
-    db.from('quote_line_items').select('id, quote_id, product_id, quantity, unit_price, currency, catalog_price_amount, catalog_price_currency, is_price_overridden, override_reason, notes').eq('quote_id', focusId),
+    db.from('quote_line_items').select(lineItemFields).eq('quote_id', focusId),
     db.from('quote_versions').select('id, quote_id, version_no, status, created_at, approved_at, sent_at, valid_until').eq('quote_id', focusId).order('created_at', {ascending: false}),
     db.from('leads').select('id, company_name, contact_name, lead_type').eq('organization_id', organizationId).eq('id', requestedQuote.lead_id),
     db.from('contracts').select('id, quote_id, status, signed_at, starts_on, commercial_lock_state, commercial_snapshot').eq('organization_id', organizationId).eq('quote_id', focusId),
@@ -1047,7 +1048,8 @@ export default async function QuotesPage({ searchParams }: { searchParams?: { qu
                       <div key={line.id} style={{display:'flex',justifyContent:'space-between',gap:'12px',borderBottom:'1px solid #f1f5f9',paddingBottom:'8px'}}>
                         <div style={{minWidth:0}}>
                           <div style={{fontSize:'12px',fontWeight:850,color:'#0f172a',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{line.productName}</div>
-                          <div style={{fontSize:'10px',color:'#64748b'}}>Qty {line.quantity}{line.isPriceOverridden ? ' · adjusted' : ''}</div>
+                          <div style={{fontSize:'10px',color:'#64748b'}}>{line.packagingDisplay?.quantityLabel ?? `Qty ${line.quantity}`}{line.packagingDisplay?.unit === 'kg' ? ` · ${formatQuoteMoney(line.packagingDisplay.rate, line.currency)} / kg` : ''}{line.isPriceOverridden ? ' · adjusted' : ''}</div>
+                          {line.packagingDisplay?.estimatedOutputLabel ? <div style={{fontSize:'10px',color:'#64748b'}}>{line.packagingDisplay.estimatedOutputLabel}</div> : null}
                         </div>
                         <div style={{fontSize:'12px',fontWeight:900,color:'#0b2e4a',whiteSpace:'nowrap'}}>{formatQuoteMoney(line.quantity*(line.unitPrice??0),line.currency)}</div>
                       </div>

@@ -11,6 +11,12 @@ export type QuoteWorkspaceLineItem = {
   productId: string | null;
   productName: string;
   quantity: number;
+  packagingDisplay?: {
+    quantityLabel: string;
+    estimatedOutputLabel: string | null;
+    rate: number | null;
+    unit: 'kg' | 'pcs';
+  };
   unitPrice: number | null;
   currency: string | null;
   catalogPriceAmount: number | null;
