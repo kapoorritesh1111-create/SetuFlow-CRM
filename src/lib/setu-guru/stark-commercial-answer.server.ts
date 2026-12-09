@@ -1,4 +1,5 @@
 import { GURU_STARK_ORG, type GuruLearningAccess } from './learning-access.server';
+import { resolveFrameFamilyGeometryV5 } from '@/lib/packaging-pricing-v5/frame-family-geometry';
 import { readStarkCommercialIntent } from './stark-commercial-intent';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { hasWorkspaceCapability } from '@/lib/workspace/permissions';
@@ -12,7 +13,7 @@ const manualTerms: Record<string, RegExp> = {
   'courier-bags': /\bcourier[ -]?bags?\b/,
 };
 const quoteLink = '/quick-quote' as const;
-const citation = { title: 'Stark packaging and Quick Quote', version: 1 as const, source: 'stark_commercial' as const };
+const citation = { title: 'Stark packaging and Quick Quote', version: 2 as const, source: 'stark_commercial' as const };
 const result = (answer: string, withQuickQuote = true) => ({ answer, citation, ...(withQuickQuote ? { href: quoteLink } : {}) });
 const quick = 'Use Quick Quote for the published estimate; it does not send or approve a quotation.';
 const unavailable = 'I could not verify current published options for this request. I will not guess a specification, minimum or price. ' + quick;
@@ -20,7 +21,7 @@ const unavailable = 'I could not verify current published options for this reque
 export async function getStarkCommercialAnswer(access: GuruLearningAccess, question: string) {
   const intent = readStarkCommercialIntent(question);
   if (!intent || access.organizationId !== GURU_STARK_ORG) return null;
-  const {q,sup,center,three,labels,manual,scopes,catalog,privateCost,workbookReference}=intent;
+  const {q,sup,center,three,labels,manual,scopes,catalog,privateCost,workbookReference,moq,dimensions}=intent;
   const ws = await getWorkspaceAccess().catch(() => null);
   if (!ws || ws.user?.id !== access.userId || ws.organization?.id !== GURU_STARK_ORG || ws.membership?.is_active !== true) return null;
   if (!hasWorkspaceCapability(ws.currentRoles, 'packaging.order_entry') && !hasWorkspaceCapability(ws.currentRoles, 'quote.send') && !ws.currentRoles.includes('field_sales')) {
@@ -68,13 +69,17 @@ export async function getStarkCommercialAnswer(access: GuruLearningAccess, quest
     if (center || three) {
       const roll = /\brolls?\b/.test(q), pouch = /\bpouche?s?\b/.test(q);
       if (roll === pouch) return result('Is this roll form or a finished pouch? The construction, dimensions and quoting unit are different. ' + quick);
+      const familyLabel = center ? 'Center Seal' : 'Three Side Seal';
+      if (moq && pouch && !dimensions && !/\b(?:machine run|run length|metres|meters)\b/.test(q)) {
+        return result(`What are the finished width and height in mm for the ${familyLabel} pouch? For example, 120 × 150 mm.`, false);
+      }
       const form = center ? (roll ? 'center_seal_roll' : 'center_seal_pouch') : (roll ? 'three_side_seal_roll' : 'three_side_seal_pouch');
       const options = await listSalesPackagingFramePricingV5Options(GURU_STARK_ORG);
       const matching = (options.templates ?? []).filter((t: {supply_form:string}) => t.supply_form === form);
       if (matching.length !== 1) return result(unavailable);
       const t = matching[0];
       const {data, error} = await db.from('packaging_pricing_templates')
-        .select('configured_minimum:production_rules_json->>minimum_run_length_m')
+        .select('configured_minimum:production_rules_json->>minimum_run_length_m,machine_width:production_rules_json->>machine_width_mm,machine_length:production_rules_json->>machine_length_mm')
         .eq('organization_id', GURU_STARK_ORG).eq('id', t.id).eq('status', 'published').eq('is_active', true)
         .eq('calculation_engine_key', 'frame_formula_v5').maybeSingle();
       if (error || !data || !Object.hasOwn(data,'configured_minimum')) return result(unavailable);
@@ -83,6 +88,24 @@ export async function getStarkCommercialAnswer(access: GuruLearningAccess, quest
       const n = Number(minimum);
       if (!Number.isFinite(n) || n < 0 || minimum === '') return result(unavailable);
       const display = roll ? 'roll pricing is per kg; enter open web width and repeat length' : 'pouch pricing is per piece; enter finished width and height';
+      if (moq && pouch && dimensions && n > 0) {
+        const width = Number(data.machine_width ?? 740);
+        const length = Number(data.machine_length ?? 1120);
+        if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(length) || length <= 0) return result(unavailable);
+        const { widthMm, heightMm } = dimensions;
+        const geometry = resolveFrameFamilyGeometryV5(form, widthMm, heightMm, width, length);
+        const sizeText = `${widthMm} × ${heightMm} mm`;
+        if (!geometry.units_per_frame || !geometry.material_run_mm_per_frame) return result(`A ${sizeText} ${familyLabel} pouch does not fit the published production frame in that orientation. Please confirm the finished width and height in mm.`);
+        // Invert the exact existing Frame V5 run-length calculation; leave all
+        // pricing, band and construction validation to the normal calculator.
+        const metresPerFrame = geometry.material_run_mm_per_frame / 1000;
+        let pieces = Math.ceil((n * geometry.units_per_frame) / metresPerFrame);
+        if (!Number.isSafeInteger(pieces) || pieces < 1) return result(unavailable);
+        const runFor = (count: number) => (count / geometry.units_per_frame) * metresPerFrame;
+        if (runFor(pieces) < n) pieces += 1;
+        else if (pieces > 1 && runFor(pieces - 1) >= n) pieces -= 1;
+        return result(`For a ${sizeText} ${familyLabel} pouch, the published ${n.toLocaleString('en-IN')} m production-run minimum works out to ${pieces.toLocaleString('en-IN')} pieces before any other quote checks. Use Quick Quote to confirm your construction, print and valid order quantity.`);
+      }
       const mentionedMetres = q.match(/\b(?:quote|order|run)\s+(\d{1,6}(?:\.\d+)?)\s*(?:m\b|met(?:er|re)s?\b)(?!\s*(?:x|×))/i);
       const run = n > 0 ? `The published minimum is ${n.toLocaleString('en-IN')} m of machine run, not kg or pieces.` : 'No positive run-length minimum was shown on this template; the calculator still validates the input.';
       const quantity = mentionedMetres && Number(mentionedMetres[1]) < n ? 'That run length is below the minimum. Use Quick Quote to calculate a compliant alternative.' : '';

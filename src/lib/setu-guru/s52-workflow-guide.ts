@@ -9,6 +9,27 @@ const both = (question: string, first: RegExp, second: RegExp) => has(question, 
 
 const guides: WorkflowGuide[] = [
   {
+    title: 'Inbound inquiry versus a CRM lead',
+    matches: q => both(q, /\b(?:difference|differ|same|vs|versus)\b/, /\b(?:leads?)\b/)
+      && has(q, /\b(?:inbound|inquir(?:y|ies))\b/)
+      && !has(q, /\b(?:report|metric|count|total|how many)\b/),
+    answer: 'An inbound inquiry is the incoming customer conversation you qualify and reply to in Leads → Inbound. A CRM lead is the opportunity you work on after qualification, with its own owner, stage, Notes, Communications, Quotes, and Tasks. If the inquiry already has a linked CRM lead, open that lead rather than creating another. Its conversation remains available in Communications.',
+  },
+  {
+    title: 'Check whether a quote was sent',
+    matches: q => both(q, /\b(?:quotes?|quotations?)\b/, /\b(?:was sent|has been sent|actually sent|went out|sent to (?:the )?customer|confirmed send|delivery receipt)\b/)
+      && has(q, /^(?:how|where|what)\b/)
+      && !has(q, /\b(?:this|my|latest|last|today|yesterday|specific|exact|current status)\b/),
+    answer: 'Open the saved quote and check the send activity for the exact version. A confirmed email or WhatsApp send is separate from creating, approving, previewing, or downloading a quote. If you are checking a total, use Confirmed quote sends on the Owner Dashboard and open its source records. Do not count a prepared share link or a design-proof email as a quote send.',
+  },
+  {
+    title: 'When an order is ready for dispatch',
+    matches: q => has(q, /\b(?:when|what|how)\b.*\b(?:orders?|dispatch)\b/)
+      && has(q, /\b(?:ready for dispatch|ready to dispatch|dispatch readiness|dispatch requirements|dispatch checklist|before dispatch)\b/)
+      && !has(q, /\b(?:this|our|my|latest|last|specific|exact|current|today|tomorrow)\b/),
+    answer: 'Open Orders → the linked order, then check its dispatch readiness in Dispatch Board. Verify the current production and packing state, final artwork where required, any applicable payment, document and compliance requirements, and the recorded approval. If a blocker is still open, resolve it in the relevant workspace first. The authorized operator confirms release or dispatch; Guru does not change the order. For the status of a specific order, use its order number.',
+  },
+  {
     title: 'Inbound Work Center: what changed',
     matches: q => both(q, /\binbound\b/, /\b(?:what(?:s| is| has| was| have been) (?:new|chang\w+|different)|chang(?:es|ed)|release|work center overview)\b/)
       && !has(q, /\b(?:reassign\w*|assignment history|status changed|why)\b/),
@@ -43,8 +64,10 @@ const guides: WorkflowGuide[] = [
   },
   {
     title: 'WhatsApp reply window and Reconnect',
-    matches: q => both(q, /\b(?:whatsapp|interakt|reconnect|reply window)\b/, /\b(?:24 hours?|24h|closed|expired|restart|reopen|reconnect|follow up template|free text|free form)\b/),
-    answer: 'Use Reconnect in Inbound, or open the linked lead → Communications → WhatsApp. Free-text replies are available for 24 hours after the customer’s latest message. When the window closes, use Restart with approved template if available. A new customer reply reopens normal messaging and attachments. If the approved Interakt template is not configured, ask an administrator to configure it; do not bypass the restriction.',
+    matches: q => both(q, /\b(?:whatsapp|interakt|reconnect|reply window)\b/, /\b(?:24 hours?|24h|closed|expired|restart|reopen|reconnect|follow up template|free text|free form)\b/)
+      || (both(q, /\b(?:whatsapp|interakt)\b/, /\b(?:cant|cannot|unable to|wont let me|not able to)\b.*\b(?:reply|send)\b/)
+        && !has(q, /\b(?:this|specific|error code|message id)\b/)),
+    answer: 'Use Reconnect in Inbound, or open the linked lead → Communications → WhatsApp. Free-text replies are available for 24 hours after the customer’s latest message. When the window closes, use Restart with approved template if available. A new customer reply reopens normal messaging and attachments. If the window is still open but Reply is missing, check your access and connection or ask Support to verify the provider. If the approved Interakt template is not configured, ask an administrator to configure it; do not bypass the restriction.',
   },
   {
     title: 'Launch a call, log a phone conversation, or book a meeting',
@@ -141,5 +164,5 @@ export function findSprint52WorkflowGuide(question: string) {
     || /^(?:a|the|this) (?:conversation|chat|inquiry) is already linked\b.*\bhow (?:do|can) i (?:find|open)\b/.test(q);
   if (!instructional && !/^i (?:called|tried calling)\b.*\b(?:does|can|how|should|what)\b/.test(q)) return null;
   const guide = guides.find(({ matches }) => matches(q));
-  return guide ? { answer: guide.answer, citation: { title: guide.title, version: 2, source: 'sprint52_workflow' as const } } : null;
+  return guide ? { answer: guide.answer, citation: { title: guide.title, version: 3, source: 'sprint52_workflow' as const } } : null;
 }

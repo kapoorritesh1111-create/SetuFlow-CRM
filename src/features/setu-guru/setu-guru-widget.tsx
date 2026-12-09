@@ -11,7 +11,7 @@ import { getBestSetuGuruHelpTopic, getRouteHelpSummary, getSetuGuruActionHref, g
 import { isSetuGuruComplianceQuestion, isSetuGuruOrgSearchQuestion, isSetuGuruPricingDefaultQuestion } from '@/lib/setu-guru/guru-response-policy';
 import { SetuGuruFab } from '@/features/setu-guru/setu-guru-fab';
 import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, STARK_COMMERCIAL_UNAVAILABLE, shouldUseGuruLearning, useGuruLearningCapabilities, waitingForGuruAccess, type GuruKnowledgeCitation } from './guru-learning-client';
-import { isStarkCommercialQuestion } from '@/lib/setu-guru/stark-commercial-intent';
+import { isStarkCommercialQuestion, resolveStarkFaqTurn } from '@/lib/setu-guru/stark-commercial-intent';
 import { GuruLearningCitation, GuruLearningTools } from './guru-learning-tools';
 
 type HsnCatalogReview = {
@@ -370,16 +370,17 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
       setRequestedAsk({ version: Date.now(), question: mention });
       return;
     }
+    const faqQuestion = resolveStarkFaqTurn(question, [...messages].reverse().find(m => m.role === 'user')?.content);
     setMessages((current) => [...current, { id: `user-${Date.now()}`, role: 'user', content: question }]);
-    if (pilot.enabled && shouldUseGuruLearning(question)
-      && (isStarkPilotGuidance(question) || (!isPageHelpQuestion(question) && !(isPackagingPricingRoute(pathname) && isPackagingPricingQuestion(question))))) {
+    if (pilot.enabled && shouldUseGuruLearning(faqQuestion)
+      && (isStarkPilotGuidance(faqQuestion) || (!isPageHelpQuestion(question) && !(isPackagingPricingRoute(pathname) && isPackagingPricingQuestion(question))))) {
       const controller = new AbortController();
       pilotAnswerRequest.current?.abort();
       pilotAnswerRequest.current = controller;
       setIsThinking(true);
       const loadingId = `stark-knowledge-${Date.now()}`;
       appendAssistant('Checking approved Stark Packmate knowledge…', 'loading', { id: loadingId });
-      const learned = await askGuruKnowledge(question, pathname, controller.signal);
+      const learned = await askGuruKnowledge(faqQuestion, pathname, controller.signal);
       setMessages((current) => current.filter((message) => message.id !== loadingId));
       setIsThinking(false);
       if (controller.signal.aborted) return;
@@ -389,7 +390,7 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
         return;
       }
     }
-    if (pilot.enabled && isStarkCommercialQuestion(question)) {
+    if (pilot.enabled && isStarkCommercialQuestion(faqQuestion)) {
       appendAssistant(STARK_COMMERCIAL_UNAVAILABLE, 'normal', { knowledgeHref: '/quick-quote', sourceQuestion: question });
       return;
     }

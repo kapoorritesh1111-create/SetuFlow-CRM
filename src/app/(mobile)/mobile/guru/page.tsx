@@ -1,15 +1,22 @@
 "use client";
 import { useState, useRef, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import { canCloseGuruToPreviousScreen } from '@/features/mobile/lib/guru-return';
 import { GuruAvatar } from '@/components/ui/guru-avatar';
 import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, STARK_COMMERCIAL_UNAVAILABLE, useGuruLearningCapabilities, waitingForGuruAccess, type GuruKnowledgeCitation } from '@/features/setu-guru/guru-learning-client';
 import { GuruLearningCitation, GuruLearningTools } from '@/features/setu-guru/guru-learning-tools';
-import { isStarkCommercialQuestion } from '@/lib/setu-guru/stark-commercial-intent';
+import { isStarkCommercialQuestion, resolveStarkFaqTurn } from '@/lib/setu-guru/stark-commercial-intent';
 import { isSetuGuruOrgSearchQuestion } from '@/lib/setu-guru/guru-response-policy';
 
 interface Message { role: 'user' | 'assistant'; content: string; citation?: GuruKnowledgeCitation; href?: '/quick-quote'; countReportHref?: string; }
 const route = '/mobile/guru';
 
 export default function MobileGuruPage() {
+  const router = useRouter();
+  function closeGuru() {
+    if (canCloseGuruToPreviousScreen(window)) router.back();
+    else router.replace('/mobile');
+  }
   const pilot = useGuruLearningCapabilities(true);
   const [requestedAsk, setRequestedAsk] = useState<{version: number; question: string} | null>(null);
   const [messages, setMessages] = useState<Message[]>([
@@ -51,18 +58,19 @@ export default function MobileGuruPage() {
       setRequestedAsk({version: Date.now(), question: mention});
       return;
     }
+    const faqQuestion = resolveStarkFaqTurn(question, [...messages].reverse().find(m => m.role === 'user')?.content);
     setMessages(m => [...m, { role: 'user', content: question }]);
     setLoading(true);
     try {
       const useLiveData = isSetuGuruOrgSearchQuestion(question);
-      if (pilot.enabled && (!useLiveData || isStarkPilotGuidance(question))) {
-        const learned = await askGuruKnowledge(question, route);
+      if (pilot.enabled && (!useLiveData || isStarkPilotGuidance(faqQuestion))) {
+        const learned = await askGuruKnowledge(faqQuestion, route);
         if (learned) {
           setMessages(m => [...m, { role: 'assistant', content: learned.answer, citation: learned.citation, href: learned.href }]);
           return;
         }
       }
-      if (pilot.enabled && isStarkCommercialQuestion(question)) {
+      if (pilot.enabled && isStarkCommercialQuestion(faqQuestion)) {
         setMessages(m => [...m, { role: 'assistant', content: STARK_COMMERCIAL_UNAVAILABLE, href: '/quick-quote' }]);
         return;
       }
@@ -92,6 +100,11 @@ export default function MobileGuruPage() {
 
   return (
     <div className="flex flex-col min-h-[calc(100dvh-160px)]">
+      <div className="mb-2 flex justify-end">
+        <button type="button" onClick={closeGuru} aria-label="Close Setu Guru" className="inline-flex min-h-11 items-center gap-2 rounded-ctl border border-line bg-surface-1 px-3 text-sm font-semibold text-content-primary">
+          <span aria-hidden="true">×</span> Close
+        </button>
+      </div>
       {/* Header */}
       <section className="rounded-hero bg-[linear-gradient(145deg,#0c172d,#1a3a7c)] p-5 text-white shadow-xl flex items-center gap-3 mb-4">
         <GuruAvatar size="lg" showOnlineDot />
@@ -105,6 +118,8 @@ export default function MobileGuruPage() {
         lastQuestion={[...messages].reverse().find((message) => message.role === 'user')?.content}
         lastReviewedAnswer={messages.slice(messages.map((message) => message.role).lastIndexOf('user') + 1)
           .find((message) => message.citation && !('source' in message.citation))?.content} />
+
+      {pilot.enabled && !pilot.canTeach ? <p className="mb-3 text-xs text-content-muted">This account can ask Guru questions. Teach Guru is available to approved knowledge publishers.</p> : null}
 
       {/* Quick prompts */}
       {messages.length === 1 && (
