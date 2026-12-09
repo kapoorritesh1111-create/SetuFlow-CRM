@@ -4,6 +4,8 @@ const destinations = {
   leads: { href: '/leads', label: 'Open CRM Leads' },
   newLead: { href: '/leads?quickLead=1', label: 'Open Quick Add Lead' },
   meetings: { href: '/leads/meetings', label: 'Open Meetings' },
+  meetingsToday: { href: '/leads/meetings?view=today', label: 'Open Today’s Meetings' },
+  meetingsAwaiting: { href: '/leads/meetings?view=awaiting', label: 'Open Awaiting Outcome' },
   quotes: { href: '/quotes', label: 'Open Quotes' },
   approvals: { href: '/approval-send', label: 'Open Approval & Send' },
   orders: { href: '/orders', label: 'Open Orders' },

@@ -158,3 +158,20 @@ test('when no lesson matches, the existing governed packaging guidance still ans
   assert.equal(calls[0].name, 'app_s52_guru_pilot_answer');
   assert.deepEqual(calls[1], { commercial: question });
 });
+
+test('the reported due-meetings question returns the actual Today and Awaiting outcome screens', async () => {
+  calls.length = 0; mode = 'match';
+  for (const question of ['Where can I find meetings due', 'Where do I see meetings due today?', 'How do I find today’s meetings?', 'Where can I see meetings scheduled for today?']) {
+    const {body} = await ask(question);
+    assert.deepEqual(body.actions, ['meetingsToday','meetingsAwaiting'], question);
+    assert.match(body.answer, /Customer Meetings → Today/);
+  }
+  assert.deepEqual((await ask('Where can I see overdue meetings?')).body.actions, ['meetingsAwaiting']);
+  assert.deepEqual((await ask('Where are my upcoming meetings?')).body.actions, ['meetings']);
+  const {guruAnswerActions} = load('../../src/lib/setu-guru/answer-actions.ts', __filename);
+  assert.deepEqual(guruAnswerActions(['meetingsToday','meetingsAwaiting'], true).map(a => a.href),
+    ['/leads/meetings?view=today', '/leads/meetings?view=awaiting']);
+  assert.deepEqual(calls, []);
+  mode = 'denied';
+  assert.deepEqual((await ask('Where can I find meetings due')).body, {});
+});

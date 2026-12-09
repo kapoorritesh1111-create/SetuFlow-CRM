@@ -18,6 +18,7 @@ import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, CRM_RECOR
 import { isStarkCommercialQuestion, resolveStarkFaqTurn } from '@/lib/setu-guru/stark-commercial-intent';
 import { GuruLearningTools } from './guru-learning-tools';
 import { GuruAnswerLinks } from './guru-answer-links';
+import { guruAnswerActionClass, guruComposerFieldClass, guruSendButtonClass } from './guru-interaction-styles';
 import { formatGuruAnswerText, inferGuruAnswerActions, type GuruAnswerActionId } from '@/lib/setu-guru/answer-actions';
 
 type HsnCatalogReview = {
@@ -471,8 +472,8 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
     <>
       {launcher}
       <RightDrawer open={drawerOpen} onClose={closeDrawer} title={undefined} widthClassName="sm:max-w-[430px]" bodyClassName="!p-0" hideHeader>
-        <div className="flex h-full min-h-0 flex-col overflow-hidden bg-brand-50">
-          <header className="shrink-0 border-b border-slate-200 bg-white px-5 py-4">
+        <div className="flex h-full min-h-0 flex-col overflow-hidden bg-surface-app">
+          <header className="shrink-0 border-b border-line bg-surface-1 px-5 py-4">
             <div className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-3">
                 <div className="relative grid h-12 w-12 shrink-0 place-items-center rounded-full bg-slate-950 p-1">
@@ -480,18 +481,18 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
                   {guruOnline && <span className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-white bg-emerald-400" />}
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2"><h2 className="truncate text-[17px] font-semibold text-slate-950">Setu Guru</h2>{guruOnline ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">Online</span> : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">Ready</span>}</div>
+                  <div className="flex items-center gap-2"><h2 className="truncate text-[17px] font-semibold text-content-primary">Setu Guru</h2>{guruOnline ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">Online</span> : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">Ready</span>}</div>
                   <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-slate-500"><span className="rounded-full bg-slate-100 px-2 py-1 font-medium">{routeHelp.routeTitle || routeTitle}</span><span className="rounded-full bg-slate-100 px-2 py-1 font-medium">{roleLabel}</span><span className="rounded-full bg-slate-100 px-2 py-1 font-medium">{organizationName ?? 'Setu Flow'}</span></div>
                 </div>
               </div>
-              <button type="button" onClick={closeDrawer} className="rounded-full border border-slate-200 px-3 py-2 text-xs font-medium text-slate-500 transition hover:bg-slate-50">Hide</button>
+              <button type="button" onClick={closeDrawer} className="rounded-full border border-line px-3 py-2 text-xs font-medium text-content-secondary transition hover:bg-surface-2">Hide</button>
             </div>
           </header>
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-            <div className="rounded-panel border border-sky-100 bg-white p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
-              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-sky-700">Quick starts</p>
-              <p className="mt-1 text-xs leading-5 text-slate-500">{routeHelp.summary}</p>
-              <div className="mt-3 grid grid-cols-2 gap-2">{quickPrompts.map((topic) => <button key={topic.id} type="button" onClick={() => askTopic(topic)} className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3 text-left text-xs font-medium text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-900">{topic.title}</button>)}</div>
+            <div className="rounded-panel border border-line bg-surface-1 p-4 shadow-card">
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-content-secondary">Quick starts</p>
+              <p className="mt-1 text-xs leading-5 text-content-secondary">{routeHelp.summary}</p>
+              <div className="mt-3 grid grid-cols-2 gap-2">{quickPrompts.map((topic) => <button key={topic.id} type="button" onClick={() => askTopic(topic)} className="rounded-ctl border border-line bg-surface-2 px-3 py-3 text-left text-xs font-medium text-content-primary transition hover:bg-surface-3">{topic.title}</button>)}</div>
             </div>
             {drawerOpen && <GuruLearningTools
               key={organizationName ?? ''}
@@ -506,24 +507,24 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
               {messages.map((message) => (
                 <div key={message.id} className={cn('flex', message.role === 'user' ? 'justify-end' : 'justify-start')}>
                   <div className={cn('max-w-[88%]', message.role === 'assistant' ? 'pr-8' : 'pl-8')}>
-                    {message.role === 'assistant' ? <div className="mb-1 flex items-center gap-2 pl-1"><div className="grid h-6 w-6 place-items-center rounded-full bg-slate-950 p-[2px]"><img src="/setu-guru/guru-avatar-128.png" alt="Setu Guru" className="h-full w-full rounded-full object-contain" /></div><span className="text-[11px] font-semibold text-slate-500">Setu Guru</span></div> : null}
-                    <div className={cn('rounded-panel px-4 py-3 text-sm leading-6 shadow-[0_8px_24px_rgba(15,23,42,0.04)]', message.role === 'user' ? 'rounded-br-md bg-sky-600 text-white' : message.tone === 'error' ? 'rounded-bl-md border border-rose-200 bg-rose-50 text-rose-900' : message.tone === 'success' ? 'rounded-bl-md border border-emerald-200 bg-emerald-50 text-emerald-900' : 'rounded-bl-md border border-slate-200 bg-white text-slate-700')}>
+                    {message.role === 'assistant' ? <div className="mb-1 flex items-center gap-2 pl-1"><div className="grid h-6 w-6 place-items-center rounded-full bg-slate-950 p-[2px]"><img src="/setu-guru/guru-avatar-128.png" alt="Setu Guru" className="h-full w-full rounded-full object-contain" /></div><span className="text-[11px] font-semibold text-content-secondary">Setu Guru</span></div> : null}
+                    <div className={cn('rounded-panel px-4 py-3 text-sm leading-6 shadow-[0_8px_24px_rgba(15,23,42,0.04)]', message.role === 'user' ? 'rounded-br-md bg-brand-700 text-white' : message.tone === 'error' ? 'rounded-bl-md border border-danger-border bg-danger-bg text-danger-fg' : message.tone === 'success' ? 'rounded-bl-md border border-success-border bg-success-bg text-success-fg' : 'rounded-bl-md border border-line bg-surface-1 text-content-primary')}>
                       {message.content.split('\n\n').map((paragraph) => <p key={paragraph} className="mb-2 last:mb-0">{paragraph}</p>)}
                       <GuruAnswerLinks actions={message.answerLinks} recordLinks={message.recordLinks} />
                       <ResultRows rows={message.rows ?? []} />
                       {message.trialAction && trialTour ? <div className="mt-3 border-t border-slate-100 pt-3"><button type="button" onClick={() => handleShowStep(message.trialAction!)} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-700"><FaIcon icon="hand-o-right" fixedWidth />Show me: {message.trialAction.title}</button></div> : null}
-                      {message.actions?.length ? <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">{message.actions.map((action) => <button key={action} type="button" onClick={() => handleAction(message, action)} className="rounded-full bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-sky-700">{action}</button>)}</div> : null}
+                      {message.actions?.length ? <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">{message.actions.map((action) => <button key={action} type="button" onClick={() => handleAction(message, action)} className={guruAnswerActionClass}>{action}</button>)}</div> : null}
                     </div>
                   </div>
                 </div>
               ))}
             </div>
           </div>
-          <footer className="shrink-0 border-t border-slate-200 bg-white px-4 pb-4 pt-3">
-            <div className="mb-3 flex items-center justify-between gap-2"><div className="flex gap-2"><button type="button" onClick={() => saveFeedback('helpful')} className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">Helpful</button><button type="button" onClick={() => saveFeedback('missing')} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">Missing detail</button></div><span className="text-[11px] text-slate-400">{feedbackSaved ? 'Saved' : 'Live org search ready'}</span></div>
-            <form onSubmit={handleAsk} className="flex items-end gap-2 rounded-panel border border-slate-200 bg-brand-50 p-2 focus-within:border-sky-300 focus-within:ring-4 focus-within:ring-sky-100"><textarea aria-label="Ask Setu Guru" ref={inputRef} value={inputValue} onChange={(event) => setInputValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={1} placeholder={isPackagingPricingRoute(pathname) ? 'Ask how material, add-ons, MOQ or the pouch price is calculated…' : 'Ask about this page, products, pricing defaults, buyers, HSN codes…'} className="max-h-28 min-h-11 flex-1 resize-none bg-transparent px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400" /><button type="submit" disabled={isThinking || waitingForPilot} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-600 text-white shadow-[0_10px_24px_rgba(2,132,199,0.24)] transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60" aria-label="Send message"><FaIcon icon={isThinking ? 'circle-o-notch' : 'send'} className={isThinking ? 'animate-spin' : undefined} /></button></form>
+          <footer className="shrink-0 border-t border-line bg-surface-1 px-4 pb-4 pt-3">
+            <div className="mb-3 flex items-center justify-between gap-2"><div className="flex gap-2"><button type="button" onClick={() => saveFeedback('helpful')} className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">Helpful</button><button type="button" onClick={() => saveFeedback('missing')} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">Missing detail</button></div><span className="text-[11px] text-content-secondary">{feedbackSaved ? 'Saved' : 'Live org search ready'}</span></div>
+            <form onSubmit={handleAsk} className="flex items-end gap-2 rounded-panel border border-line bg-surface-1 p-2"><textarea aria-label="Ask Setu Guru" ref={inputRef} value={inputValue} onChange={(event) => setInputValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={1} placeholder={isPackagingPricingRoute(pathname) ? 'Ask how material, add-ons, MOQ or the pouch price is calculated…' : 'Ask about this page, products, pricing defaults, buyers, HSN codes…'} className={`max-h-28 resize-none ${guruComposerFieldClass}`} /><button type="submit" disabled={isThinking || waitingForPilot} className={guruSendButtonClass} aria-label="Send message"><FaIcon icon={isThinking ? 'circle-o-notch' : 'send'} className={isThinking ? 'animate-spin' : undefined} /></button></form>
             {waitingForPilot && <p role="status" className="mt-2 text-xs text-content-muted">Checking access to workspace guidance…</p>}
-            <p className="mt-2 px-1 text-center text-[11px] text-slate-400">Setu Guru checks page context, the help registry, and live organization data. Humans approve prices, compliance, sends, and write-backs.</p>
+            <p className="mt-2 px-1 text-center text-[11px] text-content-secondary">Setu Guru checks page context, the help registry, and live organization data. Humans approve prices, compliance, sends, and write-backs.</p>
           </footer>
         </div>
       </RightDrawer>

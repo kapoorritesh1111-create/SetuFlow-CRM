@@ -1,6 +1,6 @@
 import { readGuruRecordFaqIntent } from '@/lib/setu-guru/guru-record-faq-intent';
 import { getGuruRecordFaqAnswer } from '@/lib/setu-guru/guru-record-faq.server';
-import { guruNavigationFaq } from '@/lib/setu-guru/navigation-faq';
+import { guruNavigationFaq, guruStarkMeetingNavigationFaq } from '@/lib/setu-guru/navigation-faq';
 import { classifyFilteredLeadCount } from '@/lib/setu-guru/lead-count-intent';
 import { getStarkCommercialAnswer } from '@/lib/setu-guru/stark-commercial-answer.server';
 import { isStarkCommercialQuestion } from '@/lib/setu-guru/stark-commercial-intent';
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
   if (classifyFilteredLeadCount(question)) return json({});
   const access=await getGuruLearningAccess().catch(()=>null);
   if (!access) return json({});
-  const navigation = guruNavigationFaq(question);
+  const navigation = guruNavigationFaq(question) ?? guruStarkMeetingNavigationFaq(question);
   if (navigation) return json({ ...navigation, citation: { title: 'Setu Flow navigation', version: 1, source: 'sprint52_workflow' } });
   const commercial = isStarkCommercialQuestion(question);
   const workflow = commercial ? undefined : findSprint52WorkflowGuide(question);

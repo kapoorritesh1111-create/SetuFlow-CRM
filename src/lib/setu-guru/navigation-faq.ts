@@ -44,3 +44,27 @@ export function guruNavigationFaq(question: string): { answer: string; actions: 
   }
   return null;
 }
+
+
+// This screen only exists in the Stark workspace. The server must verify
+// organization access before returning these navigation instructions.
+export function guruStarkMeetingNavigationFaq(question: string): ReturnType<typeof guruNavigationFaq> {
+  const q = question.normalize('NFKC').trim().toLowerCase().replace(/[.!?]+$/g, '')
+    .replace(/\b(?:for|on) today\b/g, 'today');
+  if (!/^(?:where\b|how (?:do|can) (?:i|we) (?:find|see|view|check|open)\b)/.test(q) || q.length > 150
+      || !/\bmeetings?\b/.test(q)
+      || !/\b(?:due|today|overdue|upcoming|awaiting (?:an? )?outcome|pending (?:an? )?outcome)\b/.test(q)
+      || /\b(?:for|with|at|from|about|name[ds]?|count|report|last|next|how many|schedule|create|book|cancel|reschedule|delete)\b/.test(q)) return null;
+  if (/\b(?:overdue|awaiting (?:an? )?outcome|pending (?:an? )?outcome)\b/.test(q)) return {
+    answer: 'Open Customer Meetings → Awaiting outcome for past meetings whose outcome still needs to be recorded.',
+    actions: ['meetingsAwaiting'],
+  };
+  if (/\bupcoming\b/.test(q)) return {
+    answer: 'Open Customer Meetings → Upcoming to see future customer meetings.',
+    actions: ['meetings'],
+  };
+  return {
+    answer: 'Open Customer Meetings → Today for meetings scheduled today. If the meeting has already passed and still needs an outcome, use Awaiting outcome.',
+    actions: ['meetingsToday','meetingsAwaiting'],
+  };
+}

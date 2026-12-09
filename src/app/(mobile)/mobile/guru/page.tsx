@@ -13,6 +13,7 @@ import { isStarkCommercialQuestion, resolveStarkFaqTurn } from '@/lib/setu-guru/
 import { isSetuGuruOrgSearchQuestion } from '@/lib/setu-guru/guru-response-policy';
 
 import { GuruAnswerLinks } from '@/features/setu-guru/guru-answer-links';
+import { guruAnswerActionClass, guruComposerFieldClass, guruSendButtonClass } from '@/features/setu-guru/guru-interaction-styles';
 import { formatGuruAnswerText, guruLegacyActionIds, inferGuruAnswerActions, type GuruAnswerActionId } from '@/lib/setu-guru/answer-actions';
 
 interface Message { role: 'user' | 'assistant'; content: string; citation?: GuruKnowledgeCitation; actions?: GuruAnswerActionId[]; recordLinks?: GuruRecordAnswerLink[]; countReportHref?: string; }
@@ -157,9 +158,9 @@ export default function MobileGuruPage() {
         {messages.map((m, i) => (
           <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'} gap-2`}>
             {m.role === 'assistant' && <GuruAvatar size="sm" className="mt-1 flex-shrink-0" />}
-            <div className={`max-w-[85%] rounded-panel px-4 py-3 text-sm leading-relaxed shadow-sm ${m.role === 'user' ? 'rounded-br-md bg-blue-600 text-white' : 'rounded-bl-md bg-white/95 text-slate-800 border border-slate-200/80'}`}>
+            <div className={`max-w-[85%] rounded-panel px-4 py-3 text-sm leading-relaxed shadow-sm ${m.role === 'user' ? 'rounded-br-md bg-brand-700 text-white' : 'rounded-bl-md border border-line bg-surface-1 text-content-primary'}`}>
               <p className="whitespace-pre-wrap">{m.content}</p>
-              {m.countReportHref && <a className="mt-2 inline-block font-semibold text-sky-800 underline" href={m.countReportHref}>Open matching report or records</a>}
+              {m.countReportHref && <a className={`mt-2 ${guruAnswerActionClass} underline underline-offset-2`} href={m.countReportHref}>Open matching report or records</a>}
               <GuruAnswerLinks actions={m.actions} recordLinks={m.recordLinks} mobile />
             </div>
           </div>
@@ -167,7 +168,7 @@ export default function MobileGuruPage() {
         {loading && (
           <div className="flex gap-2">
             <GuruAvatar size="sm" className="mt-1 flex-shrink-0" />
-            <div className="rounded-panel rounded-bl-md bg-white/95 border border-slate-200/80 px-4 py-3">
+            <div className="rounded-panel rounded-bl-md border border-line bg-surface-1 px-4 py-3">
               <div className="flex gap-1">{[0,1,2].map(i => <div key={i} className="h-2 w-2 rounded-full bg-blue-400 animate-bounce" style={{animationDelay:`${i*0.15}s`}} />)}</div>
             </div>
           </div>
@@ -178,14 +179,14 @@ export default function MobileGuruPage() {
       {/* Review dictated text before sending; voice never submits autonomously. */}
       {voiceState === 'unavailable' ? <p role="status" className="mb-2 text-xs text-slate-600 dark:text-slate-300">Microphone transcription is unavailable. Use your phone keyboard microphone or type your question.</p> : null}
       {waitingForPilot && <p role="status" className="mb-2 text-xs text-content-muted">Checking access to workspace guidance…</p>}
-      <div className="flex gap-2 sticky bottom-0 bg-transparent pb-2">
+      <div className="sticky bottom-0 flex items-center gap-2 rounded-ctl border border-line bg-surface-1 p-2">
         <input aria-label="Ask Setu Guru" value={input} onChange={e => setInput(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && send()}
           placeholder="Ask Setu Guru anything…"
-          className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 text-sm outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100" />
-        <button type="button" onClick={toggleVoice} aria-pressed={voiceState === 'listening'} aria-label={voiceState === 'listening' ? 'Stop dictation' : 'Dictate question'} className="h-12 w-12 shrink-0 rounded-2xl border border-slate-200 bg-white text-slate-800 dark:bg-slate-900 dark:text-white">{voiceState === 'listening' ? '■' : '🎙'}</button>
+          className={guruComposerFieldClass} />
+        <button type="button" onClick={toggleVoice} aria-pressed={voiceState === 'listening'} aria-label={voiceState === 'listening' ? 'Stop dictation' : 'Dictate question'} className={`w-11 shrink-0 justify-center px-0 ${guruAnswerActionClass}`}>{voiceState === 'listening' ? '■' : '🎙'}</button>
         <button type="button" aria-label="Send message" onClick={send} disabled={loading || waitingForPilot || !input.trim()}
-          className="h-12 w-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center text-lg font-black disabled:opacity-50 shadow-lg active:scale-[.95] transition">
+          className={`text-lg ${guruSendButtonClass}`}>
           →
         </button>
       </div>
