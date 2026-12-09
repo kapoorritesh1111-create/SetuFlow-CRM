@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   getGuruExpertHref, guruLearningJson, guruLearningRequest, readGuruExpertCases, readGuruLearningSummary,
-  type GuruExpertCase, type GuruKnowledgeCitation, type GuruLearningCapabilities, type GuruKnowledgeEntry, type GuruLearningSummary,
+  type GuruExpertCase, type GuruLearningCapabilities, type GuruKnowledgeEntry, type GuruLearningSummary,
 } from './guru-learning-client';
 
 const maxAudioBytes = 3 * 1024 * 1024;
@@ -20,15 +20,6 @@ const primaryClass = 'inline-flex min-h-11 items-center justify-center rounded-c
 type Panel = 'ask' | 'teach' | 'cases' | 'manage';
 type AskDraft = { version: number; question: string };
 type Status = { text: string; error?: boolean };
-
-export function GuruLearningCitation({ citation }: { citation: GuruKnowledgeCitation }) {
-  return (
-    <aside aria-label="Guru answer source" className="mt-3 break-words rounded-ctl border border-info-border bg-info-bg px-3 py-2 text-xs text-info-fg">
-      <span className="font-semibold">{'source' in citation ? (citation.source === 'stark_commercial' ? 'Published pricing setup and Quick Quote' : 'Sprint 52 workflow guide') : 'Approved Stark Packmate knowledge'}</span>
-      <p className="mt-0.5">{citation.title} · Version {citation.version}</p>
-    </aside>
-  );
-}
 
 function messageOf(error: unknown, fallback: string) { return error instanceof Error ? error.message : fallback; }
 

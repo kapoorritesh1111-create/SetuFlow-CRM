@@ -4,7 +4,6 @@ import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { getProductsData } from '@/lib/queries/products';
 import { hasSupabaseEnv } from '@/lib/env';
 import { getBestSetuGuruHelpTopic, getRouteHelpSummary } from '@/lib/setu-guru/help-registry';
-import { classifySetuGuruResponse } from '@/lib/setu-guru/guru-response-policy';
 import { buildLiveResearchExecutionAnswer, type SetuGuruHsnCatalogReview, type SetuGuruLiveResearchMode, type SetuGuruResearchEntityContext } from '@/lib/setu-guru/live-research';
 import { buildConversationalWorkflowStatusAnswer } from '@/lib/setu-guru/workflow-status-answer';
 import { buildTrialCoachAnswer, isTrialJourneyQuestion, resolveTrialCoachContext } from '@/lib/setu-guru/trial-coach';
@@ -72,12 +71,9 @@ function isBlockedStatus(status: unknown) { return ['blocked', 'rejected', 'fail
 function buildPageHelpAnswer(question: string, route: string) {
   const routeHelp = getRouteHelpSummary(route || '/dashboard');
   const topic = getBestSetuGuruHelpTopic(question || routeHelp.summary, route || '/dashboard');
-  const policy = classifySetuGuruResponse(question || topic.title, route);
-  const rows = [...topic.commonBlockers.slice(0, 4).map((name, index) => ({ id: `blocker-${index}`, name, type: 'common blocker', next: 'Ask Setu Guru to check live context when this appears on the page' })), ...topic.dataSources.slice(0, 4).map((name, index) => ({ id: `source-${index}`, name, type: 'data source', next: 'Use this source before generic guidance' }))];
-  const policyText = policy.reminders.length ? `Policy reminder: ${policy.reminders.join(' ')}` : 'Policy reminder: answer from page context and route help before generic guidance.';
-  const approvalText = topic.approvalRules.length ? `Human approval boundary: ${topic.approvalRules.join(' ')}` : 'Human approval is required for sends, waivers, write-backs, deletes, pricing decisions, and compliance decisions.';
-  const answer = [`I checked the Setu Guru help registry for ${routeHelp.routeTitle}.`, topic.summary, ...topic.answer, `Common blockers to inspect: ${topic.commonBlockers.slice(0, 4).join(', ') || 'none listed'}.`, `Data sources to check before acting: ${topic.dataSources.slice(0, 5).join(', ') || 'page context and organization data'}.`, approvalText, policyText].join('\n\n');
-  return { answer, rows, actions: topic.actions, actionHref: topic.actions[0] ? null : undefined, routeHelp, mode: 'page_help' };
+  const approvalText = topic.approvalRules.length ? topic.approvalRules.join(' ') : '';
+  const answer = [topic.summary, ...topic.answer, approvalText].filter(Boolean).join('\n\n');
+  return { answer, rows: [], actions: topic.actions, actionHref: topic.actions[0] ? null : undefined, routeHelp, mode: 'page_help' };
 }
 function buildResearchRoutingAnswer(question: string, route: string, pageText: string, mode: SetuGuruOrgSearchMode, entityContext?: SetuGuruResearchEntityContext | null, hsnCatalogReview?: SetuGuruHsnCatalogReview | null) { return buildLiveResearchExecutionAnswer({ question, route, pageText, mode: asLiveResearchMode(mode), entityContext, hsnCatalogReview }); }
 

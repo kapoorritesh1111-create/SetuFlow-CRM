@@ -10,12 +10,12 @@ const program=ts.transpileModule(readFileSync('src/lib/setu-guru/stark-commercia
 function fixture({role=true,workspaceOrg=org,minimum='275',templates=1,fail=false,form='center_seal_roll'}={}) {
  const calls=[];
  const db={from(table){calls.push(table); const filters={};return {
-  select(columns){if(table==='packaging_pricing_templates')assert.equal(columns,'configured_minimum:production_rules_json->>minimum_run_length_m');return this;},
+  select(columns){if(table==='packaging_pricing_templates')assert.match(columns,/configured_minimum:production_rules_json->>minimum_run_length_m/);return this;},
   eq(k,v){filters[k]=v;return this;},
   maybeSingle(){assert.deepEqual(filters,{organization_id:org,id:'one',status:'published',is_active:true,calculation_engine_key:'frame_formula_v5'});return fail?{error:{code:'fixture'}}:{data:{configured_minimum:minimum}};},
   then(ok,bad){assert.equal(table,'packaging_service_families');assert.deepEqual(filters,{organization_id:org,is_active:true});return Promise.resolve({data:[{slug:'spout-pouches',name:'Spout Pouches'},{slug:'labels',name:'Labels',is_quoteable:true},{slug:'courier-bags',name:'Courier Bags'}]}).then(ok,bad);},
  };}};
- const modules={'./stark-commercial-intent':intent,'./learning-access.server':{GURU_STARK_ORG:org},'@/lib/workspace/auth':{getWorkspaceAccess:async()=>({organization:{id:workspaceOrg},user:{id:'sales'},membership:{is_active:true},currentRoles:['sales']})},'@/lib/workspace/permissions':{hasWorkspaceCapability:()=>role},'@/lib/packaging-pricing-v5/sales-options':{isPackagingPricingV5EnabledForOrg:async o=>{assert.equal(o,org);return true;},listSalesPackagingPricingV5Options:async()=>({families:[],templates:[]})},'@/lib/packaging-pricing-v5/frame-sales-options':{listSalesPackagingFramePricingV5Options:async o=>{assert.equal(o,org);return {templates:Array.from({length:templates},()=>({id:'one',supply_form:form,supply_label:'Center Seal Roll',constructions:[{name:'Published film',internal_cost:92511}]}))};}}};
+ const modules={'@/lib/packaging-pricing-v5/frame-family-geometry':loadTs('../../src/lib/packaging-pricing-v5/frame-family-geometry.ts',__filename),'./stark-commercial-intent':intent,'./learning-access.server':{GURU_STARK_ORG:org},'@/lib/workspace/auth':{getWorkspaceAccess:async()=>({organization:{id:workspaceOrg},user:{id:'sales'},membership:{is_active:true},currentRoles:['sales']})},'@/lib/workspace/permissions':{hasWorkspaceCapability:()=>role},'@/lib/packaging-pricing-v5/sales-options':{isPackagingPricingV5EnabledForOrg:async o=>{assert.equal(o,org);return true;},listSalesPackagingPricingV5Options:async()=>({families:[],templates:[]})},'@/lib/packaging-pricing-v5/frame-sales-options':{listSalesPackagingFramePricingV5Options:async o=>{assert.equal(o,org);return {templates:Array.from({length:templates},()=>({id:'one',supply_form:form,supply_label:form.endsWith('_roll')?'Roll':'Pouch',constructions:[{name:'Published film',internal_cost:92511}]}))};}}};
  const exports={};vm.runInThisContext('(function(require,exports){'+program+'})')(key=>{assert.ok(modules[key],key);return modules[key];},exports);
  return {calls,ask:q=>exports.getStarkCommercialAnswer({organizationId:org,userId:'sales',service:db},q)};
 }
@@ -32,7 +32,7 @@ test('wrong workspace, restricted role, ambiguous form and failed reads do not d
  const other=fixture({workspaceOrg:'other'});assert.equal(await other.ask('MOQ for Center Seal roll?'),null);assert.deepEqual(other.calls,[]);
  const denied=fixture({role:false});const result=await denied.ask('MOQ for Center Seal roll?');assert.match(result.answer,/does not have access/);assert.equal(result.href,undefined);assert.deepEqual(denied.calls,[]);
  const ambiguous=fixture({templates:2});assert.match((await ambiguous.ask('MOQ for Center Seal roll?')).answer,/could not verify/);assert.deepEqual(ambiguous.calls,[]);
- assert.match((await fixture({fail:true}).ask('MOQ for Center Seal roll?')).answer,/will not guess/);
+ assert.match((await fixture({fail:true}).ask('MOQ for Center Seal roll?')).answer,/could not verify/);
 });
 test('manual packaging and label lookup never produce an automatic quote price',async()=>{
  assert.match((await fixture().ask('Can I auto-price Spout Pouches?')).answer,/manual pricing/);
@@ -51,9 +51,9 @@ test('a workbook reference never prices a Label, Spout Pouch or Courier Bag',asy
 test('Center Seal and Three Side Seal hold separate published options for each form', async () => {
  for (const [family,slug] of [['Center Seal','center_seal'],['Three Side Seal','three_side_seal']]) {
    for (const form of ['pouch','roll']) {
-     const out = await fixture({form:slug+'_'+form}).ask('What is the MOQ for '+family+' '+form+'?');
-     assert.match(out.answer,/275 m of machine run/);
-     assert.match(out.answer,form==='roll' ? /pricing is per kg/ : /pricing is per piece/);
+     const out = await fixture({form:slug+'_'+form}).ask('What is the MOQ for '+family+' '+form+(form==='pouch'?' 120 × 150 mm':'')+'?');
+     assert.match(out.answer,/275 m/);
+     assert.match(out.answer,form==='roll' ? /pricing is per kg/ : /pieces for a 120 × 150 mm/);
    }
  }
 });

@@ -25,3 +25,61 @@
 @media (hover: hover) and (pointer: fine) {
   .touchReply { display: none; }
 }
+
+.launcher {
+  position: fixed;
+  bottom: 16px;
+  left: 56px;
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(135deg,#0f2744,#279491);
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(15,39,68,.3);
+  cursor: pointer;
+}
+.launcherIcon { display: none; flex: none; }
+.unreadBadge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 4px;
+  border-radius: 999px;
+  background: #b91c1c;
+  color: #fff;
+  font-size: 10px;
+  line-height: 1;
+}
+@media (max-width: 767px) {
+  .launcher {
+    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
+    left: auto;
+    z-index: 60;
+    min-width: 44px;
+    padding-inline: 11px;
+  }
+  .launcherIcon { display: block; }
+  .launcher[data-chat-tucked] { width: 44px; padding: 0; }
+  .launcher[data-chat-tucked] .launcherText { display: none; }
+  .launcher .unreadBadge {
+    position: absolute;
+    top: -5px;
+    right: -3px;
+    outline: 2px solid #fff;
+  }
+  :global(body:has([data-mobile-create-bar])) .launcher,
+  :global(body:not(:has([data-mobile-shell="canonical"])):has(a[aria-label="Quick Lead"])) .launcher {
+    bottom: calc(158px + env(safe-area-inset-bottom, 0px));
+  }
+}

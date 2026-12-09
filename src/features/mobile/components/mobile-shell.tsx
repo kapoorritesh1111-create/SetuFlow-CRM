@@ -8,6 +8,7 @@ import { MobilePermissionsProvider, useMobilePermissions } from './mobile-permis
 
 export type MobileSignedInIdentity = {
   name: string;
+  userId?: string;
   initials?: string;
   email?: string | null;
   organizationName?: string | null;
@@ -56,13 +57,13 @@ export function MobileShell({
       data-feature-flag="feature/mobile_app_v1"
       data-mobile-shell={canonical ? 'canonical' : 'standalone'}
     >
-      <BrandedMobileTopBar signedIn={signedIn} canonical={canonical} />
+      <BrandedMobileTopBar signedIn={signedIn} canonical={canonical} organizationId={organizationId} />
       <MobileWorkspaceConnectivity />
       <main className="mx-auto w-full min-w-0 max-w-[460px] space-y-4 px-3 py-4 pb-[calc(170px+env(safe-area-inset-bottom))] sm:px-4">
         {children}
       </main>
       {createBar ? (
-        <div className="fixed bottom-[86px] left-1/2 z-[450] w-full max-w-[460px] -translate-x-1/2 px-4 pb-3 pt-2">
+        <div data-mobile-create-bar className="fixed bottom-[86px] left-1/2 z-[450] w-full max-w-[460px] -translate-x-1/2 px-4 pb-3 pt-2">
           <a
             href={createBar.href}
             className="block rounded-card bg-brand-800 py-3.5 text-center text-[13.5px] font-semibold text-white shadow-[0_12px_30px_rgba(20,44,84,.35)]"

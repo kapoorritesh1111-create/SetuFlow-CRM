@@ -4,11 +4,14 @@ import { useRouter } from 'next/navigation';
 import { canCloseGuruToPreviousScreen } from '@/features/mobile/lib/guru-return';
 import { GuruAvatar } from '@/components/ui/guru-avatar';
 import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, STARK_COMMERCIAL_UNAVAILABLE, useGuruLearningCapabilities, waitingForGuruAccess, type GuruKnowledgeCitation } from '@/features/setu-guru/guru-learning-client';
-import { GuruLearningCitation, GuruLearningTools } from '@/features/setu-guru/guru-learning-tools';
+import { GuruLearningTools } from '@/features/setu-guru/guru-learning-tools';
 import { isStarkCommercialQuestion, resolveStarkFaqTurn } from '@/lib/setu-guru/stark-commercial-intent';
 import { isSetuGuruOrgSearchQuestion } from '@/lib/setu-guru/guru-response-policy';
 
-interface Message { role: 'user' | 'assistant'; content: string; citation?: GuruKnowledgeCitation; href?: '/quick-quote'; countReportHref?: string; }
+import { GuruAnswerLinks } from '@/features/setu-guru/guru-answer-links';
+import { formatGuruAnswerText, guruLegacyActionIds, inferGuruAnswerActions, type GuruAnswerActionId } from '@/lib/setu-guru/answer-actions';
+
+interface Message { role: 'user' | 'assistant'; content: string; citation?: GuruKnowledgeCitation; actions?: GuruAnswerActionId[]; countReportHref?: string; }
 const route = '/mobile/guru';
 
 export default function MobileGuruPage() {
@@ -66,12 +69,12 @@ export default function MobileGuruPage() {
       if (pilot.enabled && (!useLiveData || isStarkPilotGuidance(faqQuestion))) {
         const learned = await askGuruKnowledge(faqQuestion, route);
         if (learned) {
-          setMessages(m => [...m, { role: 'assistant', content: learned.answer, citation: learned.citation, href: learned.href }]);
+          setMessages(m => [...m, { role: 'assistant', content: learned.answer, citation: learned.citation, actions: learned.actions }]);
           return;
         }
       }
       if (pilot.enabled && isStarkCommercialQuestion(faqQuestion)) {
-        setMessages(m => [...m, { role: 'assistant', content: STARK_COMMERCIAL_UNAVAILABLE, href: '/quick-quote' }]);
+        setMessages(m => [...m, { role: 'assistant', content: STARK_COMMERCIAL_UNAVAILABLE, actions: ['quickQuote'] }]);
         return;
       }
       const res = await fetch('/api/setu-guru/org-search', {
@@ -82,7 +85,8 @@ export default function MobileGuruPage() {
       const data = await res.json();
       const countReportHref = data.mode === 'lead_count' && typeof data.actionHref === 'string'
         && /^\/(?:reports(?:[?#]|$)|leads(?:[?#]|$))/.test(data.actionHref) ? data.actionHref : undefined;
-      setMessages(m => [...m, { role: 'assistant', content: typeof data.answer === 'string' && data.answer.trim() ? data.answer : 'I could not find an answer right now. Try asking about your leads or pipeline.', countReportHref }]);
+      const content = typeof data.answer === 'string' && data.answer.trim() ? formatGuruAnswerText(data.answer) : 'I couldn’t find an answer. Try a more specific question.';
+      setMessages(m => [...m, { role: 'assistant', content, countReportHref, actions: countReportHref ? [] : [...guruLegacyActionIds(data.actions ?? [data.nextAction]), ...inferGuruAnswerActions(content)] }]);
     } catch {
       setMessages(m => [...m, { role: 'assistant', content: 'Connection error. Please try again.' }]);
     } finally {
@@ -140,9 +144,8 @@ export default function MobileGuruPage() {
             {m.role === 'assistant' && <GuruAvatar size="sm" className="mt-1 flex-shrink-0" />}
             <div className={`max-w-[85%] rounded-panel px-4 py-3 text-sm leading-relaxed shadow-sm ${m.role === 'user' ? 'rounded-br-md bg-blue-600 text-white' : 'rounded-bl-md bg-white/95 text-slate-800 border border-slate-200/80'}`}>
               <p className="whitespace-pre-wrap">{m.content}</p>
-              {m.citation && <GuruLearningCitation citation={m.citation} />}
               {m.countReportHref && <a className="mt-2 inline-block font-semibold text-sky-800 underline" href={m.countReportHref}>Open matching report or records</a>}
-              {m.href === '/quick-quote' && <a className="mt-2 inline-block font-semibold text-sky-800 underline" href="/quick-quote">Open Quick Quote</a>}
+              <GuruAnswerLinks actions={m.actions} mobile />
             </div>
           </div>
         ))}

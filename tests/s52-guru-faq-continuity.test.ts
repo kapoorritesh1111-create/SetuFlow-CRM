@@ -40,7 +40,7 @@ test('no stale context across different topics; do not assume physical units or 
 test('procedural answers are answer-first, not a dump of route help', () => {
   const cases = [
     ['What is the difference between a lead and an inquiry?', /An inbound inquiry.*A CRM lead/],
-    ['Why can’t I reply on WhatsApp?', /window closes.*Restart with approved template/],
+    ['Why can’t I reply on WhatsApp?', /close 24 hours.*Restart with approved template/],
     ['How do I check if a quote was sent?', /send activity for the exact version/],
     ['When is an order ready for dispatch?', /dispatch readiness in Dispatch Board/],
     ['How does a lead become Won?', /linked order marks the lead Won/],

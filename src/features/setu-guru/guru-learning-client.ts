@@ -1,3 +1,4 @@
+import { inferGuruAnswerActions, readGuruAnswerActionIds, type GuruAnswerActionId } from '@/lib/setu-guru/answer-actions';
 import { useEffect, useState } from 'react';
 import { classifyFilteredLeadCount } from '@/lib/setu-guru/lead-count-intent';
 import { isSetuGuruOrgSearchQuestion, shouldUseLiveResearch } from '@/lib/setu-guru/guru-response-policy';
@@ -8,7 +9,7 @@ export type GuruLearningCapabilities = { enabled: boolean; canTeach: boolean; ex
 export type GuruKnowledgeCitation =
   | { title: string; version: number; knowledgeId: string }
   | { title: string; version: number; source: 'sprint52_workflow' | 'stark_commercial' };
-export type GuruLearningAnswer = { answer: string; citation: GuruKnowledgeCitation; href?: '/quick-quote' };
+export type GuruLearningAnswer = { answer: string; citation: GuruKnowledgeCitation; actions: GuruAnswerActionId[]; href?: '/quick-quote' };
 export type GuruExpertCase = { caseId: string; href: string; question: string; status: 'asked' | 'answered'; answer?: string };
 
 const disabled: GuruLearningCapabilities = { enabled: false, canTeach: false, expertAvailable: false, canReviewExpert: false };
@@ -64,7 +65,7 @@ export function getGuruExpertMention(question: string): string | null {
     : null;
 }
 
-export const STARK_COMMERCIAL_UNAVAILABLE = 'I could not verify the current Stark Packmate rule. Use Quick Quote or ask your pricing owner rather than quoting from this answer.';
+export const STARK_COMMERCIAL_UNAVAILABLE = 'I couldn’t verify the current rule. Check Quick Quote or ask your pricing owner before quoting.';
 export function isStarkPilotGuidance(question: string) {
   // Only the server decides whether org-specific help matches. This client
   // preflight must not bundle the workspace's guide text for other tenants.
@@ -91,11 +92,12 @@ export function readGuruLearningAnswer(data: unknown): GuruLearningAnswer | null
   if (source.source === 'sprint52_workflow' || source.source === 'stark_commercial') {
     return { answer: payload.answer,
       citation: { title: source.title, version: source.version, source: source.source },
+      actions: source.source === 'sprint52_workflow' ? readGuruAnswerActionIds(payload.actions) : payload.href === '/quick-quote' ? ['quickQuote'] : [],
       ...(source.source === 'stark_commercial' && payload.href === '/quick-quote' ? { href: '/quick-quote' } : {}),
     };
   }
   if (typeof source.knowledgeId !== 'string' || !idPattern.test(source.knowledgeId)) return null;
-  return { answer: payload.answer, citation: { title: source.title, version: source.version, knowledgeId: source.knowledgeId } };
+  return { answer: payload.answer, citation: { title: source.title, version: source.version, knowledgeId: source.knowledgeId }, actions: inferGuruAnswerActions(payload.answer) };
 }
 
 export async function askGuruKnowledge(question: string, route: string, signal?: AbortSignal) {

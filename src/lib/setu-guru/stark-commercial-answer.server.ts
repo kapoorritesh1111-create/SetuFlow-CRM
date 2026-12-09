@@ -15,8 +15,8 @@ const manualTerms: Record<string, RegExp> = {
 const quoteLink = '/quick-quote' as const;
 const citation = { title: 'Stark packaging and Quick Quote', version: 2 as const, source: 'stark_commercial' as const };
 const result = (answer: string, withQuickQuote = true) => ({ answer, citation, ...(withQuickQuote ? { href: quoteLink } : {}) });
-const quick = 'Use Quick Quote for the published estimate; it does not send or approve a quotation.';
-const unavailable = 'I could not verify current published options for this request. I will not guess a specification, minimum or price. ' + quick;
+const quick = 'Use Quick Quote for an estimate; it won’t send the quote.';
+const unavailable = 'I could not verify the current options. ' + quick;
 
 export async function getStarkCommercialAnswer(access: GuruLearningAccess, question: string) {
   const intent = readStarkCommercialIntent(question);
@@ -68,7 +68,7 @@ export async function getStarkCommercialAnswer(access: GuruLearningAccess, quest
     if (!(await isPackagingPricingV5EnabledForOrg(GURU_STARK_ORG))) return result(unavailable);
     if (center || three) {
       const roll = /\brolls?\b/.test(q), pouch = /\bpouche?s?\b/.test(q);
-      if (roll === pouch) return result('Is this roll form or a finished pouch? The construction, dimensions and quoting unit are different. ' + quick);
+      if (roll === pouch) return result('Is this roll form or a finished pouch?', false);
       const familyLabel = center ? 'Center Seal' : 'Three Side Seal';
       if (moq && pouch && !dimensions && !/\b(?:machine run|run length|metres|meters)\b/.test(q)) {
         return result(`What are the finished width and height in mm for the ${familyLabel} pouch? For example, 120 × 150 mm.`, false);
@@ -104,14 +104,14 @@ export async function getStarkCommercialAnswer(access: GuruLearningAccess, quest
         const runFor = (count: number) => (count / geometry.units_per_frame) * metresPerFrame;
         if (runFor(pieces) < n) pieces += 1;
         else if (pieces > 1 && runFor(pieces - 1) >= n) pieces -= 1;
-        return result(`For a ${sizeText} ${familyLabel} pouch, the published ${n.toLocaleString('en-IN')} m production-run minimum works out to ${pieces.toLocaleString('en-IN')} pieces before any other quote checks. Use Quick Quote to confirm your construction, print and valid order quantity.`);
+        return result(`${pieces.toLocaleString('en-IN')} pieces for a ${sizeText} ${familyLabel} pouch (a ${n.toLocaleString('en-IN')} m production run). Check construction, print, and final quantity in Quick Quote.`);
       }
       const mentionedMetres = q.match(/\b(?:quote|order|run)\s+(\d{1,6}(?:\.\d+)?)\s*(?:m\b|met(?:er|re)s?\b)(?!\s*(?:x|×))/i);
       const run = n > 0 ? `The published minimum is ${n.toLocaleString('en-IN')} m of machine run, not kg or pieces.` : 'No positive run-length minimum was shown on this template; the calculator still validates the input.';
       const quantity = mentionedMetres && Number(mentionedMetres[1]) < n ? 'That run length is below the minimum. Use Quick Quote to calculate a compliant alternative.' : '';
       const zipper = /\bzipper\b/.test(q) ? form === 'three_side_seal_pouch' ? 'Zipper is an optional add-on for this pouch form when the published configuration supports it.' : 'Zipper is not supported for this form.' : '';
       const names: string[] = /\bconstruction/.test(q) ? (t.constructions ?? []).slice(0, 8).map((c: {name:string}) => c.name).filter(Boolean) : [];
-      return result([`${t.supply_label}: ${display}.`, run, quantity, zipper, names.length && `Published construction options include ${names.join(', ')}.`, 'For the exact minimum quantity or price, select construction, print, dimensions and quantity in Quick Quote.'].filter(Boolean).join(' '));
+      return result([`${t.supply_label}: ${display}.`, run, quantity, zipper, names.length && `Published construction options include ${names.join(', ')}.`, 'Use Quick Quote to confirm the order quantity or price.'].filter(Boolean).join(' '));
     }
     if (sup) {
       const options = await listSalesPackagingPricingV5Options(GURU_STARK_ORG);

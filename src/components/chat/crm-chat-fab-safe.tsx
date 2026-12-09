@@ -2,12 +2,14 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import styles from "./crm-chat-fab.module.css";
+import { publishChatUnread, clearChatUnread } from "@/components/notifications/chat-unread-state";
 import { ChatThread } from "@/components/chat/chat-thread";
 
 interface CrmChatFabProps {
   organizationId: string;
   currentUserId: string;
   currentUserName: string;
+  standalone?: boolean;
   orgMembers?: { id: string; name: string; role: string }[];
 }
 
@@ -24,10 +26,12 @@ const ROLE_COLORS: Record<string, string> = { owner: "#0F6E56", admin: "#0C447C"
 function gi(name: string) { return name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase() || "??"; }
 function fmtDmTime(iso?: string) { if (!iso) return ""; const d = new Date(iso); const now = new Date(); if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); const days = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"]; return days[d.getDay()]; }
 
-export function CrmChatFab({ organizationId, currentUserId, currentUserName, orgMembers = [] }: CrmChatFabProps) {
+export function CrmChatFab({ organizationId, currentUserId, currentUserName, orgMembers = [], standalone = false }: CrmChatFabProps) {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const [tucked, setTucked] = useState(false);
+  const [unreadReady, setUnreadReady] = useState(false);
   const [activeChannel, setActiveChannel] = useState("general");
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [view, setView] = useState<View>("chat");
@@ -45,42 +49,51 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
   const unreadCounts: Record<string, number> = {};
   convs.forEach((c) => { if (c.channel_key && (c.unread_count ?? 0) > 0) unreadCounts[c.channel_key] = c.unread_count!; });
   const totalUnread = Object.values(unreadCounts).reduce((a, b) => a + b, 0) + activeDms.reduce((a, b) => a + b.unread, 0);
+  useEffect(() => {
+    if (unreadReady) publishChatUnread(organizationId, currentUserId, totalUnread);
+  }, [unreadReady, organizationId, currentUserId, totalUnread]);
+  useEffect(() => () => clearChatUnread(organizationId, currentUserId), [organizationId, currentUserId]);
+
   const getPref = (convId?: string) => prefs.find((p) => p.conversation_id === convId);
   const isFav = (key: string) => { const c = convs.find((x) => x.channel_key === key); return c ? (getPref(c.id)?.is_favorite ?? false) : false; };
   const isMuted = (key: string) => { const c = convs.find((x) => x.channel_key === key); return c ? (getPref(c.id)?.is_muted ?? false) : false; };
 
-  // Presence heartbeat — fires on mount, not just when chat is open
+  // Preserve workspace presence; standalone Home stays read-only until Chat opens.
   useEffect(() => {
-    if (!organizationId) return;
-    const beat = () => { try { void fetch("/api/chat/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId }) }); } catch {} };
+    if (!organizationId || (standalone && !open)) return;
+    const beat = () => { void fetch("/api/chat/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId }) }).catch(() => {}); };
     beat();
     const t = setInterval(beat, 60000);
     return () => clearInterval(t);
-  }, [organizationId]);
+  }, [organizationId, standalone, open]);
 
   // Presence polling
   useEffect(() => {
-    if (!organizationId) return;
+    if (!organizationId || (standalone && !open)) return;
     const load = () => fetch(`/api/chat/presence?organization_id=${organizationId}`, { cache: "no-store" }).then((r) => r.json()).then((d) => setPresence(d.presence ?? {})).catch(() => {});
     load();
     const t = setInterval(load, 30000);
     return () => clearInterval(t);
-  }, [organizationId]);
+  }, [organizationId, standalone, open]);
 
   // Conversations + DMs polling (NO realtime — safe from subscribe crash)
   useEffect(() => {
     if (!organizationId) return;
-    const load = () => fetch(`/api/chat/conversations?organization_id=${organizationId}`, { cache: "no-store" })
-      .then((r) => r.json())
+    const controller = new AbortController();
+    const load = () => fetch(`/api/chat/conversations?organization_id=${organizationId}`, { cache: "no-store", signal: controller.signal })
+      .then((r) => r.ok ? r.json() : null)
       .then((d) => {
-        const rows = (d.conversations ?? []) as Conv[];
-        if (rows.length === 0) { fetch("/api/chat/conversations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId, provision_defaults: true }) }).catch(() => {}); }
+        if (controller.signal.aborted || !d || !Array.isArray(d.conversations)) return;
+        const rows = d.conversations as Conv[];
+        if (!standalone && rows.length === 0) { fetch("/api/chat/conversations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId, provision_defaults: true }) }).catch(() => {}); }
         setConvs(rows);
+        setUnreadReady(true);
         const dms = rows.filter((c) => (c.conversation_type === "dm" || c.entity_type === "guru_expert") && c.title);
         setActiveDms(dms.map((c) => ({ id: c.id, name: c.title ?? "Team Member", initials: gi(c.title ?? "TM"), unread: c.unread_count ?? 0, lastMsg: c.last_message_preview, lastAt: c.last_message_at })));
         const linked = deepLinkedConversationId ? rows.find((c) => c.id === deepLinkedConversationId) : null;
         if (linked) {
-          setActiveConvId(linked.id);
+          const conversationId = linked.id;
+          setActiveConvId(conversationId);
           if (linked.conversation_type === "dm" || linked.entity_type === "guru_expert") {
             setView("dm-chat");
             setDmTarget({ name: linked.title ?? "Team Member", convId: linked.id });
@@ -89,6 +102,9 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
             if (linked.channel_key) setActiveChannel(linked.channel_key);
           }
           setDeepLinkedConversationId(null);
+        } else if (deepLinkedConversationId) {
+          setDeepLinkedConversationId(null);
+          setMobileShowList(true);
         } else {
           const ch = rows.find((c) => c.channel_key === activeChannel);
           if (ch && view === "chat") setActiveConvId(ch.id);
@@ -97,28 +113,49 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
       .catch(() => {});
     load();
     const t = setInterval(load, open ? 5000 : 15000);
-    return () => clearInterval(t);
-  }, [organizationId, activeChannel, view, open, deepLinkedConversationId]);
+    const foreground = () => { if (document.visibilityState === "visible") load(); };
+    document.addEventListener("visibilitychange", foreground);
+    return () => { controller.abort(); clearInterval(t); document.removeEventListener("visibilitychange", foreground); };
+  }, [organizationId, activeChannel, view, open, deepLinkedConversationId, standalone]);
 
-  // Mobile fix: the trigger's fixed left:56 assumes the desktop 56px collapsed
-  // sidebar rail. On mobile that position lands directly on top of the
-  // bottom tab bar's Leads tab, and the fixed-width floating panel (min 420px)
-  // doesn't fit a phone screen well. Track viewport so both adapt.
   useEffect(() => {
-    function check() { setIsMobile(window.innerWidth < 768); }
-    check();
-    window.addEventListener('resize', check);
-    return () => window.removeEventListener('resize', check);
+    const narrow = window.matchMedia("(max-width: 767px)");
+    const syncViewport = () => setIsMobile(narrow.matches);
+    syncViewport();
+    narrow.addEventListener("change", syncViewport);
+    return () => narrow.removeEventListener("change", syncViewport);
   }, []);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const conversationId = params.get("conversation_id");
-    if (params.get("chat") !== "open" || !conversationId) return;
-    setOpen(true);
-    setActiveConvId(conversationId);
-    setDeepLinkedConversationId(conversationId);
-    setMobileShowList(false);
+    if (!isMobile || open) return;
+    let anchor = Math.max(0, window.scrollY);
+    const onScroll = () => {
+      const next = Math.max(0, window.scrollY);
+      if (next < 32 || anchor - next > 24) { setTucked(false); anchor = next; }
+      else if (next - anchor > 64) { setTucked(true); anchor = next; }
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [isMobile, open]);
+
+  useEffect(() => {
+    const openFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("chat") !== "open") return;
+      setOpen(true);
+      const conversationId = params.get("conversation_id");
+      if (!conversationId) { setMobileShowList(true); return; }
+      // The existing conversations endpoint still decides which threads this
+      // signed-in user can open; do not load a message thread from the URL alone.
+      setView("chat");
+      setDmTarget(null);
+      setActiveConvId(null);
+      setDeepLinkedConversationId(conversationId);
+      setMobileShowList(false);
+    };
+    openFromUrl();
+    window.addEventListener("popstate", openFromUrl);
+    return () => window.removeEventListener("popstate", openFromUrl);
   }, []);
 
   // Prefs polling
@@ -181,7 +218,13 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
   const showSidebar = isMobile ? mobileShowList : expanded;
 
   return <>
-    {!open && <button type="button" className={styles.launcher} onClick={() => setOpen(true)} style={isMobile ? { position: "fixed", bottom: "calc(96px + env(safe-area-inset-bottom))", right: 16, zIndex: 60, display: "flex", alignItems: "center", gap: 6, padding: "12px 16px", border: "none", borderRadius: 999, background: "linear-gradient(135deg,#0f2744,#279491)", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer", boxShadow: "0 8px 24px rgba(15,39,68,.3)", fontFamily: "inherit" } : { position: "fixed", bottom: 16, left: 56, zIndex: 50, display: "flex", alignItems: "center", gap: 6, padding: "12px 18px", border: "none", borderRadius: 999, background: "linear-gradient(135deg,#0f2744,#279491)", color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer", boxShadow: "0 8px 24px rgba(15,39,68,.3)", fontFamily: "inherit" }}>Chat{totalUnread > 0 && <span style={{ background: "#ef4444", color: "#fff", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 99, marginLeft: 2 }}>{totalUnread}</span>}</button>}
+    {!open && <button type="button" className={styles.launcher}
+      aria-label={totalUnread > 0 ? `Chat, ${totalUnread} unread` : "Chat"} data-chat-tucked={tucked || undefined}
+      onClick={() => { setOpen(true); setMobileShowList(true); setTucked(false); }}>
+      <svg className={styles.launcherIcon} viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path strokeLinejoin="round" d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.9 8.9 0 0 1-3.4-.7L4 21l1.6-4.8A8.5 8.5 0 1 1 21 11.5Z"/></svg>
+      <span className={styles.launcherText}>Chat</span>
+      {totalUnread > 0 && <span className={styles.unreadBadge} aria-hidden="true">{totalUnread > 99 ? "99+" : totalUnread}</span>}
+    </button>}
     {open && <div onClick={() => { setOpen(false); setView("chat"); setExpanded(false); setMobileShowList(true); }} style={{ position: "fixed", inset: 0, zIndex: 9989 }} />}
     {open && <div ref={panelRef} className="crm-chat-panel" style={isMobile ? { position: "fixed", top: "env(safe-area-inset-top, 0px)", right: 0, bottom: 0, left: 0, width: "100%", height: "auto", maxWidth: "100%", maxHeight: "none", borderRadius: 0, overflow: "hidden", background: "#fff", zIndex: 9990, display: "flex", flexDirection: "column" } : { position: "fixed", bottom: 16, left: 56, width: expanded ? "min(900px,calc(100vw - 72px))" : "min(420px,calc(100vw - 72px))", height: expanded ? "calc(100vh - 32px)" : "min(580px,calc(100vh - 100px))", maxWidth: "calc(100vw - 72px)", maxHeight: "calc(100vh - 32px)", borderRadius: expanded ? 12 : 20, overflow: "hidden", background: "#fff", border: "1px solid #dbe7ea", boxShadow: "0 20px 60px rgba(15,39,68,.2)", zIndex: 9990, display: "flex", transition: "width 200ms ease, height 200ms ease" }}>
 
@@ -201,8 +244,8 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
       {(!isMobile || !mobileShowList) && <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", minWidth: 0, overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", background: "linear-gradient(135deg,#0f2744,#1F487C)", color: "#fff", flexShrink: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            {isMobile && <button type="button" onClick={() => setMobileShowList(true)} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, marginRight: 4 }}>←</button>}
-            {(view === "dm-chat" || view === "dm-picker") && <button type="button" onClick={() => setView("chat")} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, marginRight: 4 }}>←</button>}
+            {isMobile && <button type="button" aria-label="Back to conversations" onClick={() => setMobileShowList(true)} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, marginRight: 4 }}>←</button>}
+            {!isMobile && (view === "dm-chat" || view === "dm-picker") && <button type="button" onClick={() => setView("chat")} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, marginRight: 4 }}>←</button>}
             <div style={{ width: 32, height: 32, borderRadius: 10, background: view === "dm-chat" ? "#279491" : "rgba(255,255,255,.12)", display: "grid", placeItems: "center", fontSize: 14, color: "#fff", fontWeight: 700 }}>{view === "dm-chat" ? gi(dmTarget?.name ?? "DM") : "#"}</div>
             <div><div style={{ fontWeight: 700, fontSize: 14 }}>{headerTitle}</div><div style={{ fontSize: 10, opacity: .6 }}>{headerSub}</div></div>
           </div>

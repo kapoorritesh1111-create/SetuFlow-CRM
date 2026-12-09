@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { AppEntityDiscussionBridge } from '@/components/chat/app-entity-discussion-bridge';
 import { notFound, redirect } from 'next/navigation';
 import { MobileShell } from '@/features/mobile/components/mobile-shell';
 import { isMobileAppV1Enabled } from '@/features/mobile/lib/mobile-feature-flag';
@@ -26,6 +27,7 @@ export default async function MobileLayout({ children }: { children: ReactNode }
     <MobileShell
       organizationId={workspace.organization.id}
       signedIn={{
+        userId: workspace.user.id,
         name: displayName,
         initials: getInitials(displayName),
         email: workspace.profile?.email ?? workspace.user?.email ?? null,
@@ -41,6 +43,7 @@ export default async function MobileLayout({ children }: { children: ReactNode }
       }}
     >
       {children}
+      <AppEntityDiscussionBridge expectedOrganizationId={workspace.organization.id} standalone />
     </MobileShell>
   );
 }

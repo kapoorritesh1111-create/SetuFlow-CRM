@@ -87,8 +87,8 @@ async function run() {
           if (url.endsWith('/learning/query')) {
             if (actor==='fallback' || /Courier Bags/i.test(payload.question)) return new Response('Unavailable',{status:503});
             if (/Spout Pouches/i.test(payload.question)) return ok({answer:'Spout Pouches use manual pricing.',citation:{title:'Stark packaging and Quick Quote',version:1,source:'stark_commercial'},href:'/quick-quote'});
-            if (/morning owner review/i.test(payload.question)) return ok({answer:'Start from the Dashboard. Open the 30-minute owner review.',citation:{title:'Owner dashboard daily review',version:2,source:'sprint52_workflow'}});
-            if (/phone conversation here/i.test(payload.question)) return ok({answer:'Use Log call or Schedule meeting in the selected inbound conversation.',citation:{title:'Inbound calls and meetings',version:2,source:'sprint52_workflow'}});
+            if (/morning owner review/i.test(payload.question)) return ok({answer:'Start from the Dashboard. Open the 30-minute owner review.',citation:{title:'Owner dashboard daily review',version:4,source:'sprint52_workflow'},actions:[payload.question.includes('morning')?'owner':'inbound']});
+            if (/phone conversation here/i.test(payload.question)) return ok({answer:'Use Log call or Schedule meeting in the selected inbound conversation.',citation:{title:'Inbound calls and meetings',version:4,source:'sprint52_workflow'},actions:[payload.question.includes('morning')?'owner':'inbound']});
             return ok({answer:'Confirm the proof against the current artwork checklist.', citation:{title:'Artwork checks',version:2,knowledgeId:orgLesson}});
           }
           if (url === '/api/setu-guru/org-search') {
@@ -115,12 +115,14 @@ async function run() {
       const page=surface.page;
       const ask=async(q)=>{await page.getByRole('textbox',{name:'Ask Setu Guru'}).fill(q);await page.getByRole('button',{name:'Send message'}).click();};
       await ask('Can we add a meeting or phone conversation here?');
-      await expect(page.getByText('Inbound calls and meetings · Version 2')).toBeVisible();
+      await expect(page.getByText('Use Log call or Schedule meeting in the selected inbound conversation.')).toBeVisible();
+      await expect(page.getByRole('link',{name:'Open Inbound'})).toHaveAttribute('href','/leads/inbound');
+      await expect(page.getByRole('complementary',{name:'Guru answer source'})).toHaveCount(0);
       await ask('Can I auto-price Spout Pouches?');
       await expect(page.getByText('Spout Pouches use manual pricing.')).toBeVisible();
       await expect(page.getByRole('link',{name:'Open Quick Quote'}).last()).toHaveAttribute('href','/quick-quote');
       await ask('Can I auto-price Courier Bags?');
-      await expect(page.getByText(/I could not verify the current Stark Packmate rule/)).toBeVisible();
+      await expect(page.getByText(/couldn’t verify the current rule/)).toBeVisible();
       const before=(await surface.requests()).filter(r=>r.url.endsWith('/query')).length;
       await ask('Count of Won leads this week');
       await expect(page.getByText('2 first recorded sales wins.')).toBeVisible();
@@ -142,7 +144,8 @@ async function run() {
         assert.ok(!(await surface.requests()).some(r=>r.url.endsWith('/query')||r.url.endsWith('/org-search')));
       } finally { await p.evaluate(() => window.releasePilot()); }
       await p.getByRole('button',{name:'Send message'}).click();
-      await expect(p.getByText('Owner dashboard daily review · Version 2')).toBeVisible();
+      await expect(p.getByRole('link',{name:'Open Owner Review'})).toHaveAttribute('href',small?'/mobile/owner#owner-review':'/dashboard#owner-review');
+      await expect(p.getByText(/Owner dashboard daily review · Version/)).toHaveCount(0);
       assert.equal((await surface.requests()).filter(r=>r.url.endsWith('/query')).length,1);
       await surface.context.close();
       console.log('PASS '+which+' first owner question waits for capability hydration and uses the correct guide.');
@@ -153,7 +156,7 @@ async function run() {
     await expect(d.getByRole('button',{name:'Teach Guru'})).toHaveCount(0);
     await d.getByRole('textbox',{name:'Ask Setu Guru'}).fill('How do I check the artwork proof?');
     await d.getByRole('button',{name:'Send message'}).click();
-    await expect(d.getByText('Artwork checks · Version 2')).toBeVisible();
+    await expect(d.getByText('Confirm the proof against the current artwork checklist.')).toBeVisible();
     await d.getByRole('button',{name:'Missing detail'}).click();
     await expect(d.getByText('Use Ask @Akshay to report a correction privately.',{exact:false})).toBeVisible();
     assert.equal(await d.evaluate(() => localStorage.getItem('setu-guru-feedback-log')), null);
@@ -247,7 +250,7 @@ async function run() {
 
       await p.getByRole('textbox',{name:'Ask Setu Guru'}).fill('How do I check the artwork proof?');
       await p.getByRole('button',{name:'Send message'}).click();
-      await expect(p.getByText('Artwork checks · Version 2')).toBeVisible();
+      await expect(p.getByText('Confirm the proof against the current artwork checklist.')).toBeVisible();
       await p.getByRole('textbox',{name:'Ask Setu Guru'}).fill('What is the HSN code for a printed pouch?');
       await p.getByRole('button',{name:'Send message'}).click();
       await expect(p.getByText('Existing live workspace response.')).toBeVisible();
@@ -258,7 +261,7 @@ async function run() {
       assert.deepEqual(mobile.errors,[]);
       assert.ok(mobile.network.every(url => /^(?:file|blob):/.test(url)));
       await mobile.context.close();
-      console.log(`PASS ${device} emulation: private answer review, voice consent, publication, versions, retire, citations and governed HSN path.`);
+      console.log(`PASS ${device} emulation: private answer review, voice consent, publication, versions, retire, concise answers and governed HSN path.`);
     }
 
     for (const [label, profile, mobile] of [['Desktop',{viewport:{width:1260,height:820}},false],['iPhone 13',devices['iPhone 13'],true],['Pixel 7',devices['Pixel 7'],true]]) {
@@ -266,7 +269,7 @@ async function run() {
       const p=surface.page;
       await p.getByRole('textbox',{name:'Ask Setu Guru'}).fill('How do I check the artwork proof?');
       await p.getByRole('button',{name:'Send message'}).click();
-      await expect(p.getByText('Artwork checks · Version 2')).toBeVisible();
+      await expect(p.getByText('Confirm the proof against the current artwork checklist.')).toBeVisible();
       await p.getByRole('button',{name:'Ask @Akshay'}).click();
       const question=p.getByRole('textbox',{name:'Your question for Akshay'});
       await expect(question).toHaveValue('How do I check the artwork proof?');
