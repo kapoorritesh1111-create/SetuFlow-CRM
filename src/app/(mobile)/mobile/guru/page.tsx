@@ -1,9 +1,13 @@
 "use client";
+
+import { readGuruRecordFaqIntent } from '@/lib/setu-guru/guru-record-faq-intent';
+import type { GuruRecordAnswerLink } from '@/lib/setu-guru/record-answer-link';
+import { guruNavigationFaq } from '@/lib/setu-guru/navigation-faq';
 import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { canCloseGuruToPreviousScreen } from '@/features/mobile/lib/guru-return';
 import { GuruAvatar } from '@/components/ui/guru-avatar';
-import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, STARK_COMMERCIAL_UNAVAILABLE, useGuruLearningCapabilities, waitingForGuruAccess, type GuruKnowledgeCitation } from '@/features/setu-guru/guru-learning-client';
+import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, CRM_RECORD_UNAVAILABLE, STARK_COMMERCIAL_UNAVAILABLE, useGuruLearningCapabilities, waitingForGuruAccess, type GuruKnowledgeCitation } from '@/features/setu-guru/guru-learning-client';
 import { GuruLearningTools } from '@/features/setu-guru/guru-learning-tools';
 import { isStarkCommercialQuestion, resolveStarkFaqTurn } from '@/lib/setu-guru/stark-commercial-intent';
 import { isSetuGuruOrgSearchQuestion } from '@/lib/setu-guru/guru-response-policy';
@@ -11,7 +15,7 @@ import { isSetuGuruOrgSearchQuestion } from '@/lib/setu-guru/guru-response-polic
 import { GuruAnswerLinks } from '@/features/setu-guru/guru-answer-links';
 import { formatGuruAnswerText, guruLegacyActionIds, inferGuruAnswerActions, type GuruAnswerActionId } from '@/lib/setu-guru/answer-actions';
 
-interface Message { role: 'user' | 'assistant'; content: string; citation?: GuruKnowledgeCitation; actions?: GuruAnswerActionId[]; countReportHref?: string; }
+interface Message { role: 'user' | 'assistant'; content: string; citation?: GuruKnowledgeCitation; actions?: GuruAnswerActionId[]; recordLinks?: GuruRecordAnswerLink[]; countReportHref?: string; }
 const route = '/mobile/guru';
 
 export default function MobileGuruPage() {
@@ -63,15 +67,26 @@ export default function MobileGuruPage() {
     }
     const faqQuestion = resolveStarkFaqTurn(question, [...messages].reverse().find(m => m.role === 'user')?.content);
     setMessages(m => [...m, { role: 'user', content: question }]);
+    const navigation = guruNavigationFaq(question);
+    if (navigation) {
+      setMessages(m => [...m, { role: 'assistant', content: navigation.answer, actions: navigation.actions }]);
+      requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ block: 'nearest' }));
+      return;
+    }
     setLoading(true);
     try {
       const useLiveData = isSetuGuruOrgSearchQuestion(question);
-      if (pilot.enabled && (!useLiveData || isStarkPilotGuidance(faqQuestion))) {
+      const recordIntent = readGuruRecordFaqIntent(question);
+      if (recordIntent || (pilot.enabled && (!useLiveData || isStarkPilotGuidance(faqQuestion)))) {
         const learned = await askGuruKnowledge(faqQuestion, route);
         if (learned) {
-          setMessages(m => [...m, { role: 'assistant', content: learned.answer, citation: learned.citation, actions: learned.actions }]);
+          setMessages(m => [...m, { role: 'assistant', content: learned.answer, citation: learned.citation, actions: learned.actions, recordLinks: learned.recordLinks }]);
           return;
         }
+      }
+      if (recordIntent) {
+        setMessages(m => [...m, { role: 'assistant', content: CRM_RECORD_UNAVAILABLE }]);
+        return;
       }
       if (pilot.enabled && isStarkCommercialQuestion(faqQuestion)) {
         setMessages(m => [...m, { role: 'assistant', content: STARK_COMMERCIAL_UNAVAILABLE, actions: ['quickQuote'] }]);
@@ -145,7 +160,7 @@ export default function MobileGuruPage() {
             <div className={`max-w-[85%] rounded-panel px-4 py-3 text-sm leading-relaxed shadow-sm ${m.role === 'user' ? 'rounded-br-md bg-blue-600 text-white' : 'rounded-bl-md bg-white/95 text-slate-800 border border-slate-200/80'}`}>
               <p className="whitespace-pre-wrap">{m.content}</p>
               {m.countReportHref && <a className="mt-2 inline-block font-semibold text-sky-800 underline" href={m.countReportHref}>Open matching report or records</a>}
-              <GuruAnswerLinks actions={m.actions} mobile />
+              <GuruAnswerLinks actions={m.actions} recordLinks={m.recordLinks} mobile />
             </div>
           </div>
         ))}

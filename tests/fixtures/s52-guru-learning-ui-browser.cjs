@@ -86,6 +86,10 @@ async function run() {
           }
           if (url.endsWith('/learning/query')) {
             if (actor==='fallback' || /Courier Bags/i.test(payload.question)) return new Response('Unavailable',{status:503});
+            if (/3 side(?: seal|real).*roll/i.test(payload.question)) return ok({answer:'250 m minimum machine run. Roll pricing is per kg. Which construction, print and order quantity?',citation:{title:'Packaging',version:3,source:'stark_commercial'},href:'/quick-quote'});
+            if (/stand(?:[ -]up)? pouch/i.test(payload.question)) return ok({answer:'Largest published size: 280 × 360 mm, BG 60+60 mm. This is not a manufacturing limit.',citation:{title:'Packaging',version:3,source:'stark_commercial'},href:'/quick-quote'});
+            if (/lead.*sample packaging/i.test(payload.question)) return ok({answer:'Phone: +1 202-555-0100.',citation:{title:'CRM',version:1,source:'crm_record'},recordHref:'/leads/'+conId});
+            if (/quote sent to sample packaging/i.test(payload.question)) return ok({answer:'Confirmed sent quote Q-101, version 2: INR 15,300.00.',citation:{title:'CRM',version:1,source:'crm_record'},recordHref:'/quotes?quoteId='+conId});
             if (/Spout Pouches/i.test(payload.question)) return ok({answer:'Spout Pouches use manual pricing.',citation:{title:'Stark packaging and Quick Quote',version:1,source:'stark_commercial'},href:'/quick-quote'});
             if (/morning owner review/i.test(payload.question)) return ok({answer:'Start from the Dashboard. Open the 30-minute owner review.',citation:{title:'Owner dashboard daily review',version:4,source:'sprint52_workflow'},actions:[payload.question.includes('morning')?'owner':'inbound']});
             if (/phone conversation here/i.test(payload.question)) return ok({answer:'Use Log call or Schedule meeting in the selected inbound conversation.',citation:{title:'Inbound calls and meetings',version:4,source:'sprint52_workflow'},actions:[payload.question.includes('morning')?'owner':'inbound']});
@@ -129,6 +133,27 @@ async function run() {
       const calls=await surface.requests();
       assert.equal(calls.filter(r=>r.url.endsWith('/query')).length,before);
       assert.equal(calls.findLast(r=>r.url.endsWith('/org-search')).payload.mode,undefined);
+    }
+    for (const [name, profile, mobile] of [['desktop',{viewport:{width:1440,height:900}},false], ['iPhone 13',devices['iPhone 13'],true], ['Pixel 7',devices['Pixel 7'],true]]) {
+      const surface=await mount(profile,'sales',mobile);
+      const page=surface.page;
+      const ask=async(q)=>{await page.getByRole('textbox',{name:'Ask Setu Guru'}).fill(q);await page.getByRole('button',{name:'Send message'}).click();};
+      for (const [question, answer, link, href] of [
+        ['How do I create a meeting?', /select the customer conversation/, 'Open Inbound', '/leads/inbound'],
+        ['Where do I create a quick quote?', /start a new estimate/, 'Open Quick Quote', '/quick-quote'],
+        ['What is the MOQ for 3 side seal roll form 120x 320', /250 m minimum machine run/, 'Open Quick Quote', '/quick-quote'],
+        ['What is the biggest size of stand pouch we can build?', /Largest published size/, 'Open Quick Quote', '/quick-quote'],
+        ['What is the phone number for a lead named Sample Packaging?', /202-555-0100/, 'Open lead', '/leads/'+conId],
+        ['What is the total amount of the quote sent to Sample Packaging?', /INR 15,300.00/, 'Open quote', '/quotes?quoteId='+conId],
+      ]) {
+        await ask(question);
+        await expect(page.getByText(answer).last()).toBeVisible();
+        await expect(page.getByRole('link',{name:link,exact:true}).last()).toHaveAttribute('href',href);
+      }
+      await expect(page.getByRole('complementary',{name:'Guru answer source'})).toHaveCount(0);
+      assert.ok(!(await surface.requests()).some(r=>r.url.endsWith('/org-search')));
+      console.log('PASS '+name+': screenshot questions, stand-up sizing, and scoped record reply UI with direct links.');
+      await surface.context.close();
     }
     for (const [which, profile, small] of [['desktop', {viewport:{width:1440,height:900}}, false], ['mobile', devices['iPhone 13'], true]]) {
       const surface=await mount(profile,'cold-start',small);

@@ -1,5 +1,9 @@
 'use client';
 
+import { readGuruRecordFaqIntent } from '@/lib/setu-guru/guru-record-faq-intent';
+import type { GuruRecordAnswerLink } from '@/lib/setu-guru/record-answer-link';
+import { guruNavigationFaq } from '@/lib/setu-guru/navigation-faq';
+
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import RightDrawer from '@/components/RightDrawer';
@@ -10,7 +14,7 @@ import { useTrialTour } from '@/features/trial/tour-provider';
 import { getBestSetuGuruHelpTopic, getRouteHelpSummary, getSetuGuruActionHref, getSetuGuruRouteTopics, SETU_GURU_DISPATCH_CHECKLIST, type SetuGuruHelpTopic } from '@/lib/setu-guru/help-registry';
 import { isSetuGuruComplianceQuestion, isSetuGuruOrgSearchQuestion, isSetuGuruPricingDefaultQuestion } from '@/lib/setu-guru/guru-response-policy';
 import { SetuGuruFab } from '@/features/setu-guru/setu-guru-fab';
-import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, STARK_COMMERCIAL_UNAVAILABLE, shouldUseGuruLearning, useGuruLearningCapabilities, waitingForGuruAccess, type GuruKnowledgeCitation } from './guru-learning-client';
+import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, CRM_RECORD_UNAVAILABLE, STARK_COMMERCIAL_UNAVAILABLE, shouldUseGuruLearning, useGuruLearningCapabilities, waitingForGuruAccess, type GuruKnowledgeCitation } from './guru-learning-client';
 import { isStarkCommercialQuestion, resolveStarkFaqTurn } from '@/lib/setu-guru/stark-commercial-intent';
 import { GuruLearningTools } from './guru-learning-tools';
 import { GuruAnswerLinks } from './guru-answer-links';
@@ -40,6 +44,7 @@ type ChatMessage = {
   sourceQuestion?: string;
   knowledgeCitation?: GuruKnowledgeCitation;
   answerLinks?: GuruAnswerActionId[];
+  recordLinks?: GuruRecordAnswerLink[];
   tone?: 'normal' | 'loading' | 'error' | 'success';
   /** S24-TRIAL-205: registry-validated guided-tour step suggested by the trial coach. */
   trialAction?: TrialShowStepAction | null;
@@ -380,8 +385,16 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
     }
     const faqQuestion = resolveStarkFaqTurn(question, [...messages].reverse().find(m => m.role === 'user')?.content);
     setMessages((current) => [...current, { id: `user-${Date.now()}`, role: 'user', content: question }]);
-    if (pilot.enabled && shouldUseGuruLearning(faqQuestion)
-      && (isStarkPilotGuidance(faqQuestion) || (!isPageHelpQuestion(question) && !(isPackagingPricingRoute(pathname) && isPackagingPricingQuestion(question))))) {
+    const navigation = guruNavigationFaq(question);
+    if (navigation) {
+      appendAssistant(navigation.answer, 'normal', { answerLinks: navigation.actions, sourceQuestion: question });
+      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+      return;
+    }
+    const recordIntent = readGuruRecordFaqIntent(question);
+    const usesPilotAnswer = pilot.enabled && shouldUseGuruLearning(faqQuestion) &&
+      (isStarkPilotGuidance(faqQuestion) || (!isPageHelpQuestion(question) && !(isPackagingPricingRoute(pathname) && isPackagingPricingQuestion(question))));
+    if (recordIntent || usesPilotAnswer) {
       const controller = new AbortController();
       pilotAnswerRequest.current?.abort();
       pilotAnswerRequest.current = controller;
@@ -393,10 +406,14 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
       setIsThinking(false);
       if (controller.signal.aborted) return;
       if (learned) {
-        appendAssistant(learned.answer, 'normal', { knowledgeCitation: learned.citation, answerLinks: learned.actions, sourceQuestion: question });
+        appendAssistant(learned.answer, 'normal', { knowledgeCitation: learned.citation, answerLinks: learned.actions, recordLinks: learned.recordLinks, sourceQuestion: question });
         requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
         return;
       }
+    }
+    if (recordIntent) {
+      appendAssistant(CRM_RECORD_UNAVAILABLE, 'normal');
+      return;
     }
     if (pilot.enabled && isStarkCommercialQuestion(faqQuestion)) {
       appendAssistant(STARK_COMMERCIAL_UNAVAILABLE, 'normal', { answerLinks: ['quickQuote'], sourceQuestion: question });
@@ -492,7 +509,7 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
                     {message.role === 'assistant' ? <div className="mb-1 flex items-center gap-2 pl-1"><div className="grid h-6 w-6 place-items-center rounded-full bg-slate-950 p-[2px]"><img src="/setu-guru/guru-avatar-128.png" alt="Setu Guru" className="h-full w-full rounded-full object-contain" /></div><span className="text-[11px] font-semibold text-slate-500">Setu Guru</span></div> : null}
                     <div className={cn('rounded-panel px-4 py-3 text-sm leading-6 shadow-[0_8px_24px_rgba(15,23,42,0.04)]', message.role === 'user' ? 'rounded-br-md bg-sky-600 text-white' : message.tone === 'error' ? 'rounded-bl-md border border-rose-200 bg-rose-50 text-rose-900' : message.tone === 'success' ? 'rounded-bl-md border border-emerald-200 bg-emerald-50 text-emerald-900' : 'rounded-bl-md border border-slate-200 bg-white text-slate-700')}>
                       {message.content.split('\n\n').map((paragraph) => <p key={paragraph} className="mb-2 last:mb-0">{paragraph}</p>)}
-                      <GuruAnswerLinks actions={message.answerLinks} />
+                      <GuruAnswerLinks actions={message.answerLinks} recordLinks={message.recordLinks} />
                       <ResultRows rows={message.rows ?? []} />
                       {message.trialAction && trialTour ? <div className="mt-3 border-t border-slate-100 pt-3"><button type="button" onClick={() => handleShowStep(message.trialAction!)} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-700"><FaIcon icon="hand-o-right" fixedWidth />Show me: {message.trialAction.title}</button></div> : null}
                       {message.actions?.length ? <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">{message.actions.map((action) => <button key={action} type="button" onClick={() => handleAction(message, action)} className="rounded-full bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-sky-700">{action}</button>)}</div> : null}

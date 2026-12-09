@@ -1,3 +1,6 @@
+import { readGuruRecordFaqIntent } from '@/lib/setu-guru/guru-record-faq-intent';
+import { getGuruRecordFaqAnswer } from '@/lib/setu-guru/guru-record-faq.server';
+import { guruNavigationFaq } from '@/lib/setu-guru/navigation-faq';
 import { classifyFilteredLeadCount } from '@/lib/setu-guru/lead-count-intent';
 import { getStarkCommercialAnswer } from '@/lib/setu-guru/stark-commercial-answer.server';
 import { isStarkCommercialQuestion } from '@/lib/setu-guru/stark-commercial-intent';
@@ -15,9 +18,22 @@ export async function POST(request: Request) {
   if (!guruRequestOriginOk(request)) return json({},403);
   const body=await request.json().catch(()=>null);
   const question=typeof body?.question==='string'?body.question.trim():'';
-  if (question.length<4 || question.length>500 || classifyFilteredLeadCount(question)) return json({});
+  if (question.length<4 || question.length>500) return json({});
+  // Record questions are read-only, handled by the viewer's authenticated RLS
+  // client, never by publishing RPCs or generic workspace search.
+  const record = readGuruRecordFaqIntent(question);
+  if (record) {
+    if (process.env.VERCEL_ENV !== 'preview' && process.env.SETU_GURU_LEARNING_ENABLED !== '1') return json({});
+    const result = await getGuruRecordFaqAnswer(record).catch(() => ({
+      answer: 'I couldn’t verify that record right now. Try again or open the lead in CRM.',
+    }));
+    return json({ ...result, citation: { title: 'CRM', version: 1, source: 'crm_record' } });
+  }
+  if (classifyFilteredLeadCount(question)) return json({});
   const access=await getGuruLearningAccess().catch(()=>null);
   if (!access) return json({});
+  const navigation = guruNavigationFaq(question);
+  if (navigation) return json({ ...navigation, citation: { title: 'Setu Flow navigation', version: 1, source: 'sprint52_workflow' } });
   if (isStarkCommercialQuestion(question)) {
     return json(await getStarkCommercialAnswer(access, question) ?? {});
   }

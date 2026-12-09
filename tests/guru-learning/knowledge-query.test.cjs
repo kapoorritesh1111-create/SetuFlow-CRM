@@ -11,6 +11,7 @@ const matched = {
 };
 let mode;
 const calls = [];
+process.env.VERCEL_ENV = 'preview';
 function rpc(name, args) {
   calls.push({ name, args });
   return { async abortSignal(signal) {
@@ -25,6 +26,12 @@ Module._load = function(name, ...args) {
   if (name === '@/lib/setu-guru/learning-access.server') return {
     guruRequestOriginOk: req => req.headers.get('origin') === 'https://fixture.invalid',
     getGuruLearningAccess: async () => mode === 'denied' ? null : { userId: 'fixture-teammate', service: { rpc } },
+  };
+  if (name === '@/lib/setu-guru/guru-record-faq.server') return {
+    getGuruRecordFaqAnswer: async intent => {
+      calls.push({ record: intent });
+      return { answer: 'Confirmed version total: INR 13,000.', recordHref: '/quotes?quoteId=ab9ce2ce-612b-472c-9f9c-9c8476f56875' };
+    },
   };
   if (name === '@/lib/setu-guru/stark-commercial-answer.server') return {
     getStarkCommercialAnswer: async (_access, question) => {
@@ -47,20 +54,20 @@ async function ask(question, origin = 'https://fixture.invalid') {
 
 test('a reviewed answer wins over generic procedural help and cites the version', async () => {
   calls.length = 0; mode = 'match';
-  const { body } = await ask('How do I schedule a customer meeting?');
+  const { body } = await ask('How can I log a customer meeting?');
   assert.deepEqual(body, {
     answer: matched.answer,
     citation: { title: matched.title, version: 2, knowledgeId: matched.knowledge_id },
   });
   assert.deepEqual(calls, [{
     name: 'app_s52_guru_pilot_answer',
-    args: { p_actor: 'fixture-teammate', p_question: 'How do I schedule a customer meeting?', p_topic:'inbound' },
+    args: { p_actor: 'fixture-teammate', p_question: 'How can I log a customer meeting?', p_topic:'inbound' },
   }]);
 });
 
 test('a missing, timed out or failed approved-answer lookup uses the existing workflow guide', async () => {
   for (mode of ['none', 'error', 'exception']) {
-    const { body } = await ask('How do I schedule a customer meeting?');
+    const { body } = await ask('How can I log a customer meeting?');
     assert.match(body.answer, /Schedule meeting/);
     assert.equal(body.citation.source, 'sprint52_workflow');
   }
@@ -79,4 +86,24 @@ test('private access and authoritative paths still precede lesson retrieval', as
   const commercial = 'What is the MOQ for a 145 × 120 mm Three Side Seal roll?';
   assert.equal((await ask(commercial)).body.answer, 'Reviewed commercial fixture');
   assert.deepEqual(calls, [{ commercial }]);
+});
+
+test('meeting and Quick Quote directions do not read the lesson RPC', async () => {
+  calls.length = 0; mode = 'match';
+  const meet = (await ask('How do I create a meeting?')).body;
+  const quote = (await ask('Where do I create a quick quote?')).body;
+  assert.deepEqual(meet.actions, ['inbound']);
+  assert.match(meet.answer, /Schedule meeting/);
+  assert.deepEqual(quote.actions, ['quickQuote']);
+  assert.match(quote.answer, /Open Quick Quote/);
+  assert.deepEqual(calls, []);
+});
+
+test('a named sent-quote request is read-only and does not consult published lessons or catalog help', async () => {
+  calls.length = 0; mode = 'match';
+  const body = (await ask('What is the total amount of the quote sent to Test Sample Packaging?')).body;
+  assert.equal(body.citation.source, 'crm_record');
+  assert.match(body.answer, /INR 13,000/);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].record);
 });

@@ -1,4 +1,7 @@
 import { inferGuruAnswerActions, readGuruAnswerActionIds, type GuruAnswerActionId } from '@/lib/setu-guru/answer-actions';
+import { readGuruRecordFaqIntent } from '@/lib/setu-guru/guru-record-faq-intent';
+import { guruRecordAnswerLinks, type GuruRecordAnswerLink } from '@/lib/setu-guru/record-answer-link';
+import { guruNavigationFaq } from '@/lib/setu-guru/navigation-faq';
 import { useEffect, useState } from 'react';
 import { classifyFilteredLeadCount } from '@/lib/setu-guru/lead-count-intent';
 import { isSetuGuruOrgSearchQuestion, shouldUseLiveResearch } from '@/lib/setu-guru/guru-response-policy';
@@ -8,8 +11,8 @@ import { canUseLearnedGuruAnswer } from '@/lib/setu-guru/learning-knowledge';
 export type GuruLearningCapabilities = { enabled: boolean; canTeach: boolean; expertAvailable: boolean; canReviewExpert: boolean };
 export type GuruKnowledgeCitation =
   | { title: string; version: number; knowledgeId: string }
-  | { title: string; version: number; source: 'sprint52_workflow' | 'stark_commercial' };
-export type GuruLearningAnswer = { answer: string; citation: GuruKnowledgeCitation; actions: GuruAnswerActionId[]; href?: '/quick-quote' };
+  | { title: string; version: number; source: 'sprint52_workflow' | 'stark_commercial' | 'crm_record' };
+export type GuruLearningAnswer = { answer: string; citation: GuruKnowledgeCitation; actions: GuruAnswerActionId[]; recordLinks?: GuruRecordAnswerLink[]; href?: '/quick-quote' };
 export type GuruExpertCase = { caseId: string; href: string; question: string; status: 'asked' | 'answered'; answer?: string };
 
 const disabled: GuruLearningCapabilities = { enabled: false, canTeach: false, expertAvailable: false, canReviewExpert: false };
@@ -66,12 +69,14 @@ export function getGuruExpertMention(question: string): string | null {
 }
 
 export const STARK_COMMERCIAL_UNAVAILABLE = 'I couldn’t verify the current rule. Check Quick Quote or ask your pricing owner before quoting.';
+export const CRM_RECORD_UNAVAILABLE = 'I couldn’t verify that record from your current workspace. Check that you’re in Stark Packmate, then try the lead name or phone number again.';
 export function isStarkPilotGuidance(question: string) {
   // Only the server decides whether org-specific help matches. This client
   // preflight must not bundle the workspace's guide text for other tenants.
   const q = question.trim();
+  if (readGuruRecordFaqIntent(q) || isStarkCommercialQuestion(q)) return true;
   if (shouldUseLiveResearch(q) || classifyFilteredLeadCount(q)) return false;
-  return isStarkCommercialQuestion(q) || /^(?:(?:how|where|what|when|why|can|could|should|do|does|after|if|is|are)\b|(?:i|we) (?:can|need|want|am|think)|(?:ask akshay|teach guru|schedule|log|open|start|use)\b)/i.test(q);
+  return /^(?:(?:how|where|what|when|why|can|could|should|do|does|after|if|is|are)\b|(?:i|we) (?:can|need|want|am|think)|(?:ask akshay|teach guru|schedule|log|open|start|use)\b)/i.test(q);
 }
 export function shouldUseGuruLearning(question: string) {
   return isStarkPilotGuidance(question) || (!isSetuGuruOrgSearchQuestion(question) && canUseLearnedGuruAnswer(question));
@@ -79,7 +84,7 @@ export function shouldUseGuruLearning(question: string) {
 
 export function waitingForGuruAccess(checkingAccess: boolean, input: string) {
   const question = input.trim();
-  return checkingAccess && Boolean(question) &&
+  return checkingAccess && Boolean(question) && !guruNavigationFaq(question) && !readGuruRecordFaqIntent(question) &&
     (getGuruExpertMention(question) !== null || shouldUseGuruLearning(question));
 }
 
@@ -89,6 +94,10 @@ export function readGuruLearningAnswer(data: unknown): GuruLearningAnswer | null
   if (typeof payload.answer !== 'string' || !payload.answer.trim()
     || typeof source.title !== 'string' || !source.title.trim()
     || typeof source.version !== 'number' || !Number.isSafeInteger(source.version) || source.version < 1) return null;
+  if (source.source === 'crm_record') {
+    const recordLinks = guruRecordAnswerLinks(payload.recordLinks, payload.recordHref, payload.recordLinkLabel);
+    return { answer: payload.answer, citation: { title: source.title, version: source.version, source: 'crm_record' }, actions: [], recordLinks };
+  }
   if (source.source === 'sprint52_workflow' || source.source === 'stark_commercial') {
     return { answer: payload.answer,
       citation: { title: source.title, version: source.version, source: source.source },
@@ -106,7 +115,7 @@ export async function askGuruKnowledge(question: string, route: string, signal?:
   const cancel = () => controller.abort();
   if (signal?.aborted) return null;
   signal?.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(cancel, isStarkCommercialQuestion(question) ? 8500 : 3500);
+  const timer = setTimeout(cancel, (isStarkCommercialQuestion(question) || readGuruRecordFaqIntent(question)) ? 10000 : 5000);
   try {
     return readGuruLearningAnswer(await guruLearningRequest('/query', guruLearningJson({ question, route }, controller.signal)));
   } catch { return null; }

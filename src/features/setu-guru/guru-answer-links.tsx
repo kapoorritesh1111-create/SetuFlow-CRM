@@ -1,7 +1,8 @@
+import type { GuruRecordAnswerLink } from '@/lib/setu-guru/record-answer-link';
 import { guruAnswerActions } from '@/lib/setu-guru/answer-actions';
 
-export function GuruAnswerLinks({ actions, mobile }: { actions: unknown; mobile?: boolean }) {
-  const links = guruAnswerActions(actions, mobile);
+export function GuruAnswerLinks({ actions, mobile, recordLinks }: { actions: unknown; mobile?: boolean; recordLinks?: GuruRecordAnswerLink[] }) {
+  const links = recordLinks?.length ? recordLinks : guruAnswerActions(actions, mobile);
   if (!links.length) return null;
   return <div className="mt-2 flex flex-wrap gap-2">
     {links.map(({ href, label }) =>
