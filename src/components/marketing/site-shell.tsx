@@ -19,7 +19,6 @@ const navItems: [string, string][] = [
 ];
 
 const sharedHeroRoutes = new Set([
-  '/',
   '/solutions',
   '/setu-guru-ai',
   '/field-mobile',
@@ -82,7 +81,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
             {!isHome && <span className={`hidden items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition sm:inline-flex ${isVideoHeroPage ? 'border-white/20 bg-white/10 text-white/85 hover:bg-white/15 hover:text-white' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-teal-200 hover:bg-teal-50 hover:text-teal-800'}`}><HomeIcon />Home</span>}
           </Link>
 
-          <nav className="hidden items-center gap-1 md:flex" aria-label="Main navigation">
+          <nav className="hidden items-center gap-1 xl:flex" aria-label="Main navigation">
             {navItems.map(([href, label]) => {
               const active = isActive(href);
               return <Link key={href} href={href} className={navLinkClassName(active)} aria-current={active ? 'page' : undefined}>{label}{active && <span className="absolute bottom-0 left-1/2 h-0.5 w-4 -translate-x-1/2 translate-y-[1px] rounded-full bg-accent-700" />}</Link>;
@@ -90,13 +89,13 @@ export function SiteShell({ children }: { children: ReactNode }) {
             <div className="ml-3 flex items-center gap-2">
               <LanguageSelector />
               <Link href="/roi-calculator" className={`rounded-full border px-5 py-2 text-[13px] font-semibold transition hover:-translate-y-0.5 ${isVideoHeroPage ? 'border-white/25 bg-white text-accent-700 hover:bg-teal-50' : isActive('/roi-calculator') ? 'border-accent-700 bg-teal-50 text-accent-700' : 'border-accent-700/30 bg-white text-accent-700 hover:bg-[#eef6fb]'}`}>ROI Calculator</Link>
-              <Link href="/book-demo" className={`rounded-full border px-5 py-2 text-[13px] font-semibold transition hover:-translate-y-0.5 ${isVideoHeroPage ? 'border-white/25 bg-white text-accent-700 hover:bg-teal-50' : isActive('/book-demo') ? 'border-accent-700 bg-teal-50 text-accent-700' : 'border-accent-700/30 bg-white text-accent-700 hover:bg-[#eef6fb]'}`}>Book Demo</Link>
-              <Link href="/client-login" className="rounded-full bg-brand-700 px-5 py-2 text-[13px] font-semibold text-white shadow-[0_12px_28px_rgba(6,38,63,0.22)] transition hover:-translate-y-0.5 hover:bg-brand-800">Enter workspace</Link>
+              <Link href="/book-demo" aria-current={isActive('/book-demo') ? 'page' : undefined} className="rounded-full bg-brand-700 px-5 py-2 text-[13px] font-semibold text-white shadow-sm transition hover:bg-brand-800">Book Demo</Link>
+              <Link href="/client-login" className={`rounded-full border px-5 py-2 text-[13px] font-semibold transition ${isVideoHeroPage ? 'border-white/25 bg-white/10 text-white hover:bg-white/20' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>Enter workspace</Link>
             </div>
           </nav>
 
-          <div className="flex items-center gap-2 md:hidden">
-            {!isHome && <Link href="/" className={`flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold ${isVideoHeroPage ? 'border-white/20 text-white/90' : 'border-slate-200 text-slate-600'}`}><HomeIcon />Home</Link>}
+          <div className="flex items-center gap-2 xl:hidden">
+            {!isHome && <Link href="/" className={`hidden items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold min-[440px]:flex ${isVideoHeroPage ? 'border-white/20 text-white/90' : 'border-slate-200 text-slate-600'}`}><HomeIcon />Home</Link>}
             <LanguageSelector compact />
             <Link href="/client-login" className="rounded-full bg-brand-700 px-3 py-1.5 text-xs font-semibold text-white shadow-md">Enter</Link>
             <button onClick={() => setMobileOpen(!mobileOpen)} className={`flex h-9 w-9 items-center justify-center rounded-xl border shadow-sm ${isVideoHeroPage ? 'border-white/20 bg-white/10 text-white' : 'border-slate-200 bg-white text-slate-700'}`} aria-label={mobileOpen ? 'Close menu' : 'Open menu'} aria-expanded={mobileOpen}>{mobileOpen ? <CloseIcon /> : <MenuIcon />}</button>
@@ -104,7 +103,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
         </div>
 
         {mobileOpen && (
-          <nav className="border-t border-brand-700/10 bg-white/98 px-4 pb-5 pt-3 shadow-lg backdrop-blur-xl md:hidden" aria-label="Mobile navigation">
+          <nav className="border-t border-brand-700/10 bg-white/98 px-4 pb-5 pt-3 shadow-lg backdrop-blur-xl xl:hidden" aria-label="Mobile navigation">
             <div className="flex flex-col gap-0.5">
               <Link href="/" onClick={() => setMobileOpen(false)} className={`flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition ${isHome ? 'bg-teal-50 text-accent-700' : 'text-slate-700 hover:bg-slate-50'}`} aria-current={isHome ? 'page' : undefined}><HomeIcon />Home{isHome && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-accent-700" />}</Link>
               {[...navItems, ['/roi-calculator', 'ROI Calculator'] as [string, string], ['/book-demo', 'Book Demo'] as [string, string]].map(([href, label]) => {

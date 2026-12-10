@@ -136,7 +136,7 @@ export function LanguageSelector({ compact = false }: { compact?: boolean }) {
         type="button"
         onClick={() => setOpen((value) => !value)}
         className={`group inline-flex items-center rounded-full border bg-white font-black text-slate-800 shadow-[0_10px_28px_rgba(15,23,42,0.06)] transition hover:-translate-y-0.5 hover:border-teal-200 hover:bg-teal-50/70 ${open ? 'border-slate-950 ring-2 ring-slate-950/5' : 'border-slate-200'} ${compact ? 'gap-1.5 px-2.5 py-1.5 text-[11px]' : 'gap-2 px-3 py-2 text-[12px]'}`}
-        aria-label="Change language"
+        aria-label={`${active.short} — Change language (current: ${active.label})`}
         aria-expanded={open}
         translate="no"
       >
