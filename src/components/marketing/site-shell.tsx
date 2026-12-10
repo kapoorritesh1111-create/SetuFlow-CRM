@@ -152,6 +152,10 @@ export function SiteShell({ children }: { children: ReactNode }) {
               <ul className="mt-4 space-y-3">
                 <li><a href="mailto:help@setugroups.com" className="text-sm font-medium text-slate-600 transition hover:text-accent-700">Contact support</a></li>
                 <li><a href="mailto:admin@setugroups.com" className="text-sm font-medium text-slate-600 transition hover:text-accent-700">Sales &amp; demos</a></li>
+                <li className="flex flex-wrap gap-x-3">
+                  <a href="tel:+17069936121" className="inline-flex min-h-11 items-center whitespace-nowrap rounded text-sm font-medium text-slate-600 underline-offset-4 hover:text-accent-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-700">US: +1 706-993-6121</a>
+                  <a href="tel:+995551156868" className="inline-flex min-h-11 items-center whitespace-nowrap rounded text-sm font-medium text-slate-600 underline-offset-4 hover:text-accent-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-700">Georgia: +995 551 156 868</a>
+                </li>
                 <li><FooterLink href="/trade-show-trial" active={isActive('/trade-show-trial')}>Trade show trial</FooterLink></li>
                 <li><FooterLink href="/client-login" active={isActive('/client-login')}>Enter workspace</FooterLink></li>
               </ul>
