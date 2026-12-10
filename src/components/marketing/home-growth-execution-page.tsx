@@ -2,6 +2,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { ArrowRight, FileCheck2, Inbox, PackageCheck, Sparkles } from 'lucide-react';
+import { CustomerTrustHighlights } from './customer-trust-pages';
 import { SiteShell } from './site-shell';
 
 const steps = [
@@ -109,6 +110,7 @@ export function HomeGrowthExecutionPage() {
             </div>
           </div>
         </section>
+        <CustomerTrustHighlights />
         <section className="px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
           <div className="mx-auto grid max-w-7xl grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-x-4 gap-y-2 rounded-2xl border border-teal-200 bg-teal-50 p-5 sm:grid-cols-[2.75rem_minmax(0,1fr)_auto] sm:items-center sm:gap-5 sm:p-7">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-800"><Sparkles className="h-6 w-6" aria-hidden="true" /></div>

@@ -61,11 +61,11 @@ export function SiteShell({ children }: { children: ReactNode }) {
   const isVideoHeroPage = pathname === '/trade-show-trial';
   const hasSharedHeroBackground = sharedHeroRoutes.has(pathname);
   const headerClassName = isVideoHeroPage
-    ? 'sticky top-0 z-40 border-b border-white/15 bg-[#061e34]/88 shadow-[0_12px_38px_rgba(0,0,0,0.18)] backdrop-blur-2xl'
-    : 'sticky top-0 z-40 border-b border-brand-700/10 bg-white/97 shadow-[0_8px_24px_rgba(31,72,124,0.07)] backdrop-blur-xl';
+    ? 'sticky top-0 z-40 border-b border-white/15 bg-[#061e34]/90 shadow-[0_12px_38px_rgba(0,0,0,0.18)] backdrop-blur-2xl'
+    : 'sticky top-0 z-40 border-b border-brand-700/10 bg-white/95 shadow-[0_8px_24px_rgba(31,72,124,0.07)] backdrop-blur-xl';
   const navLinkClassName = (active: boolean) => isVideoHeroPage
-    ? `relative rounded-lg px-3 py-2 text-[13px] font-semibold transition ${active ? 'bg-white/15 text-white' : 'text-white/85 hover:bg-white/10 hover:text-white'}`
-    : `relative rounded-lg px-3 py-2 text-[13px] font-semibold transition ${active ? 'bg-teal-50 text-accent-700' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'}`;
+    ? `relative whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] font-semibold transition ${active ? 'bg-white/15 text-white' : 'text-white/85 hover:bg-white/10 hover:text-white'}`
+    : `relative whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] font-semibold transition ${active ? 'bg-teal-50 text-accent-700' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'}`;
 
   const shellClassName = hasSharedHeroBackground
     ? `setu-shared-hero-shell ${isVideoHeroPage ? 'setu-shared-hero-shell--trial' : 'setu-shared-hero-shell--home'}`
@@ -78,7 +78,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
           <Link href="/" className="flex items-center gap-2 rounded-xl" onClick={() => setMobileOpen(false)}>
             <Image src="/logos/setu-flow-logo.png" alt="Setu Flow — AI-powered Trade Execution OS" width={200} height={60} className="h-[48px] w-auto" />
-            {!isHome && <span className={`hidden items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition sm:inline-flex ${isVideoHeroPage ? 'border-white/20 bg-white/10 text-white/85 hover:bg-white/15 hover:text-white' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-teal-200 hover:bg-teal-50 hover:text-teal-800'}`}><HomeIcon />Home</span>}
+            {!isHome && <span className={`hidden items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition sm:inline-flex xl:hidden ${isVideoHeroPage ? 'border-white/20 bg-white/10 text-white/85 hover:bg-white/15 hover:text-white' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-teal-200 hover:bg-teal-50 hover:text-teal-800'}`}><HomeIcon />Home</span>}
           </Link>
 
           <nav className="hidden items-center gap-1 xl:flex" aria-label="Main navigation">
@@ -88,9 +88,9 @@ export function SiteShell({ children }: { children: ReactNode }) {
             })}
             <div className="ml-3 flex items-center gap-2">
               <LanguageSelector />
-              <Link href="/roi-calculator" className={`rounded-full border px-5 py-2 text-[13px] font-semibold transition hover:-translate-y-0.5 ${isVideoHeroPage ? 'border-white/25 bg-white text-accent-700 hover:bg-teal-50' : isActive('/roi-calculator') ? 'border-accent-700 bg-teal-50 text-accent-700' : 'border-accent-700/30 bg-white text-accent-700 hover:bg-[#eef6fb]'}`}>ROI Calculator</Link>
-              <Link href="/book-demo" aria-current={isActive('/book-demo') ? 'page' : undefined} className="rounded-full bg-brand-700 px-5 py-2 text-[13px] font-semibold text-white shadow-sm transition hover:bg-brand-800">Book Demo</Link>
-              <Link href="/client-login" className={`rounded-full border px-5 py-2 text-[13px] font-semibold transition ${isVideoHeroPage ? 'border-white/25 bg-white/10 text-white hover:bg-white/20' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>Enter workspace</Link>
+              <Link href="/roi-calculator" className={`whitespace-nowrap rounded-full border px-4 py-2 text-[13px] font-semibold transition hover:-translate-y-0.5 ${isVideoHeroPage ? 'border-white/25 bg-white text-accent-700 hover:bg-teal-50' : isActive('/roi-calculator') ? 'border-accent-700 bg-teal-50 text-accent-700' : 'border-accent-700/30 bg-white text-accent-700 hover:bg-[#eef6fb]'}`}>ROI Calculator</Link>
+              <Link href="/book-demo" aria-current={isActive('/book-demo') ? 'page' : undefined} className="whitespace-nowrap rounded-full bg-brand-700 px-4 py-2 text-[13px] font-semibold text-white shadow-sm transition hover:bg-brand-800">Book Demo</Link>
+              <Link href="/client-login" className={`whitespace-nowrap rounded-full border px-4 py-2 text-[13px] font-semibold transition ${isVideoHeroPage ? 'border-white/25 bg-white/10 text-white hover:bg-white/20' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>Enter workspace</Link>
             </div>
           </nav>
 
@@ -143,6 +143,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
                 <li><FooterLink href="/compare" active={isActive('/compare')}>Compare</FooterLink></li>
                 <li><FooterLink href="/roi-calculator" active={isActive('/roi-calculator')}>ROI Calculator</FooterLink></li>
                 <li><FooterLink href="/book-demo" active={isActive('/book-demo')}>Book a demo</FooterLink></li>
+                <li><FooterLink href="/customers/stark-packmate" active={isActive('/customers/stark-packmate')}>Stark Packmate story</FooterLink></li>
               </ul>
             </div>
 
@@ -150,10 +151,11 @@ export function SiteShell({ children }: { children: ReactNode }) {
               <p className="text-[10px] font-semibold uppercase tracking-[0.20em] text-slate-500">Access</p>
               <ul className="mt-4 space-y-3">
                 <li><a href="mailto:help@setugroups.com" className="text-sm font-medium text-slate-600 transition hover:text-accent-700">Contact support</a></li>
+                <li><FooterLink href="/trust" active={isActive('/trust')}>Trust &amp; data control</FooterLink></li>
                 <li><a href="mailto:admin@setugroups.com" className="text-sm font-medium text-slate-600 transition hover:text-accent-700">Sales &amp; demos</a></li>
                 <li className="flex flex-wrap gap-x-3">
-                  <a href="tel:+17069936121" className="inline-flex min-h-11 items-center whitespace-nowrap rounded text-sm font-medium text-slate-600 underline-offset-4 hover:text-accent-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-700">US: +1 706-993-6121</a>
-                  <a href="tel:+995551156868" className="inline-flex min-h-11 items-center whitespace-nowrap rounded text-sm font-medium text-slate-600 underline-offset-4 hover:text-accent-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-700">Georgia: +995 551 156 868</a>
+                  <a href="tel:+17069936121" aria-label="US: +1 706-993-6121. Call this number" className="inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded text-sm font-medium text-slate-600 underline-offset-4 hover:text-accent-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-700"><Image src="/flags/us.svg" alt="" aria-hidden="true" width={20} height={14} className="h-3.5 w-5 rounded-sm border border-slate-200 object-cover" /><span>US: +1 706-993-6121</span></a>
+                  <a href="tel:+995551156868" aria-label="Georgia: +995 551 156 868. Call this number" className="inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded text-sm font-medium text-slate-600 underline-offset-4 hover:text-accent-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-700"><Image src="/flags/ge.svg" alt="" aria-hidden="true" width={20} height={14} className="h-3.5 w-5 rounded-sm border border-slate-200 object-cover" /><span>Georgia: +995 551 156 868</span></a>
                 </li>
                 <li><FooterLink href="/trade-show-trial" active={isActive('/trade-show-trial')}>Trade show trial</FooterLink></li>
                 <li><FooterLink href="/client-login" active={isActive('/client-login')}>Enter workspace</FooterLink></li>
