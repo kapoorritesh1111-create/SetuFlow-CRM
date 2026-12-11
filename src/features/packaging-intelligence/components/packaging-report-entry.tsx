@@ -11,6 +11,8 @@ import { PackagingPipelineInsights } from './packaging-pipeline-insights';
 import { PackagingMeetingInsights } from './packaging-meeting-insights';
 import { PackagingCommercialInsights } from './packaging-commercial-insights';
 import { PackagingTeamInsights } from './packaging-team-insights';
+import { PackagingCustomerInteractions } from './packaging-customer-interactions';
+import { inboundActionQueueHref } from '@/features/integrations/interakt/inbound-action-page';
 import { PackagingTrend } from './packaging-trend';
 import { PackagingFilterToolbar } from './packaging-filter-toolbar';
 import { PackagingOverview, type PackagingOverviewProps } from './packaging-overview';
@@ -39,7 +41,7 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
   const entryRoot = mobileOwner && surface === 'home' ? '/mobile/owner' : roots[surface];
   const section = typeof searchParams?.biSection === 'string' ? searchParams.biSection : '';
   const detail = surface !== 'home' && (section === 'commercial' || section === 'pipeline' || section === 'operations' || section === 'evidence') ? section : null;
-  const report = await loadPackagingReport(searchParams, 'view', surface === 'home' ? (mobileOwner ? 'mobile-dashboard' : 'dashboard') : detail);
+  const report = await loadPackagingReport(searchParams, 'view', surface === 'home' ? (mobileOwner ? 'mobile-dashboard' : 'dashboard') : detail, surface === 'analytics' && !detail);
   if (!report) return null;
   const { request, summary, filters, filterOptions } = report;
   const canExport = surface !== 'home' && report.allowExports && filters.ok && !request.error;
@@ -178,6 +180,8 @@ export async function renderPackagingReportEntry(surface: Surface, searchParams?
       {surface === 'home' && !report.assignedOnly && !filters.active
         ? mobileOwner ? <PackagingInboundQueueSummary panel /> : <PackagingOwnerActions report={report} reportParams={dateParams} /> : null}
       {surface === 'reports' && !detail && !report.assignedOnly && !filters.active ? <PackagingInboundQueueSummary panel /> : null}
+      {report.interactions ? <PackagingCustomerInteractions activity={report.interactions}
+        repliesDue={summary.inboundReplyNow} queueHref={inboundActionQueueHref('reply_now')} period={labelFor(request.current)} /> : null}
       {surface !== 'reports' && summary.trend?.points.length ? <PackagingTrend
         label={PACKAGING_KPI_LABELS[summary.trend.metric] + ' trend'} points={summary.trend.points}
         comparisonLabel={request.comparison ? labelFor(request.comparison) : undefined} /> : null}

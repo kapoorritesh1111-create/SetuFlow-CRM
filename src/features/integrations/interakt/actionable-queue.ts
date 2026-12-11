@@ -160,6 +160,14 @@ function fact(row: InboundActionMessage): Fact {
   return { kind: 'unknown_outbound', at, opensWhatsAppWindow: false };
 }
 
+/** Only genuine customer WhatsApp messages with a recorded receipt and provider ID. */
+export function recordedCustomerWhatsAppMessage(row: InboundActionMessage): { at: string; messageId: string } | null {
+  const event = fact(row);
+  return event.kind === 'customer' && event.customerChannel === 'whatsapp' && event.at !== null
+    ? { at: new Date(event.at).toISOString(), messageId: text(row.external_message_id) }
+    : null;
+}
+
 function latestFacts(messages: readonly InboundActionMessage[], organizationId: string, intakeId: string): { facts: Fact[]; conflicting: boolean } {
   const byId = new Map<string, { fact: Fact; revision: number; conflicting: boolean }>();
   for (const message of messages) {

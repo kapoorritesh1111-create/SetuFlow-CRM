@@ -25,7 +25,7 @@ export default async function OwnerBriefPage({ searchParams }: {
   }
 
   return <div className="mx-auto max-w-6xl space-y-4 pb-6">
-    <header className="rounded-panel bg-[#102741] px-5 py-5 text-white md:px-7">
+    <header className="rounded-panel bg-brand-900 px-5 py-5 text-white md:px-7">
       <p className="text-sm font-semibold text-teal-200">STARK PACKMATE · OWNER BRIEF</p>
       <h1 className="mt-1 text-2xl font-bold md:text-3xl">Your business in 30 minutes</h1>
       <p className="mt-2 text-sm text-slate-100">Check what changed, act on the work that needs attention, then go back to your day.</p>

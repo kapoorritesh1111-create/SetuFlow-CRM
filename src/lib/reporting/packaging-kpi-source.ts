@@ -14,6 +14,7 @@ import { readStoredPackagingExtendedAmount, summarizePackagingQuotes, type Packa
 import { summarizePackagingScorecard, type PackagingScorecardObservation } from './packaging-scorecard';
 import { summarizePackagingMeetings, type PackagingMeetingLink, type PackagingMeetingRow } from './packaging-meetings';
 import { assignedPackagingRestriction, resolvePackagingVisibility, type PackagingAssignedScope, type AssignedPackagingRestriction } from './packaging-record-scope';
+import { summarizeCustomerInteractions, type LoggedCall } from './packaging-interactions';
 import { buildPackagingTrendBuckets, type PackagingTrendBucket } from './packaging-trends';
 import { packagingCalendarQueueHorizon, type PackagingDatePreset } from './packaging-dates';
 import { parsePackagingReportRequest, type PackagingReportSearch } from './packaging-request';
@@ -88,7 +89,7 @@ async function readRows<T extends Id>(
   { db, organizationId, visibility, readBudget }: Scope,
   table: Source,
   columns: string,
-  filters: { window?: WindowFilter; in?: { column: string; ids: string[] }; eq?: { column: string; value: string | boolean }; notNull?: string } = {},
+  filters: { window?: WindowFilter; in?: { column: string; ids: string[] }; provider?: 'interakt'; eq?: { column: string; value: string | boolean }; notNull?: string } = {},
 ): Promise<T[]> {
   if (filters.in && filters.in.ids.length === 0) return [];
   const restriction = visibility.tier === 'assigned' ? assignedPackagingRestriction(table, visibility) : null;
@@ -112,6 +113,7 @@ async function readRows<T extends Id>(
         query = query.lt(column, period.endUtc);
       }
       if (filters.in) query = query.in(filters.in.column, filters.in.ids);
+      if (filters.provider) query = query.eq('provider', filters.provider);
       if (filters.eq) query = query.eq(filters.eq.column, filters.eq.value);
       if (filters.notNull) query = query.not(filters.notNull, 'is', null);
       if (after !== null) query = query.gt('id', after);
@@ -250,6 +252,7 @@ async function loadScopedPackagingKpiSummary(scope: Scope, current: PackagingKpi
     scorecard: people?.all ?? null,
     inboundScorecard: people?.inbound ?? null,
     inboundWorkload: people?.workload ?? null,
+    inboundReplyNow: people?.replyNow ?? null,
     providers: providerTotals ? [...providerTotals.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)) : null,
     current: countPackagingKpis(facts, current),
     comparison: comparison ? countPackagingKpis(facts, comparison) : null,
@@ -367,6 +370,7 @@ async function loadPackagingPeople(scope: Scope, period: PackagingKpiWindow, { l
   })) ?? null;
   return {
     workload,
+    replyNow: actionCounts?.counts.reply_now ?? null,
     all: summarizePackagingScorecard({ ...common, population: 'all', events: {
       ...inboundEvents, firstWin,
       crmCreated: leads?.map(row => observation(row.id, row.created_at, row.created_by)) ?? null,
@@ -756,7 +760,24 @@ export async function loadPackagingFirstWinCount(workspace: WorkspaceAccess, pre
   }
 }
 
-export async function loadPackagingReport(query?: PackagingReportSearch, purpose: 'view' | 'export' = 'view', detail: 'commercial' | 'pipeline' | 'operations' | 'evidence' | 'dashboard' | 'mobile-dashboard' | null = null) {
+async function loadCustomerInteractions(scope: Scope, period: PackagingKpiWindow, buckets: PackagingTrendBucket[]) {
+  const columns = 'id,organization_id,intake_id,provider,event_type,direction,actor_type,message_type,status,received_at,sent_at,external_message_id,callback_data';
+  const [incoming, outgoing, calls] = await Promise.all([
+    available(() => readRows<InboundActionMessage>(scope, 'lead_intake_messages', columns, {
+      provider: 'interakt', window: { column: 'received_at', period }, eq: { column: 'event_type', value: 'message_received' },
+    })),
+    available(() => readRows<InboundActionMessage>(scope, 'lead_intake_messages', columns, {
+      provider: 'interakt', window: { column: 'sent_at', period },
+      in: { column: 'event_type', ids: ['message_api_send_requested', 'message_api_sent', 'message_api_delivered', 'message_api_read'] },
+    })),
+    available(() => readRows<LoggedCall>(scope, 'lead_intake_messages', 'id,organization_id,sent_at,disposition:message_payload->>disposition', {
+      window: { column: 'sent_at', period }, eq: { column: 'event_type', value: 'call_logged' },
+    })),
+  ]);
+  return summarizeCustomerInteractions(scope.organizationId, buckets, incoming, outgoing, calls);
+}
+
+export async function loadPackagingReport(query?: PackagingReportSearch, purpose: 'view' | 'export' = 'view', detail: 'commercial' | 'pipeline' | 'operations' | 'evidence' | 'dashboard' | 'mobile-dashboard' | null = null, includeInteractions = false) {
   const scope = await authorizedScope();
   if (!scope || (purpose === 'export' && !scope.allowExports)) return null;
   const config = packagingReportingConfig(scope.organizationId);
@@ -784,7 +805,7 @@ export async function loadPackagingReport(query?: PackagingReportSearch, purpose
     await available(() => readRows<PackagingFollowup>(scope, table, 'id,organization_id,scheduled_at,completed_at,status')),
     scope.organizationId, request.current, now.toISOString(),
   );
-  const [loadedKpis, meetings, commercial, pipeline, followups, operations] = await Promise.all([
+  const [loadedKpis, meetings, commercial, pipeline, followups, operations, interactions] = await Promise.all([
     loadScopedPackagingKpiSummary(scope, request.current, request.comparison, filters, buckets.length ? { metric, buckets } : undefined, purpose === 'view' && detail === null),
     showCombined && purpose === 'view' ? available(() => loadScopedPackagingMeetings(scope, request.current, now, config.timeZone as string)) : null,
     corporate && ((showCombined && ownerDashboard)
@@ -795,8 +816,11 @@ export async function loadPackagingReport(query?: PackagingReportSearch, purpose
     showCombined && purpose === 'view' ? Promise.all([followup('lead_follow_ups'), followup('inbound_follow_ups')]) : null,
     showCombined && corporate && (detail === 'operations' || (ownerDashboard && scope.canViewProduction))
       ? loadEntitledOperations(scope, request.current, ownerDashboard) : null,
+    includeInteractions && purpose === 'view' && corporate && scope.organizationId === 'b97913cb-3b95-4247-8ced-ffdc0d392d2a'
+      && showCombined && !request.error && buckets.length
+      ? available(() => loadCustomerInteractions(scope, request.current, buckets)) : null,
   ]);
   const evidence = purpose === 'view' && detail === 'evidence'
     ? await loadPackagingRecordEvidence(scope, request.current, query, loadedKpis.facts, filters.active, commercial?.confirmedSendFacts ?? null) : null;
-  return { request, summary: loadedKpis.summary, filters, filterOptions, detailOmittedByFilters, meetings, commercial, pipeline, followups, operations, evidence, reportingTimeZone: config.timeZone, enabledOperations: scope.canViewTrade || scope.canViewProduction, organizationName: scope.organizationName, bookmarkOwnerKey: createHash('sha256').update(scope.organizationId + ':' + scope.visibility.userId).digest('hex'), assignedOnly: scope.visibility.tier === 'assigned', allowExports: scope.allowExports };
+  return { request, summary: loadedKpis.summary, interactions, filters, filterOptions, detailOmittedByFilters, meetings, commercial, pipeline, followups, operations, evidence, reportingTimeZone: config.timeZone, enabledOperations: scope.canViewTrade || scope.canViewProduction, organizationName: scope.organizationName, bookmarkOwnerKey: createHash('sha256').update(scope.organizationId + ':' + scope.visibility.userId).digest('hex'), assignedOnly: scope.visibility.tier === 'assigned', allowExports: scope.allowExports };
 }

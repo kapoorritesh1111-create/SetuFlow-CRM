@@ -66,7 +66,7 @@ export default async function DashboardPage({
 
   if (!rawMode && !searchParams?.notice) {
     const packaging = await renderPackagingReportEntry('home', searchParams);
-    if (packaging) return <><div className="hidden md:block"><DashboardSectionTabs active="home" /></div>{canOpenStarkOwnerBrief(workspace.organization?.id, workspace.canAccessAdmin) ? <Link href={OWNER_BRIEF_HREF} prefetch={false} className="inline-flex min-h-11 items-center rounded-lg bg-[#102741] px-4 text-sm font-semibold text-white">Open owner brief →</Link> : null}{packaging}</>;
+    if (packaging) return <><div className="hidden md:block"><DashboardSectionTabs active="home" /></div>{canOpenStarkOwnerBrief(workspace.organization?.id, workspace.canAccessAdmin) ? <Link href={OWNER_BRIEF_HREF} prefetch={false} className="inline-flex min-h-11 items-center rounded-lg bg-brand-900 px-4 text-sm font-semibold text-white">Open owner brief →</Link> : null}{packaging}</>;
   }
 
   const dashboard = await renderDashboardPage(mode, explicitAll);

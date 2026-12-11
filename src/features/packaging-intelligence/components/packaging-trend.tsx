@@ -8,6 +8,8 @@ export type PackagingTrendProps = {
   points: readonly PackagingTrendPoint[];
   label: string;
   comparisonLabel?: string;
+  currentLabel?: string;
+  embedded?: boolean;
 };
 
 type SeriesKey = 'current' | 'comparison';
@@ -73,7 +75,7 @@ function DisplayValue({ value }: { value: number | null }) {
 }
 
 /** Render only data supplied by the report; callers align their comparison buckets. */
-export function PackagingTrend({ points, label, comparisonLabel }: PackagingTrendProps) {
+export function PackagingTrend({ points, label, comparisonLabel, currentLabel = 'Selected period', embedded = false }: PackagingTrendProps) {
   const showComparison = Boolean(comparisonLabel) || points.some(({ comparison }) => numeric(comparison));
   const priorLabel = comparisonLabel || 'Comparison period';
   let hasData = false;
@@ -91,8 +93,8 @@ export function PackagingTrend({ points, label, comparisonLabel }: PackagingTren
     : [...new Set([0, ...(points.length >= 5 ? [Math.floor((points.length - 1) / 2)] : []), points.length - 1])];
 
   return (
-    <figure className={`${workspacePanelClass} min-w-0 p-5`}>
-      <figcaption>
+    <figure className={`${embedded ? '' : workspacePanelClass + ' p-5'} min-w-0`}>
+      <figcaption className={embedded ? "sr-only" : undefined}>
         <h2 className="flex items-center gap-2 text-section font-semibold text-content-primary">
           <Activity className="h-4 w-4 text-brand-700" aria-hidden="true" />{label}
         </h2>
@@ -103,7 +105,7 @@ export function PackagingTrend({ points, label, comparisonLabel }: PackagingTren
           <ul className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-small text-content-secondary" aria-label="Chart legend">
             <li className="flex items-center gap-1.5">
               <span aria-hidden="true" className="h-2 w-2 rounded-full bg-brand-700" />
-              Selected period
+              {currentLabel}
             </li>
             {showComparison && <li className="flex items-center gap-1.5">
               <span aria-hidden="true" className="h-2 w-2 bg-accent-500" />
@@ -147,7 +149,7 @@ export function PackagingTrend({ points, label, comparisonLabel }: PackagingTren
               <thead>
                 <tr className="border-b border-line text-content-secondary">
                   <th scope="col" className="py-2 text-left">Period</th>
-                  <th scope="col" className="py-2 pl-3 text-right">Selected period</th>
+                  <th scope="col" className="py-2 pl-3 text-right">{currentLabel}</th>
                   {showComparison && <th scope="col" className="py-2 pl-3 text-right">{priorLabel}</th>}
                 </tr>
               </thead>

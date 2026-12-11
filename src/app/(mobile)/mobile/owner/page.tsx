@@ -49,7 +49,7 @@ export default async function MobileOwnerPage({ searchParams }: { searchParams?:
         <p className="mt-2 text-sm leading-5 text-content-muted">{organization.name} · Live organization data, not sample metrics.</p>
       </header>
 
-      {packaging && canOpenStarkOwnerBrief(organization.id, workspace.canAccessAdmin) ? <Link href={OWNER_BRIEF_HREF} prefetch={false} className="inline-flex min-h-11 items-center rounded-lg bg-[#102741] px-4 text-sm font-semibold text-white">Open owner brief →</Link> : null}
+      {packaging && canOpenStarkOwnerBrief(organization.id, workspace.canAccessAdmin) ? <Link href={OWNER_BRIEF_HREF} prefetch={false} className="inline-flex min-h-11 items-center rounded-lg bg-brand-900 px-4 text-sm font-semibold text-white">Open owner brief →</Link> : null}
       {packaging}
 
       <section aria-label="Live workspace overview" className="space-y-3">
