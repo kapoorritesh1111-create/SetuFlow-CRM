@@ -20,7 +20,9 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
   const [templateId,setTemplateId]=useState('');
   const [sizeId,setSizeId]=useState('');
   const [custom,setCustom]=useState(false);
-  const [width,setWidth]=useState('150'),[height,setHeight]=useState('220'),[gusset,setGusset]=useState('50');
+  const [defaultWidth,setDefaultWidth]=useState('150'),[defaultHeight,setDefaultHeight]=useState('220'),[gusset,setGusset]=useState('50');
+  const [finishedPouchWidth,setFinishedPouchWidth]=useState('');
+  const [finishedPouchHeight,setFinishedPouchHeight]=useState('');
   const [constructionId,setConstructionId]=useState('');
   const [qty,setQty]=useState('5000');
   const [quantityUnit,setQuantityUnit]=useState<'kg'|'pcs'>('pcs');
@@ -59,6 +61,13 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
   const chosen=all.find(f=>f.id===mode)??null;
   const frameTemplate=(frame?.templates??[]).find((t:any)=>String(t.id)===String(templateId))??null;
   const isFrameRoll=chosen?.kind==='frame'&&String(frameTemplate?.supply_form??'').endsWith('_roll');
+  // The frame engine expects finished dimensions for 3SS pouches, not laminate dimensions.
+  // Keep them separate so values entered for a roll cannot be reused as a finished pouch size.
+  const isThreeSideSealPouch=chosen?.kind==='frame'&&frameTemplate?.supply_form==='three_side_seal_pouch';
+  const width=isThreeSideSealPouch?finishedPouchWidth:defaultWidth;
+  const height=isThreeSideSealPouch?finishedPouchHeight:defaultHeight;
+  const setWidth=isThreeSideSealPouch?setFinishedPouchWidth:setDefaultWidth;
+  const setHeight=isThreeSideSealPouch?setFinishedPouchHeight:setDefaultHeight;
   const sizes=sup?.sizes??[];
   const size=sizes.find((s:any)=>String(s.id)===sizeId)??sizes[0];
   const constructions=chosen?.kind==='frame'?frameTemplate?.constructions??[]:(sup?.constructions??[]).filter((c:any)=>{
@@ -122,7 +131,7 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
     if(!Number.isFinite(Number(qty))||Number(qty)<=0)return setError('Enter a positive requested quantity.');
     if(quantityUnit==='pcs'&&!Number.isInteger(Number(qty)))return setError('PCS quantity must be a whole number.');
     if(!(isFrameRoll&&quantityUnit==='kg')&&!quantities.includes(Number(qty)))return setError('Requested quantity is not permitted for this size.');
-    if(!Number(width)||!Number(height)||Number(width)<=0||Number(height)<=0)return setError('Dimensions must be greater than zero.');
+    if(![width,height].every(value=>Number.isFinite(Number(value))&&Number(value)>0))return setError(isThreeSideSealPouch?'Enter the finished pouch width and height in millimetres.':'Dimensions must be greater than zero.');
     start(async()=>{
       const found:Result[]=[];
       let requestedPieces=Number(qty);
@@ -257,8 +266,9 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
         {chosen.kind==='sup'?<label className="text-sm font-medium">Size<select className={field} value={size?.id??''} onChange={e=>{setSizeId(e.target.value);setRows([]);setConstructionId('')}}>{sizes.map((s:any)=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>:null}
         {chosen.kind==='sup'?<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={custom} onChange={e=>{setCustom(e.target.checked);setRows([])}}/>Custom size</label>:null}
         {(chosen.kind!=='sup'||custom)?<>
-          <label className="text-sm">{chosen.kind==='frame'?(String(frameTemplate?.supply_form??'').endsWith('_roll')?'Open web width (mm)':'Open web width (mm)'):'Width (mm)'}<input className={field} inputMode="decimal" value={width} onChange={e=>setWidth(e.target.value)}/></label>
-          <label className="text-sm">{chosen.kind==='frame'?(String(frameTemplate?.supply_form??'').endsWith('_roll')?'Repeat length (mm)':'Repeat length (mm)'):'Height (mm)'}<input className={field} inputMode="decimal" value={height} onChange={e=>setHeight(e.target.value)}/></label>
+          <label className="text-sm">{isThreeSideSealPouch?'Finished pouch width (mm)':chosen.kind==='frame'?'Open web width (mm)':'Width (mm)'}<input className={field} inputMode="decimal" value={width} onChange={e=>setWidth(e.target.value)}/></label>
+          <label className="text-sm">{isThreeSideSealPouch?'Finished pouch height (mm)':chosen.kind==='frame'?'Repeat length (mm)':'Height (mm)'}<input className={field} inputMode="decimal" value={height} onChange={e=>setHeight(e.target.value)}/></label>
+          {isThreeSideSealPouch?<p className="sm:col-span-2 text-xs text-slate-600 dark:text-slate-300">Enter the dimensions of the finished pouch. Open laminate width and repeat length are calculated automatically.</p>:null}
           {chosen.kind==='sup'?<label className="text-sm">Bottom gusset each (mm)<input className={field} inputMode="decimal" value={gusset} onChange={e=>setGusset(e.target.value)}/></label>:null}
         </>:null}
         {chosen.kind!=='manual'&&chosen.kind!=='label'?<>
