@@ -66,3 +66,11 @@ test('both roll forms preserve entered open width', () => {
     assert.equal(g.units_per_frame, 10, form);
   }
 });
+
+test('3SS pouch: finished 110 × 170 yields 352 × 110 laminate and 20 pouches per frame', () => {
+  const g = resolveFrameFamilyGeometryV5('three_side_seal_pouch', 110, 170, 740, 1120);
+  assert.deepEqual(
+    [g.open_laminate_width_mm, g.repeat_length_mm, g.across, g.along, g.units_per_frame],
+    [352, 110, 2, 10, 20],
+  );
+});
