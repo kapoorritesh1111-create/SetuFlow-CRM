@@ -29,7 +29,7 @@ test('owner review keeps current work separate from period metrics and links to 
   assert.match(html, /href="\/dispatch-board"/);
   assert.match(html, /Overdue inbound follow-ups<\/span><span[^>]*>0/);
   assert.match(html, /Meetings awaiting outcome<\/span><span[^>]*>Count unavailable/);
-  assert.match(html, /First recorded wins<\/span><span>Count unavailable/);
+  assert.match(html, /First recorded wins<\/span><span[^>]*>Count unavailable/);
 });
 
 test('mobile period shortcuts stay on the owner page; record filters never yield mismatched source links', () => {
@@ -39,4 +39,20 @@ test('mobile period shortcuts stay on the owner page; record filters never yield
   assert.doesNotMatch(html, /#source-records/);
   assert.match(html, /href="\/quotes\?status=pending_approval"/);
   assert.doesNotMatch(html, /<(button|form)\b/);
+});
+
+test('standalone owner brief prioritizes actionable work and preserves dates on evidence links', () => {
+  const html = renderToStaticMarkup(<PackagingOwnerReview {...props} focused dailyPath="/dashboard/owner-brief"
+    periodLabel="Last complete week" comparisonLabel="Previous week"
+    comparison={{inquiriesStarted: { status: 'available', count: 12 }}}
+    metrics={{...props.metrics, opportunities: { status: 'available', count: 4 }}}
+    reportQuery="biPeriod=last_week&biCompare=previous" />);
+  assert.ok(html.indexOf('What needs attention') < html.indexOf('What changed'));
+  assert.match(html, /Compared with Previous week/);
+  assert.match(html, /vs 12/);
+  assert.match(html, /biPeriod=last_week&amp;biCompare=previous&amp;biSection=evidence&amp;biEvidence=leads&amp;biMetric=opportunitiesCreated#source-records/);
+  assert.match(html, /href="\/dashboard\/owner-brief\?biPeriod=yesterday"/);
+  assert.match(html, /href="\/dashboard\/owner-brief\?biPeriod=last_week"/);
+  assert.match(html, /First recorded wins<\/span><span[^>]*>Count unavailable/);
+  assert.doesNotMatch(html, /dispatch-board/);
 });

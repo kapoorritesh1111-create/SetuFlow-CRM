@@ -1,12 +1,15 @@
 import Link from 'next/link';
 import React from 'react';
 import { inboundActionQueueHref } from '@/features/integrations/interakt/inbound-action-page';
-import { type PackagingKpiValue } from '@/lib/reporting/packaging-kpis';
+import { type PackagingKpiKey, type PackagingKpiValue } from '@/lib/reporting/packaging-kpis';
 
 type Counts = { replyNow: number | null; overdue: number | null; awaitingOutcome: number | null };
-type ReviewMetrics = { inquiries: PackagingKpiValue; quotes: PackagingKpiValue; confirmedSends?: number | null; ordersOpened?: number | null; won: PackagingKpiValue };
+type ReviewMetrics = { inquiries: PackagingKpiValue; opportunities?: PackagingKpiValue; quotes: PackagingKpiValue; confirmedSends?: number | null; ordersOpened?: number | null; won: PackagingKpiValue };
 type Props = {
-  dailyPath: '/dashboard' | '/mobile/owner';
+  dailyPath: '/dashboard' | '/mobile/owner' | '/dashboard/owner-brief';
+  focused?: boolean;
+  comparisonLabel?: string;
+  comparison?: Partial<Record<PackagingKpiKey, PackagingKpiValue>>;
   periodLabel: string;
   timeZone: string;
   metrics: ReviewMetrics;
@@ -21,21 +24,22 @@ const countText = (count: number | null) => typeof count === 'number' && Number.
 const queueLink = 'flex min-h-11 items-center justify-between gap-3 rounded-lg px-2 py-2 text-small font-semibold text-brand-700 hover:bg-surface-2';
 
 export function PackagingOwnerReview({
-  dailyPath, periodLabel, timeZone, metrics, currentCounts, reportQuery, hasRecordFilters,
+  dailyPath, periodLabel, timeZone, metrics, currentCounts, reportQuery, hasRecordFilters, focused, comparison, comparisonLabel,
 }: Props) {
-  function reportLink(dimension: 'inquiries' | 'quotes' | 'quoteSends' | 'leads', metric?: 'salesWon') {
+  function reportLink(dimension: 'inquiries' | 'quotes' | 'quoteSends' | 'leads', metric?: 'salesWon' | 'opportunitiesCreated') {
     const query = new URLSearchParams(reportQuery);
     query.set('biSection', 'evidence');
     query.set('biEvidence', dimension);
     if (metric) query.set('biMetric', metric);
     return '/reports?' + query.toString() + '#source-records';
   }
-  const figures = [
-    { label: 'New inquiries', value: metrics.inquiries, href: reportLink('inquiries') },
-    { label: 'Quotations created', value: metrics.quotes, href: reportLink('quotes') },
+  const figures: { label: string; value: PackagingKpiValue; href: string; previous?: PackagingKpiValue }[] = [
+    { label: 'New inquiries', value: metrics.inquiries, href: reportLink('inquiries'), previous: comparison?.inquiriesStarted },
+    ...(metrics.opportunities ? [{ label: 'New CRM opportunities', value: metrics.opportunities, href: reportLink('leads', 'opportunitiesCreated'), previous: comparison?.opportunitiesCreated }] : []),
+    { label: 'Quotations created', value: metrics.quotes, href: reportLink('quotes'), previous: comparison?.quotesCreated },
     { label: 'Confirmed quote sends', value: typeof metrics.confirmedSends === 'number'
       ? { status: 'available', count: metrics.confirmedSends } as const : { status: 'unavailable', reason: 'source' } as const, href: reportLink('quoteSends') },
-    { label: 'First recorded wins', value: metrics.won, href: reportLink('leads', 'salesWon') },
+    { label: 'First recorded wins', value: metrics.won, href: reportLink('leads', 'salesWon'), previous: comparison?.salesWon },
     ...(metrics.ordersOpened === undefined ? [] : [{
       label: 'Production orders created',
       value: typeof metrics.ordersOpened === 'number'
@@ -48,34 +52,20 @@ export function PackagingOwnerReview({
     { label: 'Inbound replies due', href: inboundActionQueueHref('reply_now'), count: currentCounts.replyNow },
     { label: 'Overdue inbound follow-ups', href: '/leads/inbound?status=overdue', count: currentCounts.overdue },
     { label: 'Meetings awaiting outcome', href: '/leads/meetings?view=awaiting', count: currentCounts.awaitingOutcome },
-    { label: 'Orders', href: '/orders' },
-    { label: 'Production and dispatch', href: '/dispatch-board' },
+    ...(!focused ? [{ label: 'Orders', href: '/orders', count: undefined }, { label: 'Production and dispatch', href: '/dispatch-board', count: undefined }] : []),
   ];
-  return <section id="owner-review" aria-labelledby="owner-review-title"
-    className="min-w-0 scroll-mt-24 rounded-panel border border-line bg-surface p-4 md:p-5">
-    <header className="flex flex-wrap items-start justify-between gap-2">
-      <div>
-        <h2 id="owner-review-title" className="text-section font-semibold text-content-primary">30-minute owner review</h2>
-        <p className="mt-1 text-small text-content-muted">See what changed, open the work that needs attention, and return here after acting.</p>
-      </div>
-      <nav aria-label="Daily review periods" className="flex flex-wrap gap-2">
-        <Link href={dailyPath + '?biPeriod=today&biCompare=none#owner-review'} prefetch={false} className={queueLink}>Today</Link>
-        <Link href={dailyPath + '?biPeriod=yesterday&biCompare=none#owner-review'} prefetch={false} className={queueLink}>Yesterday</Link>
-      </nav>
-    </header>
-    <div className="mt-3 grid gap-4 xl:grid-cols-[1fr_1.55fr]">
-      <section aria-label="Activity in the selected period" className="min-w-0">
+  const periodSection = <section aria-label="Activity in the selected period" className="min-w-0">
         <h3 className="text-small font-semibold text-content-primary">What changed · 5 min</h3>
-        <p className="mt-1 text-small text-content-muted">{periodLabel} · {timeZone}{hasRecordFilters ? ' · Filtered figures. Clear record filters to open matching source records here.' : ''}</p>
+        <p className="mt-1 text-small text-content-muted">{periodLabel} · {timeZone}{comparisonLabel ? ' · Compared with ' + comparisonLabel : ''}{hasRecordFilters ? ' · Filtered figures. Clear record filters to open matching source records here.' : ''}</p>
         <ul className="mt-2 divide-y divide-line">
           {figures.map(figure => <li key={figure.label}>
             {hasRecordFilters
-              ? <p className="flex min-h-11 items-center justify-between gap-3 px-2 py-2 text-small font-semibold text-content-primary"><span>{figure.label}</span><span>{figure.value.status === 'available' ? countText(figure.value.count) : 'Count unavailable'}</span></p>
-              : <Link href={figure.href} prefetch={false} className={queueLink}><span>{figure.label}</span><span>{figure.value.status === 'available' ? countText(figure.value.count) : 'Count unavailable'}</span></Link>}
+              ? <p className="flex min-h-11 items-center justify-between gap-3 px-2 py-2 text-small font-semibold text-content-primary"><span>{figure.label}</span><span className={focused ? "shrink-0 text-right tabular-nums" : undefined}>{figure.value.status === 'available' ? countText(figure.value.count) : 'Count unavailable'}</span></p>
+              : <Link href={figure.href} prefetch={false} className={queueLink}><span>{figure.label}</span><span className={focused ? "shrink-0 text-right tabular-nums" : undefined}>{figure.value.status === 'available' ? countText(figure.value.count) : 'Count unavailable'}{figure.previous?.status === 'available' ? <small className="ml-2 whitespace-nowrap font-normal text-content-muted">vs {countText(figure.previous.count)}</small> : null}</span></Link>}
           </li>)}
         </ul>
-      </section>
-      <section aria-label="Current work queues" className="min-w-0">
+      </section>;
+  const workSection = <section aria-label="Current work queues" className="min-w-0">
         <h3 className="text-small font-semibold text-content-primary">What needs attention · 15 min</h3>
         <p className="mt-1 text-small text-content-muted">Current work, not limited to the report dates. These links open the existing queues.</p>
         <ul className="mt-2 grid gap-x-4 gap-y-1 md:grid-cols-2">
@@ -85,7 +75,22 @@ export function PackagingOwnerReview({
             </Link>
           </li>)}
         </ul>
-      </section>
+      </section>;
+  return <section id="owner-review" aria-labelledby="owner-review-title"
+    className="min-w-0 scroll-mt-24 rounded-panel border border-line bg-surface p-4 md:p-5">
+    <header className="flex flex-wrap items-start justify-between gap-2">
+      <div>
+        <h2 id="owner-review-title" className="text-section font-semibold text-content-primary">30-minute owner review</h2>
+        <p className="mt-1 text-small text-content-muted">See what changed, open the work that needs attention, and return here after acting.</p>
+      </div>
+      <nav aria-label="Daily review periods" className="flex flex-wrap gap-2">
+        <Link href={dailyPath + '?biPeriod=today&biCompare=none#owner-review'} prefetch={false} className={queueLink}>Today</Link>
+        <Link href={dailyPath + (focused ? '?biPeriod=yesterday' : '?biPeriod=yesterday&biCompare=none#owner-review')} prefetch={false} className={queueLink}>Yesterday</Link>
+        {focused ? <Link href={dailyPath + '?biPeriod=last_week'} prefetch={false} className={queueLink}>Last complete week</Link> : null}
+      </nav>
+    </header>
+    <div className="mt-3 grid gap-4 lg:grid-cols-[1fr_1.35fr]">
+      {focused ? <>{workSection}{periodSection}</> : <>{periodSection}{workSection}</>}
     </div>
     <p className="mt-3 border-t border-line pt-3 text-small text-content-muted"><strong>Close the loop · 10 min:</strong> Open the relevant record to approve, reassign, or follow up where your role allows. Return here and refresh to see what is still open.</p>
   </section>;

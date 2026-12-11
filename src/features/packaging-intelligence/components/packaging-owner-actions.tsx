@@ -12,14 +12,17 @@ const count = (value?: number | null) => typeof value === 'number' ? number.form
 const inboundActionCounts = () => readInboundActionCounts().catch(() => null);
 
 export async function PackagingOwnerDailyReview({
-  report, periodLabel, reportParams, compact,
-}: { report: Report; periodLabel: string; reportParams: URLSearchParams; compact: boolean }) {
+  report, periodLabel, reportParams, compact, focused = false,
+}: { report: Report; periodLabel: string; reportParams: URLSearchParams; compact: boolean; focused?: boolean }) {
   const queues = await inboundActionCounts();
   return <PackagingOwnerReview
-    dailyPath={compact ? '/mobile/owner' : '/dashboard'}
+    dailyPath={focused ? '/dashboard/owner-brief' : compact ? '/mobile/owner' : '/dashboard'}
+    focused={focused}
+    comparisonLabel={focused ? report.request.comparison?.label : undefined}
+    comparison={focused ? report.summary.comparison ?? undefined : undefined}
     periodLabel={periodLabel}
     timeZone={report.reportingTimeZone}
-    metrics={{ inquiries: report.summary.current.inquiriesStarted, quotes: report.summary.current.quotesCreated, confirmedSends: report.commercial?.confirmedSendFacts?.length ?? null, won: report.summary.current.salesWon,
+    metrics={{ inquiries: report.summary.current.inquiriesStarted, opportunities: focused ? report.summary.current.opportunitiesCreated : undefined, quotes: report.summary.current.quotesCreated, confirmedSends: report.commercial?.confirmedSendFacts?.length ?? null, won: report.summary.current.salesWon,
       ordersOpened: report.operations?.enabledProduction ? report.operations.production?.opened ?? null : undefined }}
     currentCounts={{ replyNow: queues?.counts.reply_now ?? null, overdue: queues?.overdue ?? null, awaitingOutcome: report.meetings?.all.queue.outcomeOverdue ?? null }}
     hasRecordFilters={report.filters.active || !report.filters.ok || Boolean(report.request.error)}
