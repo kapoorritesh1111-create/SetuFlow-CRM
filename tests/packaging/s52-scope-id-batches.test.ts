@@ -4,7 +4,7 @@ import { createScopedIdBatchReader } from '../../src/lib/queries/scoped-id-batch
 
 test('large related-record loads preserve exact scoped IDs and bound both URL size and concurrency', async () => {
   const read = createScopedIdBatchReader(64,3);
-  const ids = Array.from({length:240},(_,i)=>`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`);
+  const ids = Array.from({length:707},(_,i)=>`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`);
   let active = 0, max = 0;
   const results = await Promise.all([1,2,3].map(() => read([...ids,ids[0]],async batch=>{
     assert.ok(batch.length<=64);

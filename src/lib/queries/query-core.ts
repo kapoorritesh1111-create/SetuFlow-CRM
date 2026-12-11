@@ -1,5 +1,5 @@
 import { buildLeadServiceFamilyFilter, type LeadFamilyFilter } from '@/features/leads/lib/service-family-filter';
-import { readVisibleLeadRelatedPages } from './visible-lead-related-pages';
+import { readLeadMarketRows } from './lead-market-rows';
 import { readLeadProductInterestRows } from './lead-product-interest-rows';
 import { createScopedIdBatchReader } from './scoped-id-batches';
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
@@ -1462,19 +1462,13 @@ export async function getDashboardData(
   const contractIds = contractRows.map((contract) => contract.id).filter(Boolean);
   const [leadProductsResult, productsResult, leadMarketsResult, contractLineItemsResult, variantsResult] = scopedLeadIdList.length || contractIds.length
     ? await Promise.all([
-        supabase
-          .from('lead_product_interests')
-          .select('lead_id, product_id')
-          .in('lead_id', scopedLeadIdList.length ? scopedLeadIdList : ['00000000-0000-0000-0000-000000000000']),
+        readLeadProductInterestRows(supabase, organizationId, scopedLeadIdList, false),
         supabase
           .from('products')
           .select('id, name, sku')
           .eq('organization_id', organizationId)
           .limit(400),
-        supabase
-          .from('lead_markets')
-          .select('lead_id, market_id')
-          .in('lead_id', scopedLeadIdList.length ? scopedLeadIdList : ['00000000-0000-0000-0000-000000000000']),
+        readLeadMarketRows(supabase, organizationId, scopedLeadIdList),
         supabase
           .from('contract_line_items')
           .select('id, contract_id, product_id, product_variant_id, quantity, unit_price, currency, notes')
@@ -2296,15 +2290,7 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
     requirementRulesResult,
   ] = await Promise.all([
     getOrganizationProfiles(memberUserIds, issues),
-    // Using one indexed tenant query per page avoids concurrent RLS-heavy ID batches.
-    // The inner parent also enforces the caller's lead-level RLS; do not use the admin client.
-    readVisibleLeadRelatedPages(leadIds, (after, size) => {
-      const query = supabase.from('lead_markets')
-        .select('id,lead_id,market_id,parent:leads!lead_markets_lead_id_fkey!inner(id)')
-        .eq('organization_id', organizationId).eq('parent.organization_id', organizationId)
-        .order('id', { ascending: true }).limit(size);
-      return after ? query.gt('id', after) : query;
-    }),
+    readLeadMarketRows(supabase, organizationId, leadIds),
     readLeadProductInterestRows(supabase, organizationId, leadIds, useServiceFamilies),
     readRelated(leadIds, ids => supabase
           .from('lead_follow_ups')
@@ -2413,6 +2399,7 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
   addIssue(issues, 'lead quote line items', quoteLineItemsResult.error);
   addIssue(issues, 'lead version line items', versionLineItemsResult.error);
   addIssue(issues, 'lead quote documents', quoteDocumentsResult.error);
+  addIssue(issues, 'lead quote versions', quoteVersionsResult.error);
 
   const rfqLineItems = rows(rfqLineItemsResult.data) as Array<any>;
   const quoteLineItems = rows(quoteLineItemsResult.data) as Array<any>;
