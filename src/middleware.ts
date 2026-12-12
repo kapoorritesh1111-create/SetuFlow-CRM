@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import type { User } from '@supabase/supabase-js';
+import { getMailOnlyHost, getMailOnlyRoute } from '@/lib/mail/mail-only-host';
 
 import {
   TRADE_SHOW_TRIAL_MODE,
@@ -71,6 +72,26 @@ function isRouterPrefetch(request: NextRequest) {
 
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
+  const mailHost = getMailOnlyHost(request.headers.get('host'));
+  if (mailHost) {
+    const decision = getMailOnlyRoute(pathname, request.method);
+    if (decision === 'not-found') {
+      return new NextResponse('This address is for SETU Mail.', {
+        status: 404, headers: { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' },
+      });
+    }
+    if (decision === 'inbox') {
+      return NextResponse.redirect(new URL('/mail', `https://${mailHost}`), {
+        status: 307, headers: { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' },
+      });
+    }
+    const requestHeaders = new Headers(request.headers);
+    // This overwrites any inbound value. Authenticated layout also validates Host.
+    requestHeaders.set('x-setu-mail-return-path', pathname + request.nextUrl.search);
+    const mail = NextResponse.next({ request: { headers: requestHeaders } });
+    mail.headers.set('X-Robots-Tag', 'noindex');
+    return mail;
+  }
 
   if (pathname === '/leads/inbound' && isRouterPrefetch(request)) {
     return new NextResponse(null, {
@@ -135,6 +156,7 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
+    { source: '/:path*', has: [{ type: 'host', value: 'mail\\.(?:setuflowcrm|setugroups)\\.com' }] },
     '/leads/inbound',
     '/api/quotes/:path*',
     '/api/orders/:path*',

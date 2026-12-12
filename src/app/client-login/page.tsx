@@ -1,3 +1,5 @@
+import { headers } from 'next/headers';
+import { getMailOnlyHost, mailOnlyReturnTo } from '@/lib/mail/mail-only-host';
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -5,7 +7,7 @@ import { LoginForm } from '@/features/auth/components/login-form';
 import { StateMessage } from '@/components/ui/state-message';
 import { hasSupabaseEnv } from '@/lib/env';
 
-export const metadata: Metadata = {
+const crmMetadata: Metadata = {
   title: 'Sign In - Setu Flow Trade Execution Workspace',
   description:
     'Access your Setu Flow trade execution workspace for leads, quotes, approvals and orders across import-export operations.',
@@ -33,6 +35,21 @@ export const metadata: Metadata = {
   },
   alternates: { canonical: 'https://www.setuflowcrm.com/client-login' },
 };
+
+export function generateMetadata(): Metadata {
+  const mailHost = getMailOnlyHost(headers().get('host'));
+  if (!mailHost) return crmMetadata;
+  return {
+    metadataBase: new URL(`https://${mailHost}`),
+    title: { absolute: 'Sign in to SETU Mail' },
+    description: 'Private access to your SETU mailbox.',
+    robots: { index: false, follow: false },
+    openGraph: null,
+    twitter: null,
+    manifest: '/setu-mail-only-manifest.webmanifest',
+    icons: { icon: '/icons/setu-mail.svg', apple: '/icons/setu-mail-apple-touch.png' },
+  };
+}
 
 const points = [
   {
@@ -64,6 +81,19 @@ function MiniIcon() {
 export default function ClientLoginPage({ searchParams }: { searchParams?: { next?: string; reason?: string } }) {
   const next = typeof searchParams?.next === 'string' ? searchParams.next : '';
   const sessionExpired = searchParams?.reason === 'session_expired';
+
+  if (getMailOnlyHost(headers().get('host'))) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-slate-950 px-5 py-10">
+        <section className="w-full max-w-md rounded-3xl bg-white p-7 text-slate-950 shadow-xl sm:p-10" aria-labelledby="mail-sign-in-title">
+          <img src="/icons/setu-mail.svg" alt="" width={42} height={42} />
+          <h1 id="mail-sign-in-title" className="mb-2 mt-4 text-2xl font-bold">Sign in to SETU Mail</h1>
+          <p className="mb-6 text-sm text-slate-600">{sessionExpired ? 'Sign in again to return to your mailbox.' : 'Use your existing SETU account to open your mailbox.'}</p>
+          {hasSupabaseEnv ? <LoginForm next={mailOnlyReturnTo(next)} /> : <p role="status">Mail sign-in is not configured.</p>}
+        </section>
+      </main>
+    );
+  }
 
   return (
     <main

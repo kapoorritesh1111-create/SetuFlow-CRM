@@ -9,6 +9,7 @@ import { safeAppUrl } from '@/lib/security/url';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { persistActiveOrganization } from '@/lib/workspace/auth';
+import { getMailOnlyHost, mailOnlyReturnTo } from '@/lib/mail/mail-only-host';
 import { resolvePlatformSupportLoginTarget } from '@/features/support/server/login-target';
 
 type ProfileLoginCandidate = {
@@ -160,7 +161,9 @@ export async function loginWithUsername(
 ): Promise<LoginActionState | void> {
   const username = String(formData.get('username') ?? '').trim();
   const password = String(formData.get('password') ?? '');
-  const next = resolveNextPath(String(formData.get('next') ?? ''));
+  const mailOnly = Boolean(getMailOnlyHost(headers().get('host')));
+  const rawNext = String(formData.get('next') ?? '');
+  const next = mailOnly ? mailOnlyReturnTo(rawNext) : resolveNextPath(rawNext);
   const loginParsed = loginSchema.safeParse({ username, password });
 
   if (!loginParsed.success) {
@@ -191,8 +194,11 @@ export async function loginWithUsername(
   const { error } = await supabase.auth.signInWithPassword({ email: matchedEmail, password });
   if (error) return { error: error.message };
 
-  const supportNext = await resolvePlatformSupportLoginTarget(matchedEmail, next);
-  const targetNext = await resolveTrialLoginTarget(matchedEmail, supportNext);
+  // Platform-support users need the existing organization picker even on
+  // a Mail-only host; normal Mail users stay on the requested inbox or message.
+  const supportNext = await resolvePlatformSupportLoginTarget(matchedEmail, mailOnly ? '/dashboard' : next);
+  const targetNext = mailOnly ? (supportNext === '/support' ? supportNext : next)
+    : await resolveTrialLoginTarget(matchedEmail, supportNext);
   const mfaState = await createMfaChallenge(targetNext);
   if (mfaState) return mfaState;
 

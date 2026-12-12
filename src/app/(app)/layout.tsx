@@ -1,3 +1,4 @@
+import { getMailOnlyHost, mailOnlyReturnTo } from '@/lib/mail/mail-only-host';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { AuthenticatedShellRouter } from '@/components/layout/authenticated-shell-router';
@@ -47,6 +48,8 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
   noStore();
 
   const workspace = await getWorkspaceAccess();
+  const requestHeaders = headers();
+  const mailOnly = Boolean(getMailOnlyHost(requestHeaders.get('host')));
 
   if (workspace.missingEnv && !hasSupabaseEnv) {
     return (
@@ -63,11 +66,11 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
   }
 
   if (workspace.user?.app_metadata?.force_password_change === true) {
-    redirect('/reset-password?next=/login');
+    redirect(mailOnly ? '/reset-password?next=/mail' : '/reset-password?next=/login');
   }
 
   if (!workspace.user) {
-    const returnTo = safeReturnPath(headers().get('x-setu-return-to'));
+    const returnTo = mailOnly ? mailOnlyReturnTo(requestHeaders.get('x-setu-mail-return-path')) : safeReturnPath(requestHeaders.get('x-setu-return-to'));
     redirect(`/client-login?reason=session_expired&next=${encodeURIComponent(returnTo)}`);
   }
 
@@ -82,6 +85,19 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
           />
         </div>
       </div>
+    );
+  }
+
+  if (mailOnly) {
+    return (
+      <AuthenticatedShellRouter mailOnly
+        profile={workspace.profile} organization={workspace.organization}
+        membership={workspace.membership} currentRoles={workspace.currentRoles}
+        cardSettings={EMPTY_CARD_SETTINGS} organizationId={workspace.organization.id}
+        userId={workspace.user.id} packagingEnabled={false}
+      >
+        <ModuleAccessGuard>{children}</ModuleAccessGuard>
+      </AuthenticatedShellRouter>
     );
   }
 

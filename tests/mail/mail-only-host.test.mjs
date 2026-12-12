@@ -1,0 +1,44 @@
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+
+const source = readFileSync(new URL('../../src/lib/mail/mail-only-host.ts', import.meta.url), 'utf8');
+const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
+const { getMailOnlyHost, getMailOnlyRoute, mailOnlyReturnTo } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
+
+test('only the two requested exact hosts receive the Mail-only policy', () => {
+  assert.equal(getMailOnlyHost('MAIL.SETUGROUPS.COM:443'), 'mail.setugroups.com');
+  assert.equal(getMailOnlyHost('mail.setuflowcrm.com'), 'mail.setuflowcrm.com');
+  for (const host of ['www.setuflowcrm.com', 'setuflowcrm.com', 'setu-flow-crm.vercel.app', 'mail.setugroups.com.example.org', 'other.mail.setugroups.com', 'mail.setugroups.com@other.example', null]) {
+    assert.equal(getMailOnlyHost(host), null);
+  }
+});
+
+test('ordinary Mail, password sign-in, support organization selection and assets remain available', () => {
+  for (const path of ['/mail', '/mail/message/abc-123', '/client-login','/login','/reset-password','/auth/confirm','/support','/api/mail/attachments','/api/mail/compose/guru','/api/mail/active-mailbox','/api/mail/organizer','/api/logout','/setu-mail-only-manifest.webmanifest','/setu-mail-sw.js','/icons/setu-mail.svg','/_next/static/chunks/asset.js']) {
+    assert.equal(getMailOnlyRoute(path, 'GET'), 'allow', path);
+  }
+  assert.equal(getMailOnlyRoute('/api/mail/send', 'POST'), 'allow');
+  assert.equal(getMailOnlyRoute('/support', 'POST'), 'allow');
+  assert.equal(getMailOnlyRoute('/', 'GET'), 'inbox');
+  assert.equal(getMailOnlyRoute('/dashboard', 'HEAD'), 'inbox');
+  assert.equal(getMailOnlyRoute('/dashboard', 'POST'), 'not-found');
+});
+
+test('CRM, product shell, administration and Drive are not available on Mail-only hosts', () => {
+  for (const path of ['/dashboard/analytics','/leads','/api/leads','/api/quotes/a/pdf','/admin/mail','/api/mail/admin','/api/mail/webhooks/resend','/api/mail/crm-links','/mail/crm-context/abc','/mail/workspace','/mail/workspace/drive','/api/workspace/drive','/calendar','/contacts','/profile','/manifest.json','/sw.js']) {
+    for (const method of ['GET', 'POST']) assert.equal(getMailOnlyRoute(path, method), 'not-found', path);
+  }
+});
+
+test('sign-in only returns to Mail or a Mail message', () => {
+  assert.equal(mailOnlyReturnTo('/mail/message/abc-123?view=thread'), '/mail/message/abc-123?view=thread');
+  for (const path of [null, '/leads', '/mail/workspace', '/dashboard', '//other.example/mail', 'https://other.example/mail','/\\other.example/mail','/mail/../profile','/mail/message/a%2fb']) assert.equal(mailOnlyReturnTo(path), '/mail', path);
+});
+
+test('the Mail-only manifest has one Mail shortcut and reopens the inbox', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../../public/setu-mail-only-manifest.webmanifest', import.meta.url), 'utf8'));
+  assert.equal(manifest.start_url, '/mail?app=setu-mail');
+  assert.deepEqual(manifest.shortcuts.map(shortcut => shortcut.url), ['/mail?app=setu-mail']);
+});

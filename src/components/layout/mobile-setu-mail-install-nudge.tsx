@@ -21,7 +21,7 @@ function isIos() {
   return /iphone|ipad|ipod/i.test(navigator.userAgent);
 }
 
-export function MobileSetuMailInstallNudge() {
+export function MobileSetuMailInstallNudge({ mailOnly = false }: { mailOnly?: boolean } = {}) {
   const pathname = usePathname();
   const params = useSearchParams();
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
@@ -75,7 +75,7 @@ export function MobileSetuMailInstallNudge() {
       <img src="/icons/setu-mail-source.png" alt="" aria-hidden="true" className={styles.icon} />
       <div className={styles.copy}>
         <strong>Put SETU Mail on your phone</strong>
-        <span>{iosHelp ? 'On iPhone, tap Share and choose Add to Home Screen.' : 'Open Mail, Calendar and People like an app and receive supported notifications.'}</span>
+        <span>{iosHelp ? 'On iPhone, tap Share and choose Add to Home Screen.' : mailOnly ? 'Open SETU Mail directly from your Home Screen.' : 'Open Mail, Calendar and People like an app and receive supported notifications.'}</span>
       </div>
       <button type="button" onClick={() => void install()} className={styles.install}>
         {installPrompt ? <Download size={16} /> : <Share2 size={16} />}

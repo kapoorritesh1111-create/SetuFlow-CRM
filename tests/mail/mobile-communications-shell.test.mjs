@@ -32,7 +32,11 @@ test('Mail Calendar and People routes override the generic CRM install metadata 
   assert.match(metadata, /applicationName:\s*'SETU Mail'/);
   assert.match(metadata, /SETU_MAIL_ICON\s*=\s*'\/icons\/setu-mail-source\.png'/);
   assert.match(metadata, /1254x1254/);
-  for (const layout of [mailLayout, calendarLayout, contactsLayout]) {
+  assert.match(mailLayout, /export function generateMetadata/);
+  assert.match(mailLayout, /getMailOnlyHost/);
+  assert.match(mailLayout, /setu-mail-only-manifest\.webmanifest/);
+  assert.match(mailLayout, /: SETU_MAIL_APP_METADATA/);
+  for (const layout of [calendarLayout, contactsLayout]) {
     assert.match(layout, /SETU_MAIL_APP_METADATA/);
     assert.match(layout, /export const metadata/);
   }

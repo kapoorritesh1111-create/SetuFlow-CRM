@@ -3,6 +3,7 @@ import { type EmailOtpType, type User } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import { getMailOnlyHost, mailOnlyReturnTo } from '@/lib/mail/mail-only-host';
 
 export const runtime = 'nodejs';
 
@@ -33,7 +34,8 @@ function normalizeStringArray(value: unknown) {
 }
 
 function errorRedirect(request: NextRequest, message: string) {
-  const redirectTo = new URL('/login', request.url);
+  const mailHost = getMailOnlyHost(request.headers.get('host'));
+  const redirectTo = new URL('/login', mailHost ? `https://${mailHost}` : request.url);
   redirectTo.searchParams.set('error', message);
   return NextResponse.redirect(redirectTo);
 }
@@ -89,8 +91,12 @@ export async function GET(request: NextRequest) {
   const token_hash = requestUrl.searchParams.get('token_hash');
   const type = requestUrl.searchParams.get('type') as EmailOtpType | null;
   const code = requestUrl.searchParams.get('code');
-  const nextPath = safeNextPath(requestUrl.searchParams.get('next'));
-  const redirectTo = new URL(nextPath, request.url);
+  const mailHost = getMailOnlyHost(request.headers.get('host'));
+  const requestedNext = requestUrl.searchParams.get('next');
+  const nextPath = mailHost
+    ? (isCredentialSetupFlow(requestedNext ?? '') ? '/reset-password?next=%2Fmail' : mailOnlyReturnTo(requestedNext))
+    : safeNextPath(requestedNext);
+  const redirectTo = new URL(nextPath, mailHost ? `https://${mailHost}` : request.url);
   const credentialSetupFlow = isCredentialSetupFlow(nextPath);
 
   const supabase = await createClient();
