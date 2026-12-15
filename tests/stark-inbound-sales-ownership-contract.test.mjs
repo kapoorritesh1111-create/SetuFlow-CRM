@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const assignment = fs.readFileSync('src/features/integrations/interakt/assignment-management.ts', 'utf8');
+const ownerPolicy = fs.readFileSync('src/features/integrations/interakt/inbound-owner-policy.ts', 'utf8');
 const inboundActions = fs.readFileSync('src/features/integrations/interakt/inbound-actions.ts', 'utf8');
 const salesMessages = fs.readFileSync('src/features/integrations/interakt/sales-message-actions.ts', 'utf8');
 const inboundPage = fs.readFileSync('src/app/(app)/leads/inbound/page.tsx', 'utf8');
@@ -18,7 +19,9 @@ test('automatic inbound ownership excludes support and stays sales-only', () => 
 test('manual assignment supports Sales and Field Sales across inbound providers', () => {
   assert.match(assignment, /\['sales', 'field_sales'\]/);
   assert.match(assignment, /SUPPORTED_PROVIDERS = \['interakt', 'indiamart'\]/);
-  assert.match(assignment, /\/\^support@\/i/);
+  assert.match(assignment, /!isInboundSupportAssignee\(item\)/);
+  assert.match(ownerPolicy, /internalSupport === true/);
+  assert.match(ownerPolicy, /\/\^support@\/i/);
 });
 
 test('converted Setu lead keeps the validated inbound sales owner', () => {
@@ -38,8 +41,8 @@ test('IndiaMART remains the source while Interakt is the WhatsApp transport', ()
 
 test('IndiaMART uses the shared Sales Inbox conversation and composer UX', () => {
   assert.match(inboundPage, /readSharedInboundConversation/);
-  assert.match(inboundPage, /<InboundConversationPanel messages=\{messages\}/);
-  assert.match(inboundPage, /<SalesMessageComposer rowId=\{selected\.id\}/);
+  assert.match(inboundPage, /<InboundConversationPanel\s+threadFirst\b[^>]*messages=\{customerMessages\}/);
+  assert.match(inboundPage, /<SalesMessageComposer\b[^>]*rowId=\{selected\.id\}/);
   assert.doesNotMatch(inboundPage, /wa\.me/);
   assert.match(sharedConversation, /event_type: 'indiamart_enquiry'/);
   assert.match(sharedConversation, /SUPPORTED_INBOUND_PROVIDERS = \['interakt', 'indiamart'\]/);

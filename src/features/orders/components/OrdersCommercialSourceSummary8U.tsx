@@ -1,6 +1,6 @@
 'use client';
 
-import { reconcileApprovedPdfSourceAction } from '@/features/orders/server/actual-order-line-seed-actions';
+import { reconcileApprovedPdfSourceAction } from '@/features/orders/server';
 
 export type OrdersCommercialSourceItem8U = {
   quoteId: string;

@@ -1,7 +1,12 @@
+import { resolveFrameQuotePresentation } from '@/lib/packaging-pricing-v5/customer-quote-unit';
+import { packagingQuantityDisplay } from './packaging-quantity-display';
 import type { QuoteHistoryItem, QuoteWorkspaceListItem, QuotesWorkspaceViewModel } from '@/features/quotes/types/workspace';
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
 import { buildApprovalSendHref, buildLeadQuoteHref, buildLeadWorkflowHref, buildOrdersHref } from '@/lib/workflow/handoffs';
 import { getQuoteFxLockFromNotes } from '@/lib/quote-fx';
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
+import { summarizeStarkQuotePreview } from '@/lib/quotes/stark-reference-data';
+import { getQuoteWorkState, hasStarkEmailReceipt } from './quote-work-state';
 
 type LeadRow = { id: string; company_name: string | null; contact_name: string | null; lead_type?: 'buyer' | 'supplier' | null };
 type QuoteRow = {
@@ -9,21 +14,33 @@ type QuoteRow = {
   lead_id: string;
   status: string | null;
   currency: string | null;
+  display_currency?: string | null;
   notes: string | null;
   quote_number: string | null;
   created_at: string;
   updated_at: string;
   current_version_id: string | null;
+  valid_until?: string | null;
   approval_required?: boolean | null;
   approved_at?: string | null;
   approved_by?: string | null;
   notes_internal?: string | null;
+  lifecycle_outcome?: string | null;
+  review_sent_version?: string | null;
+  review_sent_issuance?: string | null;
+  review_send_provider?: string | null;
+  review_sent_at?: string | null;
 };
 type QuoteLineItemRow = {
   id: string;
   quote_id: string | null;
   product_id: string | null;
   quantity: number | string | null;
+  line_type?: string | null;
+  frame_engine?: string | null;
+  frame_supply_form?: string | null;
+  frame_customer_unit?: string | null;
+  frame_weight_kg?: string | null;
   unit_price: number | string | null;
   currency: string | null;
   catalog_price_amount: number | string | null;
@@ -41,6 +58,7 @@ type QuoteVersionRow = {
   created_at: string | null;
   approved_at: string | null;
   sent_at: string | null;
+  valid_until?: string | null;
 };
 type NegotiationRow = {
   id: string;
@@ -136,7 +154,7 @@ function getNextStep({ status, hasAcceptedContract, leadId, quoteId, leadType }:
   return { label: 'Continue quote build', detail: 'Finish pricing, terms, and readiness before approval or sending.', href: buildLeadQuoteHref(leadId, quoteId, mode, { handoff: 'quote-build' }), tone: 'quote' as const };
 }
 
-export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations, communications, contracts, lineItems = [], products = [], selectedQuoteId }: {
+export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations, communications, contracts, lineItems = [], products = [], selectedQuoteId, organizationId }: {
   quotes: QuoteRow[];
   leads: LeadRow[];
   versions: QuoteVersionRow[];
@@ -146,11 +164,13 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
   lineItems?: QuoteLineItemRow[];
   products?: ProductRow[];
   selectedQuoteId: string | null;
+  organizationId?: string;
 }): QuotesWorkspaceViewModel {
   const leadMap = new Map(leads.map((lead) => [lead.id, lead]));
   const productMap = new Map(products.map((product) => [product.id, product]));
   const lineItemsByQuote = new Map<string, QuoteLineItemRow[]>();
   const versionCounts = new Map<string, number>();
+  const versionById = new Map<string, QuoteVersionRow>();
   const negotiationCounts = new Map<string, number>();
   const communicationCounts = new Map<string, number>();
   const latestApprovedAt = new Map<string, string>();
@@ -166,6 +186,7 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
   }
   for (const row of versions) {
     if (!row.quote_id) continue;
+    versionById.set(row.id, row);
     versionCounts.set(row.quote_id, (versionCounts.get(row.quote_id) ?? 0) + 1);
     if (row.approved_at && (!latestApprovedAt.get(row.quote_id) || Date.parse(row.approved_at) > Date.parse(latestApprovedAt.get(row.quote_id) ?? ''))) latestApprovedAt.set(row.quote_id, row.approved_at);
     if (row.sent_at && (!latestSentAt.get(row.quote_id) || Date.parse(row.sent_at) > Date.parse(latestSentAt.get(row.quote_id) ?? ''))) latestSentAt.set(row.quote_id, row.sent_at);
@@ -189,12 +210,27 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
       const lineCurrency = unitPrice === catalogPriceAmount && catalogPriceAmount != null
         ? (line.catalog_price_currency ?? (product as ProductRow | null | undefined)?.catalogPriceCurrency ?? line.currency ?? quote.currency)
         : (line.currency ?? quote.currency);
+      const frame = line.line_type === 'packaging' ? resolveFrameQuotePresentation({
+        quantity: line.quantity,
+        unit_price: line.unit_price,
+        input_snapshot_json: { calculation_engine_key: line.frame_engine, input: { supply_form: line.frame_supply_form } },
+        pricing_breakdown_json: {
+          customer_quote_unit: line.frame_customer_unit,
+          roll_weight: { finished_weight_kg: line.frame_weight_kg },
+        },
+      }) : null;
       return {
         id: line.id,
         quoteId: quote.id,
         productId: line.product_id,
         productName: product?.name ?? product?.sku ?? line.notes ?? `Line ${index + 1}`,
         quantity,
+        ...(frame ? { packagingDisplay: {
+          ...packagingQuantityDisplay({ unit: frame.unit, quantity: frame.displayQuantity, estimatedUnits: frame.productionQuantity,
+            supplyForm: line.frame_supply_form, currency: lineCurrency }),
+          rate: frame.unit === 'kg' ? frame.displayPrice : unitPrice,
+          unit: frame.unit,
+        } } : {}),
         unitPrice,
         currency: lineCurrency,
         catalogPriceAmount,
@@ -204,7 +240,34 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
         notes: line.notes,
       };
     });
-    const subtotal = quoteLines.reduce((sum, line) => sum + line.quantity * (line.unitPrice ?? 0), 0);
+    const savedLines = lineItemsByQuote.get(quote.id) ?? [];
+    const starkCurrency = quote.display_currency ?? quote.currency ?? 'INR';
+    const governedSubtotal = organizationId === STARK_PACKMATE_ID && !hasAcceptedContract &&
+      !['sent', 'accepted', 'rejected', 'expired', 'converted'].includes(rawStatus) &&
+      savedLines.every(line => line.quantity != null && line.unit_price != null)
+      ? summarizeStarkQuotePreview(starkCurrency, savedLines.map(line => ({
+          quantity: line.quantity ?? 0, unit_price: line.unit_price, currency: line.currency,
+        })), [], 0)?.subtotal
+      : undefined;
+    const subtotal = governedSubtotal ?? quoteLines.reduce((sum, line) => sum + line.quantity * (line.unitPrice ?? 0), 0);
+    const starkSendEvidence = organizationId === STARK_PACKMATE_ID
+      ? hasStarkEmailReceipt({ versionId: quote.current_version_id, receiptVersion: quote.review_sent_version,
+          receiptIssuance: quote.review_sent_issuance, receiptProvider: quote.review_send_provider, receiptAt: quote.review_sent_at })
+        ? 'provider_receipt' as const : 'no_provider_receipt' as const
+      : undefined;
+    const workState = getQuoteWorkState({ status, hasAcceptedContract, lineItems: quoteLines, subtotal, starkSendEvidence, lifecycle_outcome: quote.lifecycle_outcome });
+    const nextStep = getNextStep({ status, hasAcceptedContract, leadId: quote.lead_id, quoteId: quote.id, leadType });
+    const verifiedPackageStep = starkSendEvidence && (workState === 'sent' || workState === 'marked_sent')
+      ? {
+          label: workState === 'sent' ? 'Review customer response' : 'Check delivery',
+          detail: workState === 'sent'
+            ? 'The email provider accepted this version. The customer decision is a separate step.'
+            : 'This quotation is marked sent. Confirm how this version was shared before following up.',
+          href: quote.lead_id ? buildLeadQuoteHref(quote.lead_id, quote.id, leadType === 'buyer' ? 'buyers' : leadType === 'supplier' ? 'suppliers' : null, { step: '5' }) + '#quote-send-gate' : '/quotes',
+          tone: 'follow_up' as const,
+        }
+      : null;
+    const version = quote.current_version_id ? versionById.get(quote.current_version_id) : null;
 
     return {
       id: quote.id,
@@ -213,7 +276,7 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
       leadType,
       contactName: lead?.contact_name ?? null,
       status,
-      currency: quote.currency,
+      currency: governedSubtotal == null ? quote.currency : starkCurrency,
       quoteNumber: quote.quote_number,
       notes: quote.notes,
       createdAt: quote.created_at,
@@ -223,7 +286,8 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
       negotiationCount: negotiationCounts.get(quote.id) ?? 0,
       historyCount: (versionCounts.get(quote.id) ?? 0) + (negotiationCounts.get(quote.id) ?? 0) + (communicationCounts.get(quote.id) ?? 0),
       hasAcceptedContract,
-      nextStep: getNextStep({ status, hasAcceptedContract, leadId: quote.lead_id, quoteId: quote.id, leadType }),
+      nextStep: verifiedPackageStep ?? nextStep,
+      starkSendEvidence,
       contract: contractByQuoteId.get(quote.id) ?? null,
       lastNegotiationMessage: quoteNegotiations.sort((a, b) => Date.parse(b.created_at ?? '') - Date.parse(a.created_at ?? ''))[0]?.message ?? null,
       lineItems: quoteLines,
@@ -232,6 +296,7 @@ export function buildQuotesPageViewModel({ quotes, leads, versions, negotiations
       hasPriceOverride: quoteLines.some((line) => line.isPriceOverridden),
       latestApprovedAt: latestApprovedAt.get(quote.id) ?? null,
       latestSentAt: latestSentAt.get(quote.id) ?? null,
+      validUntil: (version?.quote_id === quote.id ? version.valid_until : null) ?? quote.valid_until ?? null,
     };
   }).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 

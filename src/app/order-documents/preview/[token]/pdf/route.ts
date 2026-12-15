@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { hasSupabaseEnv } from '@/lib/env';
 import { createClient } from '@/lib/supabase/server';
-import { buildOrderDocumentPdf, type OrderPdfLine } from '@/lib/orders/order-document-pdf';
+import { buildOrderDocumentPdf, getOrderDocumentQuantity, readOrderPricingBasis, type OrderPdfLine } from '@/lib/orders/order-document-pdf';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,12 +44,6 @@ function documentTitle(type: string, orderType: unknown) {
   return exportMode ? 'Export Order Confirmation' : 'Regional Order Confirmation';
 }
 
-function documentQuantity(line: Row, documentType: string) {
-  if (['packing_sheet', 'packing_list'].includes(documentType)) return num(line.packed_quantity ?? line.ordered_quantity ?? line.quoted_quantity);
-  if (documentType === 'delivery_note' || documentType === 'dispatch_invoice') return num(line.dispatched_quantity ?? line.loaded_quantity ?? line.packed_quantity ?? line.ordered_quantity ?? line.quoted_quantity);
-  return num(line.ordered_quantity ?? line.quoted_quantity);
-}
-
 function filenamePart(value: unknown) {
   return text(value, 'document')
     .toLowerCase()
@@ -89,7 +83,7 @@ export async function GET(_request: Request, { params }: { params: { token: stri
     productName: text(line.product_name_snapshot, 'Order line'),
     variantName: text(line.variant_name_snapshot, '') || null,
     sku: text(line.sku_code ?? line.hsn_code ?? line.hs_code, '') || null,
-    quantity: documentQuantity(line, documentType),
+    quantity: getOrderDocumentQuantity(line, documentType),
     unitPrice: num(line.unit_price),
     currency,
     notes: text(line.change_reason, '') || null,
@@ -108,7 +102,8 @@ export async function GET(_request: Request, { params }: { params: { token: stri
     quoteId: text(order.source_quote_id, 'Tracked order document'),
     contractId: text(order.legacy_contract_id ?? order.id, 'Tracked order'),
     quoteCurrency: currency,
-    pricingBasis: text(order.pricing_basis ?? order.incoterm, 'As agreed'),
+    pricingBasis: readOrderPricingBasis(order.pricing_basis),
+    deliveryBasisLabel: text(order.incoterm) || null,
     createdAt: text(send.sent_at, '') || new Date().toISOString(),
     dueLabel: text(order.payment_terms, 'Commercial terms from order'),
     paymentStatus: text(order.payment_status, 'Tracking pending'),

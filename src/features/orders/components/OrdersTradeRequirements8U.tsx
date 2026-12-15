@@ -1,6 +1,6 @@
 'use client';
 
-import { confirmTradeRequirementSourceAction, searchAndAttachTradeRequirementsAction } from '@/features/orders/server/trade-requirement-actions';
+import { confirmTradeRequirementSourceAction, searchAndAttachTradeRequirementsAction } from '@/features/orders/server';
 
 export type TradeRequirement8U = {
   id: string;

@@ -66,8 +66,9 @@ export function InboundViewControls({ view = 'review', columns }: { view?: strin
   function updateParam(key: string, value: string | null) {
     const params = new URLSearchParams(searchParams.toString());
     if (value) params.set(key, value); else params.delete(key);
-    if (key === 'view') params.delete('review');
+    if (key === 'view') { params.delete('review'); params.delete('panel'); }
     if (key === 'provider') {
+      params.delete('panel');
       params.delete('page');
       params.delete('review');
     }

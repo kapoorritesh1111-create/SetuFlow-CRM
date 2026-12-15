@@ -6,10 +6,13 @@ import { AdminSettingsShell, type AdminGapItem } from '@/features/admin/componen
 import { KitNextStep, KitSectionCard } from '@/features/admin/components/admin-ui-kit';
 import { BrandColorControls } from '@/features/admin/components/brand-color-controls';
 import { CountryFlagSelect } from '@/features/admin/components/country-flag-select';
+import { StarkQuoteSettingsForm } from '@/features/admin/components/stark-quote-settings-form';
 import { getAdminNavSignals } from '@/features/admin/server/nav-signals';
 import { updateOrganizationProfileV2 } from '@/features/admin/server/organization-profile-actions';
+import { getStarkQuoteSettings } from '@/features/admin/server/stark-quote-settings-actions';
 import { buildAdminUsersViewModel } from '@/features/admin/view-model';
 import { hasSupabaseEnv } from '@/lib/env';
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { createClient } from '@/lib/supabase/server';
 import { requireAdminWorkspace } from '@/lib/workspace/auth';
 
@@ -68,6 +71,10 @@ export default async function AdminOrganizationPage({ searchParams }: { searchPa
   if (!membership || !organization) return null;
 
   const supabase = await createClient();
+  const isStarkMember = (membership as typeof membership & { is_internal_support?: boolean }).is_internal_support === false;
+  const showStarkQuoteSettings = organization.id === STARK_PACKMATE_ID && isStarkMember &&
+    currentRoles.some((role) => role === 'owner' || role === 'admin');
+  const starkQuoteSettings = showStarkQuoteSettings ? await getStarkQuoteSettings() : null;
   const brandSettingsQuery = (supabase as any)
     .from('organization_brand_settings')
     .select('brand_display_name, primary_color, secondary_color, accent_color, sidebar_theme, workspace_logo_storage_path, login_logo_storage_path, quote_logo_storage_path, document_logo_storage_path, favicon_storage_path, app_icon_storage_path, logo_alt_text')
@@ -173,6 +180,10 @@ export default async function AdminOrganizationPage({ searchParams }: { searchPa
         <KitSectionCard id="terms" eyebrow="Commerce defaults" title="Quote & order terms" tag="Optional" tagTone="neutral"><form action={updateOrganizationProfileV2} className="grid gap-4"><Field label="Quote terms"><textarea name="quote_terms_conditions" rows={5} defaultValue={orgProfile.quote_terms_conditions ?? ''} placeholder="Net 30 Days, validity, payment and export terms" className={textareaClass} /></Field><Field label="Order handoff terms"><textarea name="order_terms_conditions" rows={4} defaultValue={orgProfile.order_terms_conditions ?? ''} placeholder="FOB/CIF handoff terms" className={textareaClass} /></Field><div className="flex justify-end"><SaveButton label="Save terms" /></div></form></KitSectionCard>
         <KitSectionCard id="reference-health" eyebrow="Reference data health" title="Workspace readiness" tag="Complete" tagTone="ok"><div className="rounded-2xl border border-slate-200 bg-white px-4"><HealthRow icon="globe" label="Countries" value={countriesCount} state={countriesCount >= 195 ? 'Full global reference loaded' : 'Needs full reference data'} /><HealthRow icon="flag" label="Markets" value={marketsCount} state="Market mappings available" /><HealthRow icon="users" label="Owner/admin users" value={ownerAdminMembers} state="Workspace access active" /><HealthRow icon="archive" label="Products" value={productsCount} state="Catalog readiness" /></div><div className="mt-4 rounded-2xl border border-blue-100 bg-blue-50 p-4 text-xs font-bold leading-5 text-blue-800">Brand assets are stored server-side and served through app routes. No storage URLs are shown to users.</div></KitSectionCard>
       </div>
+      {showStarkQuoteSettings ? <KitSectionCard id="stark-quote-settings" eyebrow="Stark Packmate quotation" title="Quotation document settings">
+        {starkQuoteSettings ? <StarkQuoteSettingsForm config={starkQuoteSettings.config} revision={starkQuoteSettings.revision} />
+          : <p className="text-sm text-slate-700">Quotation settings are not available in this environment.</p>}
+      </KitSectionCard> : null}
       <KitNextStep icon="👥" label="Profile polished — review team & access next" description="Confirm member roles and pending invitations before the demo" href="/admin/users" />
     </AdminSettingsShell>
   );

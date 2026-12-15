@@ -1,0 +1,18 @@
+# Sprint 52 integrated acceptance
+
+Use one protected preview built from the existing Sprint 52 branch. Record its exact commit and deployment before testing. Production remains on its existing revision until client acceptance and separate release approval. Do not count local fixtures, Support access, desktop device emulation, or an app sign-in page as client-role or physical-device sign-off.
+
+| Workstream | Acceptance on the integrated preview |
+| --- | --- |
+| Owner and reporting (PBI-001–019, PBI-023) | Open the existing Dashboard and Mobile Home → Owner. Toggle Today/Yesterday in the configured reporting zone. Compare inquiry, created quote, confirmed quote send and first-win counts to their source records. Approval and overdue work are current queues, not a date cohort. Confirm All time still shows the inbound scorecard. Check compatible provider, employee, product, customer and stage filters and date comparisons across Dashboard, Analytics, Reports and exports. Unsupported or incomplete data must not read as zero. Check the available production/trade sections only for entitled roles. |
+| Inbound and CRM (PBI-020–023) | Use a TEST-prefixed inquiry. Confirm replies, reconnect and follow-ups open their matching queues; filter and open one known record, record No answer vs Connected, schedule/move/complete one follow-up or meeting, and verify the same owner, queue counts and recorded events. Open the exact linked CRM lead and verify Notes and Communications. Convert through the existing order workflow and verify one first win. New inbound inquiries are not assigned to Support. |
+| Stark quotations and delivery (PBI-024–029) | Use permitted TEST records for changes; inspect existing quotes without changing customers' records. Confirm finished-bag versus roll codes, approved units, saved payment terms, recommended quantities excluded from payable totals, PDF pages, and online quote QR. Approval, PDF generation and manual WhatsApp preparation are not provider-confirmed sends. Never send to actual customers during QA. Run long/multi-line, revision and acceptance tests; order handoff should preserve quote version history. |
+| Setu Guru and Chat (ENH-030–034) | Run real staff-style questions in the preview. Get exact commercial rules from Quick Quote and existing published configurations. Use only approved internal Support/Ritesh accounts for test messages. Confirm individual and group notification navigation, reply persistence, private expert handoff, voice consent, and reviewed knowledge publication using approved synthetic examples. Device push requires each recipient's opt-in; an in-app bell badge does not prove a handset banner. |
+
+## Client review and release gates
+
+- Akshay: confirm his first daily decisions, what makes an order or dispatch at risk, and who covers approvals. Do not infer operational due dates or change pricing authority without this.
+- Surbhi and an authorized Sales user: validate the actual role views, dashboard/report/record agreement and end-to-end workflow. Use their own approved access; document exact discrepancies and build reference. Physical iPhone and Android, push delivery, and live provider receipt behavior are separate checks.
+- Do not infer unrecorded historical responses, logins, HSN codes or approved training answers. Capture a verified source or leave the gap clearly visible.
+- Keep product and client data tenant-scoped; do not paste preview share tokens, customer records, private conversations, or quote-review tokens into SMC.
+- Keep SMC in review for fixture-only or unapproved scenarios. Release exactly the integrated package once owners sign off and production release is separately approved.

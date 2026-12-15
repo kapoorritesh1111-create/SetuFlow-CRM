@@ -11,7 +11,7 @@ type ChatContext = {
   members?: { id: string; name: string; role: string }[];
 };
 
-export function AppEntityDiscussionBridge() {
+export function AppEntityDiscussionBridge({ expectedOrganizationId, standalone = false }: { expectedOrganizationId?: string; standalone?: boolean } = {}) {
   const [context, setContext] = useState<ChatContext | null>(null);
 
   useEffect(() => {
@@ -21,7 +21,7 @@ export function AppEntityDiscussionBridge() {
         const res = await fetch("/api/chat/context", { cache: "no-store" });
         if (!res.ok) return;
         const data = await res.json();
-        if (!cancelled && data.organization_id && data.user_id) {
+        if (!cancelled && data.organization_id && data.user_id && (!expectedOrganizationId || data.organization_id === expectedOrganizationId)) {
           setContext(data as ChatContext);
         }
       } catch {
@@ -30,13 +30,15 @@ export function AppEntityDiscussionBridge() {
     }
     void loadContext();
     return () => { cancelled = true; };
-  }, []);
+  }, [expectedOrganizationId]);
 
-  if (!context) return null;
+  if (!context || (expectedOrganizationId && context.organization_id !== expectedOrganizationId)) return null;
 
   return (
     <>
       <CrmChatFab
+        key={`${context.organization_id}:${context.user_id}`}
+        standalone={standalone}
         organizationId={context.organization_id}
         currentUserId={context.user_id}
         currentUserName={context.user_name}

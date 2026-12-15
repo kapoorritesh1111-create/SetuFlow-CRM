@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
-import { ensureParticipant, getAuthenticatedChatUser, getDisplayName, getUserOrganizationId } from "@/lib/chat/api-helpers";
+import { ensureParticipant, getAuthenticatedChatUser, getDisplayName, getUserOrganizationId, GURU_EXPERT_ENTITY_TYPE } from "@/lib/chat/api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +49,7 @@ export async function POST(request: NextRequest) {
         .select("id, title")
         .eq("organization_id", orgId)
         .eq("conversation_type", "dm")
+        .or(`entity_type.is.null,entity_type.neq.${GURU_EXPERT_ENTITY_TYPE}`)
         .in("id", sharedIds)
         .maybeSingle();
       if (existingError) throw existingError;

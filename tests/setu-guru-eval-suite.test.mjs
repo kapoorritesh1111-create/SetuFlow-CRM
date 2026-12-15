@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
+import { require as loadTs } from 'tsx/cjs/api';
 
 // Read all Setu Guru lib files
 const brainLayer       = readFileSync('src/lib/setu-guru/brain-layer.ts', 'utf8');
 const sourceSearch     = readFileSync('src/lib/setu-guru/source-search.ts', 'utf8');
-const workflowAnswer   = readFileSync('src/lib/setu-guru/workflow-status-answer.ts', 'utf8');
+const { buildConversationalWorkflowStatusAnswer } = loadTs('../src/lib/setu-guru/workflow-status-answer.ts', import.meta.url);
 const responsePolicy   = readFileSync('src/lib/setu-guru/guru-response-policy.ts', 'utf8');
 const actionLayer      = readFileSync('src/lib/setu-guru/action-layer.ts', 'utf8');
 const governance       = readFileSync('src/lib/setu-guru/approval-governance.ts', 'utf8');
@@ -34,15 +35,21 @@ test('Golden: HSN question hits whitelisted sources and does not write without a
 });
 
 // ── Golden Q: Order status ───────────────────────────────────────────────────
-test('Golden: order status answer uses short header + numbered steps + human language', () => {
-  assert.match(workflowAnswer, /What needs to happen next/);
-  assert.match(workflowAnswer, /stepNum\+\+/);
-  assert.match(workflowAnswer, /humanStatus/);
-  assert.match(workflowAnswer, /not requested yet/);
-  assert.match(workflowAnswer, /not started yet/);
-  assert.match(workflowAnswer, /Confirm payment terms or issue a proforma invoice/);
-  assert.match(workflowAnswer, /Start the freight queue/);
-  assert.match(workflowAnswer, /Setu Guru is read-only here/);
+test('Golden: order status shows one readable next action and counts each actual blocker once', () => {
+  const { answer, blockers } = buildConversationalWorkflowStatusAnswer({
+    organizationName: 'Fixture', customerName: 'Sample customer',
+    order: { order_number: 'SF-O-260701-001', current_stage: 'approved_for_dispatch', approval_state: 'approved',
+      payment_status: 'not_requested', fulfillment_status: 'ready', dispatch_status: 'ready' },
+    quote: null, quoteVersions: [], gates: [{ stage_key: 'dispatch', gate_type: 'compliance', status: 'blocked' }],
+    stageEvents: [], orderDocuments: [{}], tradeRequirements: [], packingPlans: [],
+    freightRequests: [{}], freightQuotes: [], shipments: [], financeSync: [{}], processingChecks: [],
+  });
+  assert.match(answer, /Sample customer.*SF-O-260701-001 \| approved for dispatch \| approved/);
+  assert.match(answer, /Next: Confirm payment terms or issue proforma\. Payment is not requested\./);
+  assert.match(answer, /Also check 1 more in the order workspace/);
+  assert.match(answer, /authorized users act in Orders/);
+  assert.equal(blockers.length, 2);
+  assert.equal(blockers.filter(b => b.includes('dispatch gate compliance')).length, 1);
 });
 
 // ── Golden Q: Approval boundary ─────────────────────────────────────────────
@@ -100,7 +107,9 @@ test('Golden: telemetry writes non-blocking with PII-safe payload and org isolat
   assert.match(telemetry, /writeTelemetry/);
   assert.match(telemetry, /organization_id/);
   assert.match(telemetry, /question_length/);
-  assert.doesNotMatch(telemetry, /question:/);  // question content must not be stored
+  const inserted = /from\('setu_guru_telemetry'\)\.insert\(\{([\s\S]*?)\}\)/.exec(telemetry)?.[1] ?? '';
+  assert.match(inserted, /question_length: event\.question\.length/);
+  assert.doesNotMatch(inserted, /\bquestion\s*:/); // test persisted fields, not the input type
   assert.match(telemetry, /blocked/);
   assert.match(telemetry, /latency_ms/);
   assert.match(telemetry, /getTelemetrySummary/);

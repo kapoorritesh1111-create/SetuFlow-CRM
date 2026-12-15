@@ -1,3 +1,4 @@
+import { classifyFilteredLeadCount } from './lead-count-intent';
 export type SetuGuruAnswerSource = 'page_context' | 'live_organization_data' | 'route_help_registry' | 'live_research' | 'generic_guidance';
 
 export type SetuGuruIntent = 'quote_blockers' | 'quote_lifecycle' | 'order_lifecycle' | 'dispatch_docs' | 'hs_code' | 'compliance' | 'catalog' | 'general';
@@ -72,6 +73,7 @@ export function shouldUseLiveResearch(question: string) {
 }
 
 export function isSetuGuruOrgSearchQuestion(question: string) {
+  if (classifyFilteredLeadCount(question)) return true;
   if (looksLikeOrderQuestion(question)) return true;
   if (isSetuGuruPageHelpQuestion(question)) return false;
   return isSetuGuruComplianceQuestion(question) || includesAny(question, ORG_SEARCH_PHRASES) || shouldUseLiveResearch(question);

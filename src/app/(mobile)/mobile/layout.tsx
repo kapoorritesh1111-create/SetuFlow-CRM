@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
+import { AppEntityDiscussionBridge } from '@/components/chat/app-entity-discussion-bridge';
 import { notFound, redirect } from 'next/navigation';
 import { MobileShell } from '@/features/mobile/components/mobile-shell';
 import { isMobileAppV1Enabled } from '@/features/mobile/lib/mobile-feature-flag';
 import { getInitials } from '@/lib/utils';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
+import { readWorkspaceModuleSnapshot } from '@/lib/modules/workspace-module-snapshot.server';
 import { getMyCardSettingsForUser } from '@/lib/contact-exchange/my-card-settings';
 import { getPrimaryWorkspaceRole, getWorkspaceRoleDisplayName, normalizeWorkspaceRoles } from '@/lib/workspace/roles';
 
@@ -19,13 +21,18 @@ export default async function MobileLayout({ children }: { children: ReactNode }
   const displayName = workspace.profile?.full_name ?? workspace.profile?.username ?? 'SETU Flow user';
   const normalizedRoles = normalizeWorkspaceRoles(workspace.currentRoles);
   const currentRole = getPrimaryWorkspaceRole(normalizedRoles) ?? 'member';
-  const myCard = await getMyCardSettingsForUser(workspace.user.id);
+  const [myCard, initialPermissions] = await Promise.all([
+    getMyCardSettingsForUser(workspace.user.id),
+    readWorkspaceModuleSnapshot(workspace),
+  ]);
   const shareSlug = myCard?.is_public && myCard?.share_slug ? encodeURIComponent(myCard.share_slug) : null;
 
   return (
     <MobileShell
       organizationId={workspace.organization.id}
+      initialPermissions={initialPermissions}
       signedIn={{
+        userId: workspace.user.id,
         name: displayName,
         initials: getInitials(displayName),
         email: workspace.profile?.email ?? workspace.user?.email ?? null,
@@ -41,6 +48,7 @@ export default async function MobileLayout({ children }: { children: ReactNode }
       }}
     >
       {children}
+      <AppEntityDiscussionBridge expectedOrganizationId={workspace.organization.id} standalone />
     </MobileShell>
   );
 }

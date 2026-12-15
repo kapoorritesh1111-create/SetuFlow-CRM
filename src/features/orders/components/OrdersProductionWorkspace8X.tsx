@@ -1,15 +1,19 @@
 'use client';
 
+import type { QuotePricingBasis } from '@/lib/pricing-basis-contract';
+
 import { useMemo, useState } from 'react';
 import {
+  addManualActualOrderLineAction,
   approveActualOrderLinesGateAction,
   approveFirstDocumentGateAction,
+  prepareActualOrderLinesRobustAction,
   prepareFirstDocumentGateAction,
   previewFirstDocumentGateAction,
-} from '@/features/orders/server/execution-order-actions';
-import { prepareActualOrderLinesRobustAction } from '@/features/orders/server/actual-order-line-seed-actions';
-import { addManualActualOrderLineAction, removeActualOrderLineAction, updateActualOrderLineAction } from '@/features/orders/server/order-line-actions';
-import { sendOrderDocumentLinkAction } from '@/features/orders/server/share-actions';
+  removeActualOrderLineAction,
+  sendOrderDocumentLinkAction,
+  updateActualOrderLineAction,
+} from '@/features/orders/server';
 
 export type CatalogOrderOption8S = {
   id: string;
@@ -42,7 +46,7 @@ export type OrderLineComparison8S = {
   status: 'unchanged' | 'changed' | 'removed' | 'added' | 'needs_actual_lines';
   reason?: string | null;
   isActual: boolean;
-  pricingBasis?: string | null;
+  pricingBasis?: QuotePricingBasis | null;
 };
 
 export type ProductionOrderDocumentSend8X = {
@@ -91,7 +95,7 @@ export type ProductionOrder8S = {
   blockerReasons: string[];
   nextAction: string;
   lines: OrderLineComparison8S[];
-  pricingBasis?: string | null;
+  pricingBasis?: QuotePricingBasis | null;
   documents?: ProductionOrderDocument8W[];
 };
 

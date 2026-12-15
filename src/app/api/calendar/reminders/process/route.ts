@@ -124,11 +124,13 @@ async function processInboundFollowUpReminders(db: any, now: Date) {
         icon: 'clock',
         entityType: 'task',
         entityId: followUp.id,
-        entityRef: `inbound-follow-up:${followUp.id}`,
+        entityRef: `inbound-follow-up:${followUp.id}:${new Date(followUp.scheduled_at).toISOString()}`,
         actionUrl: `/leads/inbound?review=${encodeURIComponent(followUp.inbound_staging_id)}&status=follow_up`,
         priority: 'high',
       });
-      await db.from('inbound_follow_ups').update({ reminder_sent_at: now.toISOString(), updated_at: now.toISOString() }).eq('id', followUp.id).is('reminder_sent_at', null);
+      await db.from('inbound_follow_ups').update({ reminder_sent_at: now.toISOString(), updated_at: now.toISOString() })
+        .eq('organization_id', followUp.organization_id).eq('id', followUp.id)
+        .eq('status', 'scheduled').eq('scheduled_at', followUp.scheduled_at).is('reminder_sent_at', null);
       processed += 1;
     } catch (err) {
       failed += 1;
@@ -216,6 +218,8 @@ export async function GET(req: NextRequest) {
       continue;
     }
     if (event.status === 'cancelled') continue;
+    if (event.meeting_metadata?.sales_meeting === true &&
+      ['completed', 'no_show', 'cancelled'].includes(event.meeting_metadata.meeting_status)) continue;
     const recurringRoot = isSeriesRoot(event);
     if (!recurringRoot && reminder.sent_at) continue;
 

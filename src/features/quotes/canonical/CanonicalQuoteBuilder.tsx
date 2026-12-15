@@ -1,4 +1,8 @@
-import { quoteLineGst } from '@/lib/quotes/stark-label-gst';
+import { packagingQuantityDisplay } from '@/features/quotes/logic/packaging-quantity-display';
+import { resolveFrameQuotePresentation } from '@/lib/packaging-pricing-v5/customer-quote-unit';
+import StarkPackagingHsnPanel from './stark-packaging-hsn-panel';
+import { quoteLineGst, STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
+import { summarizeStarkQuotePreview, useStarkReference } from '@/lib/quotes/stark-reference-data';
 import Link from 'next/link';
 import type { LeadProfileData } from '@/lib/queries/leads';
 import { createLeadQuoteDraftFromLead } from '@/features/quotes/server/lead-draft-actions';
@@ -46,7 +50,15 @@ function lineItems(quote: any | null, data: LeadProfileData) {
 function optionalChargeTotal(quote: any | null) { return (quote?.optionalCharges ?? []).reduce((sum: number, item: any) => sum + Math.max(0, Number(item.amount ?? 0)), 0); }
 function pricingV5TaxTotal(quote: any | null) { return packagingLineItems(quote).reduce((sum: number, item: any) => sum + quoteLineGst(item, quote?.organization_id), 0); }
 function quoteSubtotal(quote: any | null, data: LeadProfileData) { return lineItems(quote, data).reduce((sum: number, item: any) => sum + defaultMoq(item) * finalPrice(item), 0) + packagingLineItems(quote).reduce((sum: number, item: any) => sum + defaultMoq(item) * finalPrice(item), 0) + optionalChargeTotal(quote); }
-function quoteTotal(quote: any | null, data: LeadProfileData) { return quoteSubtotal(quote, data) + pricingV5TaxTotal(quote); }
+function quoteTotal(quote: any | null, data: LeadProfileData) {
+  const tax = pricingV5TaxTotal(quote);
+  if (quote && useStarkReference(quote.organization_id, quote.status)) {
+    const savedLines = (quote.lineItems ?? []).filter((line: any) =>
+      !(line.input_snapshot_json?.source === 'lead_requirement' && Number(line.unit_price ?? 0) <= 0));
+    return summarizeStarkQuotePreview(quoteCurrency(data, quote), savedLines, quote.optionalCharges ?? [], tax)?.net ?? Number.NaN;
+  }
+  return quoteSubtotal(quote, data) + tax;
+}
 function lineApprovalRequired(item: any) { const price = finalPrice(item); const meta = item.calculation_meta || {}; return price <= 0 || item.override_status === 'approval_required' || meta.approval_required === true || Boolean(item.is_price_overridden || item.is_overridden); }
 function quoteNeedsApproval(quote: any | null, data: LeadProfileData) { return Boolean(quote?.approval_required) || lineItems(quote, data).some((item: any) => lineApprovalRequired(item)); }
 function HiddenQuoteFields({ data, quote, approvalRequired }: { data: LeadProfileData; quote: any; approvalRequired?: boolean }) { return <><input type="hidden" name="lead_id" value={data.lead!.id} /><input type="hidden" name="quote_id" value={quote.id} /><input type="hidden" name="quote_currency" value={quoteCurrency(data, quote)} />{typeof approvalRequired === 'boolean' ? <input type="hidden" name="approval_required" value={approvalRequired ? 'true' : 'false'} /> : null}</>; }
@@ -83,11 +95,26 @@ function ReviewStep({ data, quote, embedded = false }: { data: LeadProfileData; 
           const customerItemLabel=isCustomSup
             ? `Stand Up Pouches · ${Number(customSize.width_mm)} × ${Number(customSize.height_mm)} mm · BG ${Number(customSize.bottom_gusset_each_mm)}+${Number(customSize.bottom_gusset_each_mm)}`
             : (item.notes||item.product_name||'Product');
+          const currency = item.currency || quoteCurrency(data,quote);
+          const supplyForm = item.input_snapshot_json?.input?.supply_form;
+          const view = isPackaging ? resolveFrameQuotePresentation(item) : null;
+          const quantity = view ? packagingQuantityDisplay({
+            unit: view.unit, quantity: view.displayQuantity, estimatedUnits: view.productionQuantity, supplyForm, currency,
+          }) : null;
+          const inlineQuantityUnit = view?.unit === 'kg'
+            ? String(supplyForm ?? '').endsWith('_roll') ? 'Roll repeats' : 'Pieces'
+            : undefined;
           return <div key={item.id||index} className="grid min-w-0 gap-3 p-3 text-sm md:grid-cols-[minmax(0,1fr)_100px_120px_minmax(180px,1fr)] md:items-center">
             <div><div className="font-bold text-slate-900">{customerItemLabel}</div>{isV5&&!isCustomSup?<div className="mt-1 text-[10px] font-black uppercase tracking-wide text-emerald-600">Approved pricing</div>:source==='lead_requirement'?<div className="mt-1 text-[10px] font-black uppercase tracking-wide text-amber-600">Captured Requirement</div>:null}</div>
-            <span className="font-semibold text-slate-600">Qty {defaultMoq(item).toLocaleString()}</span>
-            <span className="font-black text-slate-950">{money(finalPrice(item)*defaultMoq(item),item.currency||quoteCurrency(data,quote))}</span>
-            {embedded&&item.id?<QuoteReviewLineActions quoteId={quote.id} leadId={data.lead!.id} lineId={String(item.id)} editHref={editHref} editLabel={editLabel} quantity={defaultMoq(item)} isPricingV5={isV5}/>:null}
+            <div className="font-semibold text-slate-600">
+              {quantity?.quantityLabel ?? `Qty ${defaultMoq(item).toLocaleString()}`}
+              {quantity?.estimatedOutputLabel ? <div className="mt-1 text-xs">{quantity.estimatedOutputLabel}</div> : null}
+            </div>
+            <div className="font-black text-slate-950">
+              {money(finalPrice(item)*defaultMoq(item),currency)}
+              {view?.unit === 'kg' ? <div className="mt-1 text-xs font-semibold text-slate-600">{money(view.displayPrice,currency)} / kg</div> : null}
+            </div>
+            {embedded&&item.id?<QuoteReviewLineActions quoteId={quote.id} leadId={data.lead!.id} lineId={String(item.id)} editHref={editHref} editLabel={editLabel} quantity={defaultMoq(item)} quantityUnit={inlineQuantityUnit} isPricingV5={isV5}/>:null}
           </div>;
         })}
         {optionalCharges.map((charge:any,index:number)=><div key={charge.id||`charge-${index}`} className="grid grid-cols-[minmax(0,1fr)_65px_95px] gap-2 p-3 text-xs sm:grid-cols-[minmax(0,1fr)_80px_120px] sm:gap-3 sm:text-sm"><span className="font-bold">{charge.label||'Additional charge'}</span><span>Qty 1</span><span className="text-right font-black">{money(Number(charge.amount??0),charge.currency||quoteCurrency(data,quote))}</span></div>)}
@@ -107,27 +134,32 @@ function SendGateStep({ data, quote, embedded = false }: { data: LeadProfileData
   const approvalRequired=quoteNeedsApproval(quote,data);
   const hasEmail=Boolean(data.lead?.email);
   const totalReady=quoteTotal(quote,data)>0;
-  const canShare=!approvalRequired&&totalReady;
+  const stark=quote.organization_id===STARK_PACKMATE_ID;
+  const usesCustomerPackage=embedded||stark;
+  const legacyStarkQuote=stark&&(Boolean(quote?.industry_metadata?.customer_review_token)||quote.status==='sent');
+  const canShare=!approvalRequired&&totalReady&&!legacyStarkQuote;
   const genericBlockers=[!hasEmail?'Buyer email is missing':null,!totalReady?'Quote total is missing':null].filter(Boolean);
   const genericCanSend=!approvalRequired&&genericBlockers.length===0;
   const token=String(quote?.industry_metadata?.customer_review_token??'').trim();
   const origin=String(process.env.NEXT_PUBLIC_APP_URL||'https://setuflowcrm.com').replace(/\/$/,'');
-  const existingUrl=token?`${origin}/public/quote-review/${token}`:null;
-  return <section id={embedded?'quote-send-gate':undefined} className={embedded?"grid gap-4":"grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]"}>
+  const existingUrl=!stark&&token?`${origin}/public/quote-review/${token}`:null;
+  return <section id={usesCustomerPackage?'quote-send-gate':undefined} className={embedded?"grid gap-4":"grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]"}>
     <div className="rounded-card border border-slate-200 bg-white p-4 shadow-sm">
-      <p className="text-xs font-black uppercase tracking-[0.16em] text-blue-600">{embedded?'Share & Send':'Send Gate'}</p>
-      <h2 className="mt-2 text-xl font-black text-slate-950">{embedded?'Share the customer quote':'Final checks before sending'}</h2>
-      {embedded?
+      <p className="text-xs font-black uppercase tracking-[0.16em] text-blue-600">{usesCustomerPackage?'Share & Send':'Send Gate'}</p>
+      <h2 className="mt-2 text-xl font-black text-slate-950">{usesCustomerPackage?'Share the customer quote':'Final checks before sending'}</h2>
+      {usesCustomerPackage?
         <div className={`mt-5 rounded-2xl border p-5 ${canShare?'border-emerald-200 bg-emerald-50':'border-amber-200 bg-amber-50'}`}>
           <p className={`font-black ${canShare?'text-emerald-800':'text-amber-800'}`}>{canShare?'Quote is ready to share':'Action required before sharing'}</p>
-          <p className={`mt-1 text-sm font-semibold ${canShare?'text-emerald-700':'text-amber-700'}`}>{canShare?(hasEmail?'Choose email, WhatsApp, copy link, or open the customer view.':'No customer email is required. Use WhatsApp, copy the link, or open the customer view.'):(approvalRequired?'Pricing approval is required before sharing.':'Add at least one priced quote item before sharing.')}</p>
+          <p className={`mt-1 text-sm font-semibold ${canShare?'text-emerald-700':'text-amber-700'}`}>{canShare?(hasEmail?'Choose email, WhatsApp, copy link, or open the customer view.':'No customer email is required. Use WhatsApp, copy the link, or open the customer view.'):(legacyStarkQuote?'The original customer link stays unchanged. Create and reprice a revision to use the new PDF.':approvalRequired?'Pricing approval is required before sharing.':'Add at least one priced quote item before sharing.')}</p>
         </div>
         :<div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-5"><p className="font-black text-emerald-800">{genericCanSend?"You're good to send!":'Action required before sending'}</p><p className="text-sm font-semibold text-emerald-700">{genericCanSend?'All blockers are cleared.':genericBlockers.join(', ')||'Approval is required.'}</p></div>}
       {approvalRequired?<form action={submitCanonicalQuoteApproval} className="mt-4 flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-bold text-amber-800"><HiddenQuoteFields data={data} quote={quote} approvalRequired={approvalRequired}/><input type="hidden" name="reason" value="Pricing discount threshold requires approval before sending."/><span>Approval required before sharing.</span><button className="rounded-xl border border-blue-200 bg-white px-4 py-2 text-blue-700">Submit for Approval</button></form>:null}
-      {embedded&&canShare?<div className="mt-4"><PackagingQuoteShareControls leadId={data.lead!.id} quoteId={quote.id} quoteNumber={quote.quote_number||'Quote'} email={data.lead?.email} whatsapp={data.lead?.whatsapp_number||data.lead?.phone} existingUrl={existingUrl}/></div>:null}
+      {legacyStarkQuote?<div className="mt-4"><QuoteDraftForm leadId={data.lead!.id} sourceQuoteId={quote.id} label="Create Revised Quote" /></div>:null}
+      {stark && <StarkPackagingHsnPanel key={quote.id} quoteId={quote.id} />}
+      {usesCustomerPackage&&canShare?<div className="mt-4"><PackagingQuoteShareControls key={quote.id} versionBound={stark} leadId={data.lead!.id} quoteId={quote.id} quoteNumber={quote.quote_number||'Quote'} email={data.lead?.email} whatsapp={data.lead?.whatsapp_number||data.lead?.phone} existingUrl={existingUrl}/></div>:null}
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-2"><Link href={`/api/quotes/${quote.id}/pdf`} target="_blank" rel="noopener noreferrer" className="min-h-11 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700">Preview PDF</Link><Link href={`/api/quotes/${quote.id}/pdf?download=1`} className="min-h-11 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm font-bold text-teal-900">Download PDF</Link></div>
-        {!embedded?<form action={sendCanonicalQuote}><HiddenQuoteFields data={data} quote={quote} approvalRequired={approvalRequired}/><input type="hidden" name="plain_notes" value="Quote sent from the canonical send gate."/><button disabled={!genericCanSend} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-45">Send Quote</button></form>:null}
+        {!usesCustomerPackage?<form action={sendCanonicalQuote}><HiddenQuoteFields data={data} quote={quote} approvalRequired={approvalRequired}/><input type="hidden" name="plain_notes" value="Quote sent from the canonical send gate."/><button disabled={!genericCanSend} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-45">Send Quote</button></form>:null}
       </div>
     </div>
     {embedded?null:<QuoteSide data={data} quote={quote} mode="send" />}

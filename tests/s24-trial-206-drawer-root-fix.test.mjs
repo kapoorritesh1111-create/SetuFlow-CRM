@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { consumeQuickLeadLaunch } from '../src/features/leads/lib/quick-lead-capture-context.ts';
 
 const root = new URL('..', import.meta.url).pathname;
 const read = (path) => readFileSync(join(root, path), 'utf8');
@@ -54,7 +55,10 @@ test('unified Create menu invokes Quick Lead on Leads and navigates elsewhere', 
 
 test('LeadsWorkspace is the sole drawer owner: subscribes to channel + consumes quickLead param once', () => {
   assert.ok(workspace.includes('subscribeQuickLeadDrawer'));
-  assert.ok(workspace.includes("params.delete(key)") || workspace.includes("'quickLead'"), 'param consume-and-clear must remain');
+  assert.match(workspace, /consumeQuickLeadLaunch\(searchParams\.toString\(\)\)/);
+  const remaining = consumeQuickLeadLaunch('quickLead=1&productId=fixture-product&sourceLabel=Fixture&mode=buyers');
+  assert.equal(remaining, 'mode=buyers', 'capture-only parameters clear without losing the lead mode');
+  assert.equal(consumeQuickLeadLaunch(remaining), null, 'the cleaned URL does not launch a second drawer');
   assert.equal((workspace.match(/<LeadDrawer\s/g) || []).length, 1, 'exactly one LeadDrawer render site in the workspace');
 });
 

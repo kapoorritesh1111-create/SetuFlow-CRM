@@ -9,13 +9,11 @@ import {
   CalendarDays,
   Clock3,
   Eye,
-  FileDown,
   FileSpreadsheet,
   FileText,
   Filter,
   Globe2,
   Search,
-  Share2,
   Sparkles,
   Tag,
   Truck,
@@ -47,7 +45,7 @@ type LooseRow = Record<string, unknown>;
 type ReportCard = { title: string; body: string; type: ReportKey; icon: LucideIcon; tone: string };
 
 const RANGE_LABELS: Record<RangeKey, string> = {
-  '30d': 'May 1 - May 31, 2025',
+  '30d': 'Last 30 Days',
   '60d': 'Last 60 Days',
   '90d': 'Last 90 Days',
 };
@@ -342,8 +340,7 @@ function Preview({ type, rows, onBack }: { type: ReportKey; rows: ReportRow[]; o
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={onBack} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Back to report cards</button>
-          <button type="button" onClick={() => downloadCsv(visibleRows, `setu-flow-${type}.csv`)} className="inline-flex items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700"><FileSpreadsheet className="h-4 w-4" />Export Excel</button>
-          <button type="button" onClick={() => downloadCsv(visibleRows, `setu-flow-${type}-pdf-ready.csv`)} className="inline-flex items-center gap-2 rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700"><FileDown className="h-4 w-4" />PDF data</button>
+          <button type="button" onClick={() => downloadCsv(visibleRows, `setu-flow-${type}.csv`)} className="inline-flex items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700"><FileSpreadsheet className="h-4 w-4" />Export CSV</button>
         </div>
       </div>
       <div className="mb-4 grid gap-3 rounded-2xl border border-slate-100 bg-slate-50/70 p-3 lg:grid-cols-[1fr_auto_auto]">
@@ -433,7 +430,7 @@ export function ReportsWorkspace({ data, readOnlyMessage }: { data: ReportsData;
       {readOnlyMessage ? <section className="rounded-panel border border-blue-100 bg-blue-50/70 p-4 text-sm font-medium text-blue-800">{readOnlyMessage}</section> : null}
 
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Metric label="Reports Generated" value={fmt(Math.max(3, (selected ? rows.length : 0) + openQuotes.length))} helper="live filtered scope" Icon={FileText} />
+        <Metric label="Report Types" value={fmt(cards.length)} helper="available in this view" Icon={FileText} />
         <Metric label="Open Quotes" value={fmt(openQuotes.length)} helper="active in scope" Icon={FileSpreadsheet} />
         <Metric label="Overdue Follow-ups" value={fmt(overdue.length)} helper="need attention" Icon={Clock3} />
         <Metric label="Markets Active" value={fmt(markets.length - 1)} helper="available filter options" Icon={Globe2} />
@@ -445,7 +442,7 @@ export function ReportsWorkspace({ data, readOnlyMessage }: { data: ReportsData;
       <section className="grid gap-5 xl:grid-cols-[1fr_17rem]">
         <div className="rounded-panel border border-slate-200 bg-white p-5 shadow-[0_12px_28px_rgba(15,23,42,0.045)]">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold text-slate-950">Recently Generated Reports</h2>
+            <h2 className="text-lg font-semibold text-slate-950">Suggested Reports</h2>
             {selected ? <button type="button" onClick={() => downloadCsv(rows, `setu-flow-${selected}-${range}.csv`)} className="inline-flex items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700"><FileSpreadsheet className="h-3.5 w-3.5" />Export current preview</button> : null}
           </div>
           <div className="mt-4 grid gap-3">
@@ -454,8 +451,7 @@ export function ReportsWorkspace({ data, readOnlyMessage }: { data: ReportsData;
                 <span className="font-semibold text-slate-900">{item.title} - {RANGE_LABELS[range]}</span>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => openReport(item.type)} className="inline-flex items-center gap-1.5 rounded-lg border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700"><Eye className="h-3.5 w-3.5" />Open</button>
-                  <button type="button" onClick={() => downloadCsv(buildRows(item.type, data, range, market), `setu-flow-${item.type}-${range}.csv`)} className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700"><FileSpreadsheet className="h-3.5 w-3.5" />Excel</button>
-                  <button type="button" onClick={() => downloadCsv(buildRows(item.type, data, range, market), `setu-flow-${item.type}-${range}-pdf-ready.csv`)} className="inline-flex items-center gap-1.5 rounded-lg border border-red-100 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700"><FileDown className="h-3.5 w-3.5" />PDF</button>
+                  <button type="button" onClick={() => downloadCsv(buildRows(item.type, data, range, market), `setu-flow-${item.type}-${range}.csv`)} className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700"><FileSpreadsheet className="h-3.5 w-3.5" />CSV</button>
                 </div>
               </div>
             ))}

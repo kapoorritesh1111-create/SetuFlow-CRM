@@ -103,15 +103,15 @@ export function buildConversationalWorkflowStatusAnswer(input: {
 
   const customer = text(input.customerName) || 'this customer';
   const orderNumber = text(input.order.order_number) || 'this order';
-  const nextAction = steps[0] || 'No blocker found. Review order workspace.';
+  const nextAction = steps[0] || 'No blocker found in the checked records. Review the order workspace.';
   const remaining = Math.max(steps.length - 1, 0);
-  const blockers = [...explicitBlockers, ...steps];
-  const pendingText = remaining ? ` +${remaining} more` : '';
-
   const answer = [
     `Quick view: ${customer} — ${orderNumber} | ${shortStage(input)}`,
-    `Next: ${nextAction}${pendingText}.`,
+    `Next: ${nextAction.replace(/\.$/, '')}.${remaining ? ` Also check ${remaining} more in the order workspace.` : ''}`,
+    'Guidance only; authorized users act in Orders.',
   ].join('\n\n');
 
-  return { answer, blockers };
+  // Explicit blockers are already included in steps. The response metric
+  // must report the same count as the owner's actionable list.
+  return { answer, blockers: steps };
 }

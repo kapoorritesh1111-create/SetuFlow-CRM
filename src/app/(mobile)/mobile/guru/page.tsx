@@ -1,14 +1,37 @@
 "use client";
-import { useState, useRef, useEffect } from 'react';
-import { GuruAvatar } from '@/components/ui/guru-avatar';
 
-interface Message { role: 'user' | 'assistant'; content: string; }
+import { readGuruRecordFaqIntent } from '@/lib/setu-guru/guru-record-faq-intent';
+import type { GuruRecordAnswerLink } from '@/lib/setu-guru/record-answer-link';
+import { guruNavigationFaq } from '@/lib/setu-guru/navigation-faq';
+import { useState, useRef, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import { canCloseGuruToPreviousScreen } from '@/features/mobile/lib/guru-return';
+import { GuruAvatar } from '@/components/ui/guru-avatar';
+import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, CRM_RECORD_UNAVAILABLE, STARK_COMMERCIAL_UNAVAILABLE, useGuruLearningCapabilities, waitingForGuruAccess, type GuruKnowledgeCitation } from '@/features/setu-guru/guru-learning-client';
+import { GuruLearningTools } from '@/features/setu-guru/guru-learning-tools';
+import { isStarkCommercialQuestion, resolveStarkFaqTurn } from '@/lib/setu-guru/stark-commercial-intent';
+import { isSetuGuruOrgSearchQuestion } from '@/lib/setu-guru/guru-response-policy';
+
+import { GuruAnswerLinks } from '@/features/setu-guru/guru-answer-links';
+import { guruAnswerActionClass, guruComposerFieldClass, guruSendButtonClass } from '@/features/setu-guru/guru-interaction-styles';
+import { formatGuruAnswerText, guruLegacyActionIds, inferGuruAnswerActions, type GuruAnswerActionId } from '@/lib/setu-guru/answer-actions';
+
+interface Message { role: 'user' | 'assistant'; content: string; citation?: GuruKnowledgeCitation; actions?: GuruAnswerActionId[]; recordLinks?: GuruRecordAnswerLink[]; countReportHref?: string; }
+const route = '/mobile/guru';
 
 export default function MobileGuruPage() {
+  const router = useRouter();
+  function closeGuru() {
+    if (canCloseGuruToPreviousScreen(window)) router.back();
+    else router.replace('/mobile');
+  }
+  const pilot = useGuruLearningCapabilities(true);
+  const [requestedAsk, setRequestedAsk] = useState<{version: number; question: string} | null>(null);
   const [messages, setMessages] = useState<Message[]>([
     { role: 'assistant', content: "Hi! I'm Setu Guru. I can help with your leads, pipeline, quotes, and pricing. What do you need?" }
   ]);
   const [input, setInput] = useState('');
+  const waitingForPilot = waitingForGuruAccess(pilot.checkingAccess, input);
   const [loading, setLoading] = useState(false);
   const [voiceState, setVoiceState] = useState<'idle' | 'listening' | 'unavailable'>('idle');
   const voiceRef = useRef<{ stop: () => void } | null>(null);
@@ -35,19 +58,51 @@ export default function MobileGuruPage() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   async function send() {
-    if (!input.trim() || loading) return;
+    if (!input.trim() || loading || waitingForPilot) return;
     const question = input.trim();
     setInput('');
+    const mention = pilot.expertAvailable ? getGuruExpertMention(question) : null;
+    if (mention !== null) {
+      setRequestedAsk({version: Date.now(), question: mention});
+      return;
+    }
+    const faqQuestion = resolveStarkFaqTurn(question, [...messages].reverse().find(m => m.role === 'user')?.content);
     setMessages(m => [...m, { role: 'user', content: question }]);
+    const navigation = guruNavigationFaq(question);
+    if (navigation) {
+      setMessages(m => [...m, { role: 'assistant', content: navigation.answer, actions: navigation.actions }]);
+      requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ block: 'nearest' }));
+      return;
+    }
     setLoading(true);
     try {
+      const useLiveData = isSetuGuruOrgSearchQuestion(question);
+      const recordIntent = readGuruRecordFaqIntent(question);
+      if (recordIntent || (pilot.enabled && (!useLiveData || isStarkPilotGuidance(faqQuestion)))) {
+        const learned = await askGuruKnowledge(faqQuestion, route);
+        if (learned) {
+          setMessages(m => [...m, { role: 'assistant', content: learned.answer, citation: learned.citation, actions: learned.actions, recordLinks: learned.recordLinks }]);
+          return;
+        }
+      }
+      if (recordIntent) {
+        setMessages(m => [...m, { role: 'assistant', content: CRM_RECORD_UNAVAILABLE }]);
+        return;
+      }
+      if (pilot.enabled && isStarkCommercialQuestion(faqQuestion)) {
+        setMessages(m => [...m, { role: 'assistant', content: STARK_COMMERCIAL_UNAVAILABLE, actions: ['quickQuote'] }]);
+        return;
+      }
       const res = await fetch('/api/setu-guru/org-search', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question, route: '/mobile/guru', pageText: '', mode: 'page_help' }),
+        body: JSON.stringify({ question, route, pageText: '', mode: useLiveData ? undefined : 'page_help' }),
       });
       if (!res.ok) throw new Error('Guru request failed');
       const data = await res.json();
-      setMessages(m => [...m, { role: 'assistant', content: typeof data.answer === 'string' && data.answer.trim() ? data.answer : 'I could not find an answer right now. Try asking about your leads or pipeline.' }]);
+      const countReportHref = data.mode === 'lead_count' && typeof data.actionHref === 'string'
+        && /^\/(?:reports(?:[?#]|$)|leads(?:[?#]|$))/.test(data.actionHref) ? data.actionHref : undefined;
+      const content = typeof data.answer === 'string' && data.answer.trim() ? formatGuruAnswerText(data.answer) : 'I couldn’t find an answer. Try a more specific question.';
+      setMessages(m => [...m, { role: 'assistant', content, countReportHref, actions: countReportHref ? [] : [...guruLegacyActionIds(data.actions ?? [data.nextAction]), ...inferGuruAnswerActions(content)] }]);
     } catch {
       setMessages(m => [...m, { role: 'assistant', content: 'Connection error. Please try again.' }]);
     } finally {
@@ -65,6 +120,11 @@ export default function MobileGuruPage() {
 
   return (
     <div className="flex flex-col min-h-[calc(100dvh-160px)]">
+      <div className="mb-2 flex justify-end">
+        <button type="button" onClick={closeGuru} aria-label="Close Setu Guru" className="inline-flex min-h-11 items-center gap-2 rounded-ctl border border-line bg-surface-1 px-3 text-sm font-semibold text-content-primary">
+          <span aria-hidden="true">×</span> Close
+        </button>
+      </div>
       {/* Header */}
       <section className="rounded-hero bg-[linear-gradient(145deg,#0c172d,#1a3a7c)] p-5 text-white shadow-xl flex items-center gap-3 mb-4">
         <GuruAvatar size="lg" showOnlineDot />
@@ -73,6 +133,13 @@ export default function MobileGuruPage() {
           <h1 className="text-xl font-black">Setu Guru</h1>
         </div>
       </section>
+
+      <GuruLearningTools capabilities={pilot} route={route} requestedAsk={requestedAsk}
+        lastQuestion={[...messages].reverse().find((message) => message.role === 'user')?.content}
+        lastReviewedAnswer={messages.slice(messages.map((message) => message.role).lastIndexOf('user') + 1)
+          .find((message) => message.citation && !('source' in message.citation))?.content} />
+
+      {pilot.enabled && !pilot.canTeach ? <p className="mb-3 text-xs text-content-muted">This account can ask Guru questions. Teach Guru is available to approved knowledge publishers.</p> : null}
 
       {/* Quick prompts */}
       {messages.length === 1 && (
@@ -91,15 +158,17 @@ export default function MobileGuruPage() {
         {messages.map((m, i) => (
           <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'} gap-2`}>
             {m.role === 'assistant' && <GuruAvatar size="sm" className="mt-1 flex-shrink-0" />}
-            <div className={`max-w-[85%] rounded-panel px-4 py-3 text-sm leading-relaxed shadow-sm ${m.role === 'user' ? 'rounded-br-md bg-blue-600 text-white' : 'rounded-bl-md bg-white/95 text-slate-800 border border-slate-200/80'}`}>
-              {m.content}
+            <div className={`max-w-[85%] rounded-panel px-4 py-3 text-sm leading-relaxed shadow-sm ${m.role === 'user' ? 'rounded-br-md bg-brand-700 text-white' : 'rounded-bl-md border border-line bg-surface-1 text-content-primary'}`}>
+              <p className="whitespace-pre-wrap">{m.content}</p>
+              {m.countReportHref && <a className={`mt-2 ${guruAnswerActionClass} underline underline-offset-2`} href={m.countReportHref}>Open matching report or records</a>}
+              <GuruAnswerLinks actions={m.actions} recordLinks={m.recordLinks} mobile />
             </div>
           </div>
         ))}
         {loading && (
           <div className="flex gap-2">
             <GuruAvatar size="sm" className="mt-1 flex-shrink-0" />
-            <div className="rounded-panel rounded-bl-md bg-white/95 border border-slate-200/80 px-4 py-3">
+            <div className="rounded-panel rounded-bl-md border border-line bg-surface-1 px-4 py-3">
               <div className="flex gap-1">{[0,1,2].map(i => <div key={i} className="h-2 w-2 rounded-full bg-blue-400 animate-bounce" style={{animationDelay:`${i*0.15}s`}} />)}</div>
             </div>
           </div>
@@ -109,14 +178,15 @@ export default function MobileGuruPage() {
 
       {/* Review dictated text before sending; voice never submits autonomously. */}
       {voiceState === 'unavailable' ? <p role="status" className="mb-2 text-xs text-slate-600 dark:text-slate-300">Microphone transcription is unavailable. Use your phone keyboard microphone or type your question.</p> : null}
-      <div className="flex gap-2 sticky bottom-0 bg-transparent pb-2">
-        <input value={input} onChange={e => setInput(e.target.value)}
+      {waitingForPilot && <p role="status" className="mb-2 text-xs text-content-muted">Checking access to workspace guidance…</p>}
+      <div className="sticky bottom-0 flex items-center gap-2 rounded-ctl border border-line bg-surface-1 p-2">
+        <input aria-label="Ask Setu Guru" value={input} onChange={e => setInput(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && send()}
           placeholder="Ask Setu Guru anything…"
-          className="flex-1 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 text-sm outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100" />
-        <button type="button" onClick={toggleVoice} aria-pressed={voiceState === 'listening'} aria-label={voiceState === 'listening' ? 'Stop dictation' : 'Dictate question'} className="h-12 w-12 shrink-0 rounded-2xl border border-slate-200 bg-white text-slate-800 dark:bg-slate-900 dark:text-white">{voiceState === 'listening' ? '■' : '🎙'}</button>
-        <button type="button" onClick={send} disabled={loading || !input.trim()}
-          className="h-12 w-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center text-lg font-black disabled:opacity-50 shadow-lg active:scale-[.95] transition">
+          className={guruComposerFieldClass} />
+        <button type="button" onClick={toggleVoice} aria-pressed={voiceState === 'listening'} aria-label={voiceState === 'listening' ? 'Stop dictation' : 'Dictate question'} className={`w-11 shrink-0 justify-center px-0 ${guruAnswerActionClass}`}>{voiceState === 'listening' ? '■' : '🎙'}</button>
+        <button type="button" aria-label="Send message" onClick={send} disabled={loading || waitingForPilot || !input.trim()}
+          className={`text-lg ${guruSendButtonClass}`}>
           →
         </button>
       </div>

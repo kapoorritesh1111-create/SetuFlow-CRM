@@ -4,7 +4,7 @@ import { StateMessage } from '@/components/ui/state-message';
 import { getWorkspaceAccess, hasWorkspaceRole } from '@/lib/workspace/auth';
 import { createClient } from '@/lib/supabase/server';
 import { getOrganizationVerticals } from '@/lib/verticals/capability';
-import { getPackagingDesignWork, type PackagingDesignQueueItem } from '@/lib/packaging/design-queue';
+import { getPackagingDesignWork, PackagingDesignQueueUnavailableError, type PackagingDesignQueueItem } from '@/lib/packaging/design-queue';
 import { packagingDesignSourceLabel, packagingDesignStatusLabel } from '@/lib/packaging/design-proof';
 import PackagingProofPanel from '@/features/packaging/components/packaging-proof-panel';
 import DesignAssigneeControl from '@/features/packaging/components/design-assignee-control';
@@ -86,7 +86,17 @@ export default async function DesignQueuePage() {
   const verticals = await getOrganizationVerticals(workspace.organization.id, supabase);
   if (!verticals.packagingEnabled) return <StateMessage title="Packaging vertical is not enabled" description="The Design Workspace is available for packaging-vertical workspaces." tone="info" />;
 
-  const [queue, assigneeResult] = await Promise.all([getPackagingDesignWork(workspace.organization.id, supabase), getPackagingDesignAssignees()]);
+  const [queue, assigneeResult] = await Promise.all([
+    getPackagingDesignWork(workspace.organization.id, supabase).catch((error: unknown) => {
+      if (!(error instanceof PackagingDesignQueueUnavailableError)) throw error;
+      console.error('[design-queue] Incomplete source', { source: error.source, code: error.code });
+      return null;
+    }),
+    getPackagingDesignAssignees(),
+  ]);
+  if (queue === null) return <WorkspaceState eyebrow="Design" title="Design queue temporarily unavailable"
+    description="Setu Flow could not verify the full queue. Reload this page to try again. An unavailable queue does not mean there are no jobs."
+    primaryActionHref="/design-queue?retry=1" primaryActionLabel="Retry Design Queue" />;
   const assignees = assigneeResult.assignees;
   const roles = workspace.currentRoles ?? [];
   const designerOnly = hasWorkspaceRole(roles, ['design']) && !hasWorkspaceRole(roles, ['owner', 'admin', 'manager']);

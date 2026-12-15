@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
-import { ensureConversationAccess, getAuthenticatedChatUser } from "@/lib/chat/api-helpers";
+import { ensureConversationAccess, getAuthenticatedChatUser, GURU_EXPERT_ENTITY_TYPE } from "@/lib/chat/api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +37,13 @@ export async function POST(request: NextRequest) {
 
     const organizationId = await ensureConversationAccess(admin, user.id, conversationId);
     if (!organizationId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
+    const { data: conversation, error: conversationError } = await admin.from("chat_conversations")
+      .select("entity_type").eq("id", conversationId).eq("organization_id", organizationId).maybeSingle();
+    if (conversationError || !conversation) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+    if (conversation.entity_type === GURU_EXPERT_ENTITY_TYPE) {
+      return NextResponse.json({ error: "Attachments are disabled in private Guru chat. Use Teach Guru for voice notes." }, { status: 403 });
+    }
 
     const filename = safeFileName(file.name || "attachment");
     const storagePath = `${organizationId}/${conversationId}/${messageId}/${Date.now()}-${filename}`;

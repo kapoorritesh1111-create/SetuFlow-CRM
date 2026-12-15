@@ -21,12 +21,13 @@ import { MobileSetuMailWorkspace } from './src/features/mail/components/mobile-s
 import { MobileCalendarWorkspace } from './src/features/calendar/components/mobile-calendar-workspace';
 import { CalendarSettingsWorkspace } from './src/features/calendar/components/calendar-settings-workspace';
 import { MobilePeopleWorkspace } from './src/features/contacts/components/mobile-people-workspace';
+import { ContactsWorkspace } from './src/features/contacts/components/contacts-workspace';
 import { MailProductShell } from './src/components/layout/mail-product-shell';
 import { setThemePreference } from './src/lib/theme';
 window.setFixtureTheme = setThemePreference;
 const view = new URLSearchParams(location.search).get('view');
 const props = { userName:'Fixture User', userEmail:'sales@example.test', organizationName:'Fixture' };
-const content = view==='settings' ? <CalendarSettingsWorkspace/> : view==='calendar' ? <MobileCalendarWorkspace/> : view==='people' ? <MobilePeopleWorkspace/> : <MobileSetuMailWorkspace {...props}/>;
+const content = view==='settings' ? <CalendarSettingsWorkspace/> : view==='calendar' ? <MobileCalendarWorkspace/> : view==='people' ? <MobilePeopleWorkspace/> : view==='contacts-desktop' ? <ContactsWorkspace/> : <MobileSetuMailWorkspace {...props}/>;
 createRoot(document.getElementById('root')).render(<MailProductShell profileName="Fixture User" profileEmail="sales@example.test" organizationName="Fixture" organizationId="org-test" userId="user-test">{content}</MailProductShell>);
 `;
 function fixtureApi() {
@@ -44,7 +45,14 @@ function fixtureApi() {
     else if(url.pathname==='/api/calendar/availability')data={availability:[1,2,3,4,5].map(weekday=>({weekday,start_time:'09:00',end_time:'17:00',is_active:true,timezone:'America/New_York'}))};
     else if(url.pathname==='/api/calendar/preferences')data={preferences:{timezone:'America/New_York',defaultReminderMinutes:15,defaultReminderChannels:['in_app']},communications:{enabled:true,canManage:true}};
     else if(url.pathname==='/api/calendar/zoom')data={configured:false,connected:false};
-    else if(url.pathname==='/api/contacts')data={contacts:[{id:'person-1',first_name:'Alex',last_name:'Morgan',email:'alex@example.test',relationship_type:'buyer',company:'Example Imports'}]};
+    else if(url.pathname==='/api/contacts'){
+      const contacts=[
+        {id:'person-1',first_name:'Alex',last_name:'Morgan',email:'alex@example.test',relationship_type:'buyer',company:'Example Imports',links:[],candidates:[]},
+        {id:'person-2',first_name:'Jordan',last_name:'Patel',email:'jordan@example.test',relationship_type:'buyer',company:'Sample Exports',links:[],candidates:[]},
+      ];
+      const query=(url.searchParams.get('q')??'').toLowerCase();
+      data={contacts:contacts.filter(person=>`${person.first_name} ${person.last_name} ${person.company}`.toLowerCase().includes(query))};
+    }
     return Response.json(data);
   };
   const chain={update(){return this;},eq(){return this;},in(){return this;},then(resolve,reject){return Promise.resolve({data:[],error:null}).then(resolve,reject);}};
@@ -82,7 +90,7 @@ test('mobile theme renders real communications components with readable light/da
   const origin=`http://127.0.0.1:${server.address().port}`;
   const chromiumModule=require('@sparticuz/chromium'),chromium=chromiumModule.default??chromiumModule;
   const browser=await require('puppeteer-core').launch({args:chromium.args,executablePath:await chromium.executablePath(),headless:'shell',defaultViewport:{width:390,height:844,isMobile:true,hasTouch:true,deviceScaleFactor:1}});
-  async function pageFor(route,view){const page=await browser.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>console.error('Theme fixture error:',error.message));await page.emulateMediaFeatures([{name:'prefers-color-scheme',value:'dark'}]);await page.goto(`${origin}${route}?view=${view}`,{waitUntil:'networkidle0'});await page.screenshot({path:path.join(evidence,view+'-initial.png')});return page;}
+  async function pageFor(route,view,viewport){const page=await browser.newPage();if(viewport)await page.setViewport(viewport);page.setDefaultTimeout(10000);page.on('pageerror',error=>console.error('Theme fixture error:',error.message));await page.emulateMediaFeatures([{name:'prefers-color-scheme',value:'dark'}]);await page.goto(`${origin}${route}?view=${view}`,{waitUntil:'networkidle0'});await page.screenshot({path:path.join(evidence,view+'-initial.png')});return page;}
   try{
     await t.test('dark inbox, search, folders and bottom tabs are readable and interactive',async()=>{
       const page=await pageFor('/mail','mail');
@@ -118,6 +126,19 @@ test('mobile theme renders real communications components with readable light/da
       for(const [route,view,selector]of [['/calendar','calendar','[aria-label="Search calendar"]'],['/contacts','people','[aria-label="Search people"]']]){
         const page=await pageFor(route,view);try{await page.waitForSelector(selector);await contrast(page,selector);await page.screenshot({path:path.join(evidence,`${view}-dark.png`)});}finally{await page.close();}
       }
+    });
+    await t.test('desktop Contacts search updates the selected person and keeps both compose links',async()=>{
+      const page=await pageFor('/contacts','contacts-desktop',{width:1440,height:900,isMobile:false,hasTouch:false,deviceScaleFactor:1});
+      try{
+        const search='input[aria-label="Search contacts"]';
+        await page.waitForSelector(search,{visible:true});
+        await page.waitForSelector('main a[href="/mail?compose=1&to=alex%40example.test"]');
+        await page.type(search,'Sample Exports');
+        await page.waitForSelector('main a[href="/mail?compose=1&to=jordan%40example.test"]');
+        const link='main a[href="/calendar?compose=1&guest=jordan%40example.test&contact=person-2"]';
+        assert.equal(await page.$eval(link,element=>element.textContent),'Meeting');
+        assert.equal(await page.$('main a[href="/mail?compose=1&to=alex%40example.test"]'),null);
+      }finally{await page.close();}
     });
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));fs.rmSync(out,{recursive:true,force:true});}
 });

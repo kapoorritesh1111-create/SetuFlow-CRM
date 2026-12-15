@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, type KeyboardEvent } from "react";
+import styles from "./crm-chat-fab.module.css";
 
 /* ── shared types (re-exported from chat-thread) ── */
 export type Attachment = { name: string; url: string; size: number; type: string; storage_path: string };
@@ -327,6 +328,10 @@ export function MessageRow({
                 </button>
               ))}
             </div>
+          )}
+
+          {!isTemp && !isEditing && !threadParent && (
+            <button className={styles.touchReply} type="button" onClick={() => onSetReplyingTo(m)}>Reply</button>
           )}
 
           {/* thread link */}

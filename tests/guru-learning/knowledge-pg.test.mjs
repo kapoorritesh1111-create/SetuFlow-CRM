@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const pglite=process.env.S52_PGLITE_MODULE;
+test('knowledge retrieval, explicit publisher, redaction boundaries, retirement, and aggregate-only signals', {skip:!pglite}, async()=>{
+ const {PGlite}=await import(pglite), db=new PGlite();
+ const org='b97913cb-3b95-4247-8ced-ffdc0d392d2a', other='3327b9a7-aadb-44b0-9793-30c4045d3c92';
+ const teacher='aaaaaaaa-1111-4111-8111-111111111111', staff='bbbbbbbb-1111-4111-8111-111111111111', outsider='cccccccc-1111-4111-8111-111111111111';
+ try {
+  await db.exec(`create role anon;create role authenticated;create role service_role;
+    create table public.organizations(id uuid primary key);
+    create table public.organization_members(organization_id uuid,user_id uuid,is_active boolean);
+    create table public.packaging_intelligence_events(organization_id uuid,event_type text,created_at timestamptz default now());
+    insert into organizations values('${org}'),('${other}');
+    insert into organization_members values('${org}','${teacher}',true),('${org}','${staff}',true),('${other}','${outsider}',true);
+    insert into packaging_intelligence_events(organization_id,event_type) values('${org}','completed'),('${other}','completed');`);
+  await db.exec(readFileSync('supabase/migrations/20261208141541_s52_guru_learning_pilot.sql','utf8'));
+  await db.query('insert into setu_guru_learning_private.pilot_config values($1,$2,true)',[org,teacher]);
+  assert.deepEqual((await db.query('select * from app_s52_guru_pilot_access($1)',[staff])).rows,[{expert_user_id:teacher,can_publish:false}]);
+  assert.equal((await db.query('select * from app_s52_guru_pilot_access($1)',[outsider])).rows.length,0);
+  assert.deepEqual((await db.query("select has_function_privilege('authenticated','public.app_s52_guru_pilot_answer(uuid,text,text)','execute') auth,has_function_privilege('service_role','public.app_s52_guru_pilot_answer(uuid,text,text)','execute') svc")).rows,[{auth:false,svc:true}]);
+  const pub=(actor,q,a,prior=null)=>db.query("select * from app_s52_guru_pilot_publish($1,$2,$3,'text',$4)",[actor,q,a,prior]);
+  const search=(actor,q)=>db.query("select * from app_s52_guru_pilot_answer($1,$2,'packaging')",[actor,q]);
+  const question='Can centre seal film be supplied in roll form?';
+  await assert.rejects(pub(staff,question,'Ask the packaging technician.'),{code:'42501'});
+  assert.equal((await search(staff,'Can center seal film be ordered as a reel?')).rows.length,0);
+  const [{id,version}]=(await pub(teacher,question,'Check the approved construction and use the roll form specification.')).rows;
+  assert.equal(version,1);
+  assert.equal((await search(outsider,question)).rows.length,0);
+  assert.equal((await search(staff,'Can center seal film be ordered as a reel?')).rows[0]?.knowledge_id,id);
+  const rotated=(await pub(teacher,question,'Open the approved construction sheet for the roll form.',id)).rows[0];
+  assert.equal(rotated.version,2);
+  assert.equal((await search(staff,question)).rows[0]?.knowledge_id,rotated.id);
+  await assert.rejects(pub(teacher,question,'This stale update should be rejected.',id),{code:'40001'});
+  assert.equal((await db.query('select app_s52_guru_pilot_retire($1,$2) as ok',[teacher,rotated.id])).rows[0].ok,true);
+  assert.equal((await search(staff,question)).rows.length,0);
+  const summary=(await db.query('select app_s52_guru_pilot_summary($1) as result',[teacher])).rows[0].result;
+  assert.deepEqual(summary.knowledge,[]);
+  assert.deepEqual(summary.workflow,[{count:1,event_type:'completed'}]);
+  assert.ok(summary.activity.every(x=>Object.keys(x).sort().join(',')==='count,outcome,topic'));
+  assert.equal(summary.activity.reduce((n,x)=>n+x.count,0),4);
+  await assert.rejects(db.query('select app_s52_guru_pilot_summary($1)',[staff]),{code:'42501'});
+  await db.query('update setu_guru_learning_private.pilot_config set enabled=false');
+  assert.equal((await search(staff,question)).rows.length,0);
+ } finally { await db.close(); }
+});

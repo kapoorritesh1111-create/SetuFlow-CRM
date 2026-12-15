@@ -87,6 +87,7 @@ export type LeadsWorkspaceProps = {
   tradeEvents: Option[];
   productCategories: ProductCategory[];
   products: Product[];
+  packagingProductFilter?: import('@/features/leads/lib/service-family-filter').LeadFamilyFilter;
   markets: Option[];
   profiles: Profile[];
   countries: Country[];

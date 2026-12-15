@@ -1,3 +1,6 @@
+import { canOpenStarkOwnerBrief, OWNER_BRIEF_HREF } from '@/features/packaging-intelligence/owner-brief';
+import Link from 'next/link';
+import { renderPackagingReportEntry } from '@/features/packaging-intelligence/components/packaging-report-entry';
 // persistence key format anchor: dashboard:${workspace.organization.id}:${workspace.membership.id}:all
 import { Suspense } from 'react';
 import { headers } from 'next/headers';
@@ -32,7 +35,7 @@ function noticeMessage(notice?: string | string[]) {
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams?: { mode?: string | string[]; notice?: string | string[] };
+  searchParams?: Record<string, string | string[] | undefined>;
 }) {
   const rawMode = Array.isArray(searchParams?.mode) ? searchParams?.mode[0] : searchParams?.mode;
   const explicitAll = rawMode === 'all';
@@ -59,6 +62,11 @@ export default async function DashboardPage({
       const userAgent = headers().get('user-agent') ?? '';
       if (/iPhone|iPod|Android|Mobile/i.test(userAgent)) redirect('/mobile');
     }
+  }
+
+  if (!rawMode && !searchParams?.notice) {
+    const packaging = await renderPackagingReportEntry('home', searchParams);
+    if (packaging) return <><div className="hidden md:block"><DashboardSectionTabs active="home" /></div>{canOpenStarkOwnerBrief(workspace.organization?.id, workspace.canAccessAdmin) ? <Link href={OWNER_BRIEF_HREF} prefetch={false} className="inline-flex min-h-11 items-center rounded-lg bg-brand-900 px-4 text-sm font-semibold text-white">Open owner brief →</Link> : null}{packaging}</>;
   }
 
   const dashboard = await renderDashboardPage(mode, explicitAll);

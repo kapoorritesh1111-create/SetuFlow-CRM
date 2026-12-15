@@ -6,6 +6,8 @@ import { persistActiveOrganization } from '@/lib/workspace/auth';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { hashInvitationToken } from '@/lib/invitationTokens';
+import { isInvitationToken, isOpenInvitation } from '@/lib/invitation-route';
+import { createInvitedAccount } from './invite-account';
 
 function normalizeEmail(value?: string | null) {
   return String(value ?? '').trim().toLowerCase();
@@ -28,95 +30,9 @@ function acceptedDashboardRedirect(): never {
   redirect('/dashboard?notice=invite-accepted');
 }
 
-async function findAuthUserByEmail(admin: any, email: string) {
-  try {
-    const firstPage = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-    const users = firstPage?.data?.users ?? [];
-    return users.find((user: any) => normalizeEmail(user?.email) === normalizeEmail(email)) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function isWeakPassword(error: any) {
-  return error?.code === 'weak_password' || error?.name === 'AuthWeakPasswordError' ||
-    /password.*(?:weak|easy to guess|at least|characters|length|breach|compromised)/i.test(String(error?.message ?? ''));
-}
-
-async function getOrCreateInvitedAuthUser(input: { admin: any; email: string; password: string; fullName: string | null; username: string }) {
-  const { admin, email, password, fullName, username } = input;
-  const { data: profiles } = await admin
-    .from('profiles')
-    .select('id, email, full_name, username')
-    .ilike('email', email)
-    .limit(1);
-  const existingProfile = Array.isArray(profiles) ? profiles[0] : null;
-
-  if (existingProfile?.id) {
-    const updateResult = await admin.auth.admin.updateUserById(existingProfile.id, {
-      password,
-      email_confirm: true,
-      user_metadata: { full_name: fullName ?? existingProfile.full_name ?? undefined },
-    });
-    if (isWeakPassword(updateResult.error)) return { weakPassword: true };
-    if (!updateResult.error) {
-      await admin.from('profiles').upsert({
-        id: existingProfile.id,
-        email,
-        full_name: fullName ?? existingProfile.full_name ?? null,
-        username: existingProfile.username || username,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'id' });
-      return updateResult.data.user ?? { id: existingProfile.id, email };
-    }
-  }
-
-  const created = await admin.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-    user_metadata: fullName ? { full_name: fullName } : undefined,
-  });
-
-  if (created.data?.user && !created.error) {
-    await admin.from('profiles').upsert({
-      id: created.data.user.id,
-      email,
-      full_name: fullName,
-      username,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'id' });
-    return created.data.user;
-  }
-
-  if (isWeakPassword(created.error)) return { weakPassword: true };
-
-  const existingAuthUser = await findAuthUserByEmail(admin, email);
-  if (existingAuthUser?.id) {
-    const updateExisting = await admin.auth.admin.updateUserById(existingAuthUser.id, {
-      password,
-      email_confirm: true,
-      user_metadata: { full_name: fullName ?? undefined },
-    });
-    if (isWeakPassword(updateExisting.error)) return { weakPassword: true };
-    if (!updateExisting.error) {
-      await admin.from('profiles').upsert({
-        id: existingAuthUser.id,
-        email,
-        full_name: fullName,
-        username,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'id' });
-      return updateExisting.data.user ?? existingAuthUser;
-    }
-  }
-
-  return null;
-}
-
 export async function acceptInvitationByToken(formData: FormData): Promise<void> {
   const token = String(formData.get('token') ?? '').trim();
-  if (!token) return;
+  if (!isInvitationToken(token)) inviteRedirect('invalid', 'invite-not-found');
 
   const supabase = (await createClient()) as any;
   const { data: auth } = await supabase.auth.getUser();
@@ -141,13 +57,7 @@ export async function acceptInvitationByToken(formData: FormData): Promise<void>
   const userEmail = normalizeEmail(user.email);
   if (!userEmail || inviteEmail !== userEmail) inviteRedirect(token, 'email-mismatch');
 
-  const expiresAt = invitation.expires_at ? new Date(invitation.expires_at) : null;
-  const isExpired = expiresAt ? expiresAt.getTime() < Date.now() : false;
-  if (invitation.status === 'accepted') {
-    persistActiveOrganization(invitation.organization_id);
-    acceptedDashboardRedirect();
-  }
-  if (invitation.status === 'revoked' || isExpired) inviteRedirect(token, 'invite-not-open');
+  if (!isOpenInvitation(invitation)) inviteRedirect(token, 'invite-not-open');
 
   const { error: finalizeError } = await admin.rpc('app_finalize_invitation_acceptance_tx', {
     p_payload: {
@@ -162,7 +72,7 @@ export async function acceptInvitationByToken(formData: FormData): Promise<void>
 
   if (finalizeError) inviteRedirect(token, 'accept-failed');
 
-  persistActiveOrganization(invitation.organization_id);
+  persistActiveOrganization(invitation.organization_id, user.id);
   revalidatePath('/admin/invitations');
   revalidatePath('/admin/users');
   acceptedDashboardRedirect();
@@ -174,7 +84,8 @@ export async function registerAndAcceptInvitation(formData: FormData): Promise<v
   const username = normalizeUsername(String(formData.get('username') ?? ''));
   const password = String(formData.get('password') ?? '');
 
-  if (!token || !username || !password) inviteRedirect(token || 'missing-token', 'missing-required');
+  if (!isInvitationToken(token)) inviteRedirect('invalid', 'invite-not-found');
+  if (!username || !password) inviteRedirect(token, 'missing-required');
 
   const admin = createAdminSupabaseClient() as any;
   if (!admin) inviteRedirect(token, 'service-role-missing');
@@ -189,29 +100,40 @@ export async function registerAndAcceptInvitation(formData: FormData): Promise<v
   if (!invitation) inviteRedirect(token, 'invite-not-found');
   if (!fullName) fullName = normalizeName(String((invitation.metadata as Record<string, any> | null)?.invitee?.full_name ?? ''));
 
-  const expiresAt = invitation.expires_at ? new Date(invitation.expires_at) : null;
-  const isExpired = expiresAt ? expiresAt.getTime() < Date.now() : false;
-  if (invitation.status === 'accepted') inviteRedirect(token, 'invite-already-accepted');
-  if (invitation.status === 'revoked' || isExpired) inviteRedirect(token, 'invite-not-open');
+  if (!isOpenInvitation(invitation)) inviteRedirect(token, 'invite-not-open');
 
   const invitedEmail = normalizeEmail(invitation.email);
-  const { data: usernameRows } = await admin
+  if (!invitedEmail) inviteRedirect(token, 'invite-not-open');
+  const { data: usernameRows, error: usernameError } = await admin
     .from('profiles')
     .select('id, email')
     .ilike('username', username)
     .limit(1);
+  if (usernameError) inviteRedirect(token, 'account-create-failed');
   const usernameOwner = Array.isArray(usernameRows) ? usernameRows[0] : null;
   if (usernameOwner?.email && normalizeEmail(usernameOwner.email) !== invitedEmail) inviteRedirect(token, 'username-taken');
 
-  const authUser = await getOrCreateInvitedAuthUser({ admin, email: invitedEmail, password, fullName, username });
-  if (authUser?.weakPassword) inviteRedirect(token, 'weak-password');
-  if (!authUser?.id) inviteRedirect(token, 'account-create-failed');
+  const account = await createInvitedAccount(admin.auth.admin, { email: invitedEmail, password, fullName });
+  if (account.status === 'existing') inviteRedirect(token, 'existing-account');
+  if (account.status === 'weak_password') inviteRedirect(token, 'weak-password');
+  if (account.status !== 'created') inviteRedirect(token, 'account-create-failed');
+
+  // Retain the profile bootstrap for a brand-new Auth identity. Existing
+  // users go through their authenticated session and are never modified here.
+  const { error: profileError } = await admin.from('profiles').upsert({
+    id: account.userId,
+    email: invitedEmail,
+    full_name: fullName,
+    username,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'id' });
+  if (profileError) inviteRedirect(token, 'accept-failed');
 
   const { error: finalizeError } = await admin.rpc('app_finalize_invitation_acceptance_tx', {
     p_payload: {
       invitation_id: invitation.id,
       organization_id: invitation.organization_id,
-      user_id: authUser.id,
+      user_id: account.userId,
       email: invitedEmail,
       full_name: fullName || null,
       username,
@@ -225,7 +147,7 @@ export async function registerAndAcceptInvitation(formData: FormData): Promise<v
   const { error: signInError } = await signInClient.auth.signInWithPassword({ email: invitedEmail, password });
   if (signInError) inviteRedirect(token, 'signin-after-accept-failed');
 
-  persistActiveOrganization(invitation.organization_id);
+  persistActiveOrganization(invitation.organization_id, account.userId);
   revalidatePath('/admin/invitations');
   revalidatePath('/admin/users');
   acceptedDashboardRedirect();

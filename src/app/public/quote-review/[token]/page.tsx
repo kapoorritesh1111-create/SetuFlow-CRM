@@ -1,1 +1,1 @@
-export { dynamic, default } from '@/app/quote-review/[token]/page';
+export { dynamic, metadata, default } from '@/app/quote-review/[token]/page';

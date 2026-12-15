@@ -4,11 +4,12 @@ import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { getProductsData } from '@/lib/queries/products';
 import { hasSupabaseEnv } from '@/lib/env';
 import { getBestSetuGuruHelpTopic, getRouteHelpSummary } from '@/lib/setu-guru/help-registry';
-import { classifySetuGuruResponse } from '@/lib/setu-guru/guru-response-policy';
 import { buildLiveResearchExecutionAnswer, type SetuGuruHsnCatalogReview, type SetuGuruLiveResearchMode, type SetuGuruResearchEntityContext } from '@/lib/setu-guru/live-research';
 import { buildConversationalWorkflowStatusAnswer } from '@/lib/setu-guru/workflow-status-answer';
 import { buildTrialCoachAnswer, isTrialJourneyQuestion, resolveTrialCoachContext } from '@/lib/setu-guru/trial-coach';
 import { writeTelemetry } from '@/lib/setu-guru/telemetry';
+import { classifyFilteredLeadCount, guruLeadCountAnswer } from '@/lib/setu-guru/lead-count-intent';
+import { loadPackagingFirstWinCount } from '@/lib/reporting/packaging-kpi-source';
 
 type SetuGuruOrgSearchMode = 'catalog_search' | 'buyer_search' | 'supplier_search' | 'lead_search' | 'quote_compliance' | 'workflow_status' | 'pricing_defaults' | 'hsn_enrichment' | 'document_requirements' | 'margin_benchmark' | 'page_help';
 type TableRow = Record<string, unknown>;
@@ -70,12 +71,9 @@ function isBlockedStatus(status: unknown) { return ['blocked', 'rejected', 'fail
 function buildPageHelpAnswer(question: string, route: string) {
   const routeHelp = getRouteHelpSummary(route || '/dashboard');
   const topic = getBestSetuGuruHelpTopic(question || routeHelp.summary, route || '/dashboard');
-  const policy = classifySetuGuruResponse(question || topic.title, route);
-  const rows = [...topic.commonBlockers.slice(0, 4).map((name, index) => ({ id: `blocker-${index}`, name, type: 'common blocker', next: 'Ask Setu Guru to check live context when this appears on the page' })), ...topic.dataSources.slice(0, 4).map((name, index) => ({ id: `source-${index}`, name, type: 'data source', next: 'Use this source before generic guidance' }))];
-  const policyText = policy.reminders.length ? `Policy reminder: ${policy.reminders.join(' ')}` : 'Policy reminder: answer from page context and route help before generic guidance.';
-  const approvalText = topic.approvalRules.length ? `Human approval boundary: ${topic.approvalRules.join(' ')}` : 'Human approval is required for sends, waivers, write-backs, deletes, pricing decisions, and compliance decisions.';
-  const answer = [`I checked the Setu Guru help registry for ${routeHelp.routeTitle}.`, topic.summary, ...topic.answer, `Common blockers to inspect: ${topic.commonBlockers.slice(0, 4).join(', ') || 'none listed'}.`, `Data sources to check before acting: ${topic.dataSources.slice(0, 5).join(', ') || 'page context and organization data'}.`, approvalText, policyText].join('\n\n');
-  return { answer, rows, actions: topic.actions, actionHref: topic.actions[0] ? null : undefined, routeHelp, mode: 'page_help' };
+  const approvalText = topic.approvalRules.length ? topic.approvalRules.join(' ') : '';
+  const answer = [topic.summary, ...topic.answer, approvalText].filter(Boolean).join('\n\n');
+  return { answer, rows: [], actions: topic.actions, actionHref: topic.actions[0] ? null : undefined, routeHelp, mode: 'page_help' };
 }
 function buildResearchRoutingAnswer(question: string, route: string, pageText: string, mode: SetuGuruOrgSearchMode, entityContext?: SetuGuruResearchEntityContext | null, hsnCatalogReview?: SetuGuruHsnCatalogReview | null) { return buildLiveResearchExecutionAnswer({ question, route, pageText, mode: asLiveResearchMode(mode), entityContext, hsnCatalogReview }); }
 
@@ -306,7 +304,7 @@ async function buildWorkflowStatusResponse(db: SupabaseReader, organizationId: s
   const { order, customerName } = result;
   const orderId = asText(order.id);
   const quoteId = asText(order.source_quote_id);
-  const [quoteResult, versionsResult, gatesResult, stagesResult, docsResult, requirementsResult, packingResult, freightRequestsResult, freightQuotesResult, shipmentsResult, financeResult, checksResult] = await Promise.all([
+  const [quoteResult, versionsResult, gatesResult, stagesResult, docsResult, requirementsResult, packingResult, freightRequestsResult, shipmentsResult, financeResult, checksResult] = await Promise.all([
     quoteId ? db.from('quotes').select('id, quote_number, status, accepted_version_id, current_version_id, sent_version_id').eq('organization_id', organizationId).eq('id', quoteId).maybeSingle() : Promise.resolve({ data: null }),
     quoteId ? db.from('quote_versions').select('id, quote_id, version_no, status, sent_at, approved_at, parent_version_id').eq('quote_id', quoteId).order('version_no', { ascending: false }).limit(8) : Promise.resolve({ data: [] }),
     db.from('order_approval_gates').select('id, stage_key, gate_type, status, previewed_at, approved_at, sent_at, completed_at, reason, notes').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(12),
@@ -315,14 +313,32 @@ async function buildWorkflowStatusResponse(db: SupabaseReader, organizationId: s
     db.from('trade_requirements').select('id, title, requirement_code, stage_key, status, severity, due_at').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(12),
     db.from('packing_plans').select('id, plan_type, status, total_units, total_gross_weight_kg, total_cbm, approved_at').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(4),
     db.from('freight_rate_requests').select('id, status, shipment_mode, incoterm, sent_at, selected_quote_id').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(6),
-    db.from('freight_rate_quotes').select('id, request_id, provider_name, provider_type, quoted_amount, currency, status, selected_at').eq('organization_id', organizationId).order('updated_at', { ascending: false }).limit(10),
     db.from('shipments').select('id, status, shipment_mode, carrier_name, forwarder_name, tracking_number, booking_reference, dispatched_at, delivered_at').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(6),
     db.from('finance_sync_records').select('id, finance_document_type, external_system, sync_status, synced_at, error_message').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(6),
     db.from('order_processing_checks').select('id, order_line_id, picked, packed, qc_checked, processing_note, checked_at').eq('organization_id', organizationId).eq('order_id', orderId).order('updated_at', { ascending: false }).limit(8),
   ]);
-  const built = buildConversationalWorkflowStatusAnswer({ organizationName, order, customerName, quote: quoteResult.data, quoteVersions: rowList(versionsResult.data), gates: rowList(gatesResult.data), stageEvents: rowList(stagesResult.data), orderDocuments: rowList(docsResult.data), tradeRequirements: rowList(requirementsResult.data), packingPlans: rowList(packingResult.data), freightRequests: rowList(freightRequestsResult.data), freightQuotes: rowList(freightQuotesResult.data), shipments: rowList(shipmentsResult.data), financeSync: rowList(financeResult.data), processingChecks: rowList(checksResult.data) });
-  const rows = workflowRows({ approval_gate: rowList(gatesResult.data), stage_event: rowList(stagesResult.data), order_document: rowList(docsResult.data), trade_requirement: rowList(requirementsResult.data), freight_request: rowList(freightRequestsResult.data), freight_quote: rowList(freightQuotesResult.data), shipment: rowList(shipmentsResult.data), finance_sync: rowList(financeResult.data) }).slice(0, 12);
-  return NextResponse.json({ answer: built.answer, confidence: 'high', mode, rows, metrics: { blockers: built.blockers.length, orderStages: rowList(stagesResult.data).length, orderDocuments: rowList(docsResult.data).length, freightRequests: rowList(freightRequestsResult.data).length, financeSyncRecords: rowList(financeResult.data).length }, actions: ['Open order workspace', 'Review order approval boundary', 'Draft dispatch evidence checklist'], actionHref: `/orders/${orderId}`, actionHrefs: { 'Open order workspace': `/orders/${orderId}`, 'Review order approval boundary': `/orders/${orderId}?tab=approvals`, 'Draft dispatch evidence checklist': `/orders/${orderId}?tab=documents` } });
+  const unavailable = () => NextResponse.json({
+    answer: 'I found the order, but could not verify all of its workflow records. Open the order to check its current blockers.',
+    confidence: 'low', mode, rows: [], actions: ['Open order workspace'], actionHref: `/orders/${orderId}`,
+  });
+  const sources: QueryResult[] = [quoteResult, versionsResult, gatesResult, stagesResult, docsResult, requirementsResult,
+    packingResult, freightRequestsResult, shipmentsResult, financeResult, checksResult];
+  if (sources.some((source) => source.error)) return unavailable();
+  const freightRequests = rowList(freightRequestsResult.data);
+  const freightRequestIds = compactList(freightRequests.map((request) => request.id));
+  const quotesForFreight = freightRequestIds.length
+    ? await db.from('freight_rate_quotes')
+      .select('id, request_id, provider_name, provider_type, quoted_amount, currency, status, selected_at')
+      .eq('organization_id', organizationId)
+      .in('request_id', freightRequestIds)
+      .order('updated_at', { ascending: false })
+      .limit(10)
+    : { data: [] };
+  if (quotesForFreight.error) return unavailable();
+  const freightQuotes = rowList(quotesForFreight.data);
+  const built = buildConversationalWorkflowStatusAnswer({ organizationName, order, customerName, quote: quoteResult.data, quoteVersions: rowList(versionsResult.data), gates: rowList(gatesResult.data), stageEvents: rowList(stagesResult.data), orderDocuments: rowList(docsResult.data), tradeRequirements: rowList(requirementsResult.data), packingPlans: rowList(packingResult.data), freightRequests, freightQuotes, shipments: rowList(shipmentsResult.data), financeSync: rowList(financeResult.data), processingChecks: rowList(checksResult.data) });
+  const rows = workflowRows({ approval_gate: rowList(gatesResult.data), stage_event: rowList(stagesResult.data), order_document: rowList(docsResult.data), trade_requirement: rowList(requirementsResult.data), freight_request: freightRequests, freight_quote: freightQuotes, shipment: rowList(shipmentsResult.data), finance_sync: rowList(financeResult.data) }).slice(0, 12);
+  return NextResponse.json({ answer: built.answer, confidence: 'high', mode, rows, metrics: { blockers: built.blockers.length, orderStages: rowList(stagesResult.data).length, orderDocuments: rowList(docsResult.data).length, freightRequests: freightRequests.length, financeSyncRecords: rowList(financeResult.data).length }, actions: ['Open order workspace', 'Review order approval boundary', 'Draft dispatch evidence checklist'], actionHref: `/orders/${orderId}`, actionHrefs: { 'Open order workspace': `/orders/${orderId}`, 'Review order approval boundary': `/orders/${orderId}?tab=approvals`, 'Draft dispatch evidence checklist': `/orders/${orderId}?tab=documents` } });
 }
 
 
@@ -333,6 +349,16 @@ export async function POST(request: Request) {
     const route = asText(body.route);
     const pageText = asText(body.pageText);
     if (!question) return NextResponse.json({ answer: 'Ask a catalog, product, buyer, supplier, lead, quote blocker, workflow, route help, or live research question.', confidence: 'low', rows: [] }, { status: 400 });
+    const countIntent = classifyFilteredLeadCount(question, asText(body.term));
+    if (countIntent) {
+      const workspace = hasSupabaseEnv ? await getWorkspaceAccess() : null;
+      if (!workspace?.user || !workspace.organization || workspace.membership?.is_active !== true
+        || workspace.membership.organization_id !== workspace.organization.id || workspace.membership.user_id !== workspace.user.id) {
+        return NextResponse.json({ answer: 'Sign in with an active workspace membership to check that lead count.', confidence: 'low', rows: [] }, { status: 401 });
+      }
+      const count = countIntent.kind === 'first-wins' ? await loadPackagingFirstWinCount(workspace, countIntent.period) : null;
+      return NextResponse.json(guruLeadCountAnswer(countIntent, count), { headers: { 'Cache-Control': 'private, no-store' } });
+    }
     const mode = normalizeSetuGuruOrgSearchMode(asText(body.mode), question);
     if (mode === 'page_help') return NextResponse.json({ ...buildPageHelpAnswer(question, route), confidence: 'high' });
     if (isResearchRoutingMode(mode, question)) { let entityContext: SetuGuruResearchEntityContext | null = null; let hsnCatalogReview: SetuGuruHsnCatalogReview | null = null; if (hasSupabaseEnv) { const workspace = await getWorkspaceAccess().catch(() => null); if (workspace?.user && workspace.organization) { const db = await createClient() as unknown as SupabaseReader; entityContext = await resolveActiveResearchEntityContext(db, workspace.organization.id, route).catch(() => null); if (mode === 'hsn_enrichment') hsnCatalogReview = await resolveHsnCatalogReview(workspace.organization.id, question, pageText, entityContext).catch(() => null); } } return NextResponse.json(buildResearchRoutingAnswer(question, route, pageText, mode, entityContext, hsnCatalogReview)); }

@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState, useTransition, type KeyboardEvent
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { LeadDrawer } from '@/features/leads/components/lead-drawer';
 import { subscribeQuickLeadDrawer } from '@/features/leads/lib/quick-lead-channel';
+import { consumeQuickLeadLaunch, getQuickLeadCaptureContext } from '@/features/leads/lib/quick-lead-capture-context';
 import LeadsFiltersPanel from '@/features/leads/components/LeadsFiltersPanel';
 import { SavedViewsBar, ToolbarActionButton, ToolbarSearchInput, ToolbarStat } from '@/components/ui/workspace-toolbar';
 import { WorkspaceState } from '@/components/ui/workspace-state';
@@ -32,7 +33,7 @@ import { workspaceInsetClass, workspaceTableShellClass } from '@/components/ui/w
 import { buildTodayLayerState } from '@/features/workspace/today';
 import { LeadTableRow, LeadTableHeader, type LeadTableRowProps } from '@/features/leads/ui/lead-table-row';
 import { InlineCoverageResolverRuntime, openInlineCoverageResolver } from '@/components/shell/InlineCoverageResolverRuntime';
-import type { LeadDrawerLead, LeadDrawerSavePayload, LeadsWorkspaceProps } from '@/features/leads/types/workspace';
+import type { LeadDrawerSavePayload, LeadsWorkspaceProps } from '@/features/leads/types/workspace';
 import type {
   TodayFilterKey,
   TodayLayerState,
@@ -97,6 +98,8 @@ import { LeadQueueStat, LeadMobileCard, LeadSpotlightCard } from '@/features/lea
 import { StarkSalesWorkQueueTabs } from '@/features/sales-meetings/StarkSalesWorkQueueTabs';
 import { matchesPlatformSearch } from '@/lib/search/platform-search';
 
+
+const NO_SELECTED_LEAD_IDS: string[] = [];
 
 export function SignalPill({ label, tone, icon: Icon }: { label: string; tone: SignalTone; icon: IconComponent }) {
   const classes =
@@ -212,6 +215,7 @@ export function LeadsWorkspace({
   tradeEvents,
   productCategories,
   products,
+  packagingProductFilter,
   markets,
   profiles,
   countries,
@@ -313,6 +317,7 @@ export function LeadsWorkspace({
   // router.replace triggers a server render where initialQuickCapture becomes null;
   // without this client snapshot the open drawer can lose its event prefill.
   const [quickCapturePrefill, setQuickCapturePrefill] = useState(initialQuickCapture);
+  const quickLeadCapture = getQuickLeadCaptureContext(quickCapturePrefill, drawerState, initialLeadType);
   useEffect(() => {
     if (initialQuickCapture) setQuickCapturePrefill(initialQuickCapture);
   }, [initialQuickCapture]);
@@ -627,6 +632,21 @@ export function LeadsWorkspace({
     return map;
   }, [workspaceLeadProductInterests]);
 
+  const filterProducts = packagingProductFilter?.choices ?? products;
+  const productFilterLinks = useMemo(() => {
+    if (!packagingProductFilter) return leadProductsMap;
+    const mapped = new Map<string, string[]>();
+    for (const row of packagingProductFilter.links) {
+      mapped.set(row.lead_id, [...(mapped.get(row.lead_id) ?? []), row.product_id]);
+    }
+    return mapped;
+  }, [packagingProductFilter, leadProductsMap]);
+  useEffect(() => {
+    if (packagingProductFilter && productIdFilter && !packagingProductFilter.choices.some(choice => choice.id === productIdFilter)) {
+      setProductIdFilter('');
+    }
+  }, [packagingProductFilter, productIdFilter]);
+
   const savedViewsBase: Array<{ id: SavedView; label: string; description: string }> = activeJourney
     ? [
         { id: activeJourney.key === 'buyer' ? 'buyers' : 'suppliers', label: activeJourney.queueLabel, description: `${activeJourney.pluralLabel} only, with dedicated journey copy and defaults.` },
@@ -683,7 +703,7 @@ export function LeadsWorkspace({
       const matchesStage = !stageIdFilter || lead.stage_id === stageIdFilter;
       const matchesCountry = !countryIdFilter || lead.country_id === countryIdFilter;
       const matchesMarket = !marketIdFilter || (leadMarketsMap.get(lead.id)?.includes(marketIdFilter) ?? false);
-      const matchesProduct = !productIdFilter || (leadProductsMap.get(lead.id)?.includes(productIdFilter) ?? false);
+      const matchesProduct = !productIdFilter || (productFilterLinks.get(lead.id)?.includes(productIdFilter) ?? false);
       const matchesTradeEvent = !tradeEventFilter || lead.trade_event_id === tradeEventFilter;
 
       const matchesFilters =
@@ -712,7 +732,7 @@ export function LeadsWorkspace({
       );
       return matchesSavedView && matchesSearch && matchesFilters && matchesToday && matchesAdvanced;
     });
-  }, [currentUserId, leadTypeFilter, ownerId, savedView, search, pipelineIdFilter, stageIdFilter, countryIdFilter, marketIdFilter, productIdFilter, tradeEventFilter, todayFilter, todayLeadIdSet, workspaceLeads, leadMarketsMap, leadProductsMap, stableNowIso, advDealMin, advDealMax, advFollowUpTiming, advSourceType, terminalStageIds]);
+  }, [currentUserId, leadTypeFilter, ownerId, savedView, search, pipelineIdFilter, stageIdFilter, countryIdFilter, marketIdFilter, productIdFilter, tradeEventFilter, todayFilter, todayLeadIdSet, workspaceLeads, leadMarketsMap, productFilterLinks, stableNowIso, advDealMin, advDealMax, advFollowUpTiming, advSourceType, terminalStageIds]);
 
   // SF-18-101: Feed live context to Guru widget
   const overdueCountForGuru = preparedLeads.filter(l => getStableFollowUpVisualState(l.next_follow_up_at, stableNowIso) === 'overdue').length;
@@ -894,42 +914,6 @@ export function LeadsWorkspace({
   }, [drawerState.leadId, workspaceLeads]);
 
 
-  const initialEventLead = useMemo<LeadDrawerLead | undefined>(() => {
-    if (!initialFastField || !initialEventId || drawerState.leadId) return undefined;
-    return {
-      id: '',
-      company_name: '',
-      contact_name: null,
-      job_title: null,
-      email: null,
-      phone: null,
-      whatsapp_number: null,
-      phone_secondary: null,
-      lead_type: initialLeadType === 'supplier' ? 'supplier' : 'buyer',
-      country: null,
-      country_id: null,
-      source_type: initialQuickCapture?.sourceType ?? null,
-      source_label: initialQuickCapture?.sourceLabel ?? null,
-      next_follow_up_at: null,
-      created_at: null,
-      updated_at: null,
-      last_contacted_at: null,
-      stage_id: null,
-      next_step_id: null,
-      owner_user_id: null,
-      trade_event_id: initialEventId,
-      notes: null,
-      website: null,
-      social_handle: null,
-      deal_value: null,
-      deal_currency: null,
-      pipeline_id: null,
-      intro_sent: false,
-      phone_country_code: null,
-      phone_secondary_country_code: null,
-    };
-  }, [drawerState.leadId, initialEventId, initialFastField, initialLeadType, initialQuickCapture?.sourceLabel, initialQuickCapture?.sourceType]);
-
   const spotlightLead = useMemo(() => {
     const preferredId = spotlightLeadId ?? selectedLeadIds[0] ?? sortedLeads[0]?.id ?? null;
     return sortedLeads.find((lead) => lead.id === preferredId) ?? sortedLeads[0];
@@ -979,10 +963,7 @@ export function LeadsWorkspace({
     // Trade-show booth capture is a rapid-entry workflow: after saving one
     // attendee, immediately show a clean form for the next attendee with the
     // same event/source prefilled. Do not divert the user into coverage setup.
-    const continueTradeShowCapture =
-      drawerState.mode === 'quick' &&
-      Boolean(quickCapturePrefill?.tradeEventId || initialEventId);
-    if (continueTradeShowCapture) {
+    if (quickLeadCapture.fastFieldMode) {
       setDrawerState({ open: true, mode: 'quick', leadId: null, initialStepId: 'basics' });
       return;
     }
@@ -1327,8 +1308,13 @@ export function LeadsWorkspace({
     setDrawerState({ open: true, mode: 'full', leadId: null, initialStepId: 'basics' });
   };
   const closeDrawer = () => {
+    setQuickCapturePrefill(null);
     setDrawerState((current) => ({ ...current, open: false }));
     setInlineActionState({});
+    if (quickLeadCapture.fastFieldMode) {
+      const query = consumeQuickLeadLaunch(searchParams.toString());
+      if (query !== null) router.replace(query ? pathname + '?' + query : pathname, { scroll: false });
+    }
   };
 
   // ---------------------------------------------------------------------------
@@ -1386,21 +1372,14 @@ export function LeadsWorkspace({
   }, [canManageLeads]);
 
   useEffect(() => {
-    if ((!quickCapturePrefill && !initialFastField) || !canManageLeads) return;
+    if ((!initialQuickCapture && !initialFastField) || !canManageLeads) return;
+    const query = consumeQuickLeadLaunch(searchParams.toString());
+    if (query === null) return;
     setDrawerState((current) => (current.open ? current : { open: true, mode: 'quick', leadId: null, initialStepId: 'basics' }));
-    const params = new URLSearchParams(searchParams.toString());
-    let changed = false;
-    for (const key of ['quickLead', 'autoQuote', 'productId', 'sourceType', 'sourceLabel', 'eventId']) {
-      if (params.has(key)) {
-        params.delete(key);
-        changed = true;
-      }
-    }
-    if (changed) {
-      const query = params.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
-    }
-  }, [canManageLeads, initialFastField, quickCapturePrefill, pathname, router, searchParams]);
+    // Do not refresh the route during multi-contact capture; a server rerender
+    // can replace catalog props and reset the form while the operator is typing.
+    if (!initialFastField) router.replace(query ? pathname + '?' + query : pathname, { scroll: false });
+  }, [canManageLeads, initialFastField, initialQuickCapture, pathname, router, searchParams]);
 
   const handleTradeEventFilterChange = (eventId: string) => {
     setTradeEventFilter(eventId);
@@ -1481,7 +1460,7 @@ export function LeadsWorkspace({
     stageIdFilter ? { key: 'stage', label: `Stage: ${stageMap.get(stageIdFilter) ?? 'Selected stage'}`, clear: () => setStageIdFilter('') } : null,
     countryIdFilter ? { key: 'country', label: `Country: ${countries.find((country) => country.id === countryIdFilter)?.name ?? 'Selected country'}`, clear: () => setCountryIdFilter('') } : null,
     marketIdFilter ? { key: 'market', label: `Market: ${markets.find((market) => market.id === marketIdFilter)?.name ?? 'Selected market'}`, clear: () => setMarketIdFilter('') } : null,
-    productIdFilter ? { key: 'product', label: `Product: ${products.find((product) => product.id === productIdFilter)?.name ?? 'Selected product'}`, clear: () => setProductIdFilter('') } : null,
+    productIdFilter ? { key: 'product', label: `Product: ${filterProducts.find((product) => product.id === productIdFilter)?.name ?? 'Selected product'}`, clear: () => setProductIdFilter('') } : null,
     tradeEventFilter ? { key: 'event', label: `Source event: ${tradeEventMap.get(tradeEventFilter) ?? 'Selected event'}`, clear: () => handleTradeEventFilterChange('') } : null,
   ].filter(Boolean) as Array<{ key: string; label: string; clear: () => void }>;
 
@@ -1553,7 +1532,7 @@ export function LeadsWorkspace({
             <select value={productIdFilter} onChange={(e) => setProductIdFilter(e.target.value)}
               className="border-none bg-transparent outline-none text-xs font-bold text-slate-800 appearance-none cursor-pointer leading-snug">
               <option value="">All products ▾</option>
-              {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {filterProducts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
         </label>
@@ -2061,7 +2040,7 @@ export function LeadsWorkspace({
 
       {/* Lead drawer for new lead creation */}
       <LeadDrawer
-        key={`${initialLeadType || 'all'}-${drawerState.mode}-${drawerState.leadId ?? 'new'}-${initialEventId ?? 'no-event'}-${initialQuickCapture?.sourceLabel ?? 'no-label'}`}
+        key={quickLeadCapture.drawerKey}
         open={drawerState.open}
         onClose={closeDrawer}
         onSaved={handleLeadSaved}
@@ -2073,7 +2052,7 @@ export function LeadsWorkspace({
           navigateToLeadCommandCenter(router, `/leads/${leadId}/quote`);
         }}
         mode={drawerState.mode}
-        lead={drawerState.leadId ? selectedLead : initialEventLead}
+        lead={drawerState.leadId ? selectedLead : undefined}
         title={drawerState.leadId ? 'Edit Lead' : drawerState.mode === 'quick' ? 'Quick Add Lead' : 'Full Add Lead'}
         currentUserId={currentUserId}
         stages={stages}
@@ -2097,13 +2076,13 @@ export function LeadsWorkspace({
         documents={documents.filter((document) => document.related_id === (drawerState.leadId ? selectedLead?.id : undefined) || (document.linked_quote_id ? quotes.some((quote) => quote.lead_id === (drawerState.leadId ? selectedLead?.id : undefined) && quote.id === document.linked_quote_id) : false) || (document.related_entity === 'quote' && document.related_id ? quotes.some((quote) => quote.lead_id === (drawerState.leadId ? selectedLead?.id : undefined) && quote.id === document.related_id) : false))}
         complianceItems={complianceItems.filter((item) => item.lead_id === (drawerState.leadId ? selectedLead?.id : undefined))}
         complianceDefinitions={complianceDefinitions}
-        selectedMarketIds={drawerState.leadId && selectedLead ? leadMarketsMap.get(selectedLead.id) ?? [] : []}
-        selectedProductIds={drawerState.leadId && selectedLead ? leadProductsMap.get(selectedLead.id) ?? [] : []}
+        selectedMarketIds={drawerState.leadId && selectedLead ? leadMarketsMap.get(selectedLead.id) ?? NO_SELECTED_LEAD_IDS : NO_SELECTED_LEAD_IDS}
+        selectedProductIds={drawerState.leadId && selectedLead ? leadProductsMap.get(selectedLead.id) ?? NO_SELECTED_LEAD_IDS : NO_SELECTED_LEAD_IDS}
         canNavigatePrev={false}
         canNavigateNext={false}
         navigationMeta={drawerState.leadId ? 'Editing selected lead in the inline Leads workspace.' : 'Create a new lead from the inline Leads workspace.'}
-        prefill={drawerState.open && !drawerState.leadId ? quickCapturePrefill : null}
-        fastFieldMode={Boolean(initialFastField && initialEventId && !drawerState.leadId)}
+        prefill={drawerState.open ? quickLeadCapture.prefill : null}
+        fastFieldMode={quickLeadCapture.fastFieldMode}
         guidedTrialCoach={guidedTrialCoach}
       />
     </div>
@@ -2237,7 +2216,7 @@ export function InlineQuoteBuilder({
     source: 'quote' | 'rfq' | 'coverage';
     priceStatus: 'priced' | 'missing';
     note?: string | null;
-    pricingBasis?: string | null;
+    pricingUnit?: ReturnType<typeof variantPricingUnit>;
     uomLabel?: string | null;
     moqLabel?: string | null;
     packSummary?: string | null;
@@ -2289,7 +2268,7 @@ export function InlineQuoteBuilder({
           quoteAdjustmentReason: item.override_reason ?? null,
           approvalRequired: item.is_price_overridden && !latestQuote?.approved_at ? Math.abs(quoteAdjustmentDeltaPercent(item.catalog_price_amount, item.unit_price)) > 15 : false,
           adjustmentDeltaPercent: quoteAdjustmentDeltaPercent(item.catalog_price_amount, item.unit_price),
-          pricingBasis: variantPricingUnit(lineVariant),
+          pricingUnit: variantPricingUnit(lineVariant),
           uomLabel: variantPricingUnit(lineVariant),
           moqLabel: variantPricingUnit(lineVariant) === 'kg' ? `${lineVariant?.moq_kg ?? 1} kg MOQ` : variantPricingUnit(lineVariant) === 'case' ? `${lineVariant?.moq_cases ?? 1} cases MOQ` : '1 unit MOQ',
           packSummary: variantPackSummary(lineVariant),
@@ -2348,7 +2327,7 @@ export function InlineQuoteBuilder({
         quoteAdjustmentReason: null,
         approvalRequired: false,
         adjustmentDeltaPercent: 0,
-        pricingBasis: variantPricingUnit(selectedVariant),
+        pricingUnit: variantPricingUnit(selectedVariant),
         uomLabel: variantPricingUnit(selectedVariant),
         moqLabel: variantPricingUnit(selectedVariant) === 'kg' ? `${selectedVariant?.moq_kg ?? 1} kg MOQ` : variantPricingUnit(selectedVariant) === 'case' ? `${selectedVariant?.moq_cases ?? 1} cases MOQ` : '1 unit MOQ',
         packSummary: variantPackSummary(selectedVariant),
@@ -2598,7 +2577,7 @@ export function InlineQuoteBuilder({
                       return (
                         <tr key={item.id} className="border-t border-line hover:bg-surface-2">
                           <td className="px-[10px] py-[10px]"><div className="font-bold text-content-primary">{item.productLabel}</div><div className="mt-1 text-[10px] text-content-muted">{item.variantLabel ? `${item.variantLabel} · ` : ''}{item.source === 'coverage' ? 'coverage/catalog fallback' : item.source === 'rfq' ? 'RFQ line' : 'quote draft line'}</div>{item.note ? <div className="mt-1 text-[10px] text-content-faint">{item.note}</div> : null}</td>
-                          <td className="px-[10px] py-[10px] text-[10px] text-content-secondary"><div className="font-extrabold uppercase tracking-[.08em] text-content-primary">{item.pricingBasis ?? 'case'}</div><div>{item.packSummary ?? 'Pack not set'}</div><div>{item.moqLabel ?? 'MOQ not set'}</div></td>
+                          <td className="px-[10px] py-[10px] text-[10px] text-content-secondary"><div className="font-extrabold uppercase tracking-[.08em] text-content-primary">{item.pricingUnit ?? 'case'}</div><div>{item.packSummary ?? 'Pack not set'}</div><div>{item.moqLabel ?? 'MOQ not set'}</div></td>
                           <td className="px-[10px] py-[10px]"><input title="Quantity updates this quote preview total immediately. Save via the governed quote workflow when ready." className="w-[68px] rounded-md border border-line-strong bg-white p-[5px] text-center text-[12px] font-semibold text-content-primary outline-none" value={qty} onChange={(event) => updateEditableLine(item.id, 'quantity', event.target.value)} /></td>
                           <td className="px-[10px] py-[10px]">
                             <div className="text-[10px] font-semibold text-content-secondary">Default: {item.currency} {formatPreviewAmount(item.catalogPriceAmount ?? price ?? 0)}</div>

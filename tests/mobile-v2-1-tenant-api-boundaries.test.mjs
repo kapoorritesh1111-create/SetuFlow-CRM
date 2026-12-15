@@ -33,6 +33,7 @@ test('module grants API never expands missing tenant grants for ordinary users',
   const api = source('src/app/api/modules/grants/route.ts');
   assert.match(api, /error: 'workspace_unavailable'/);
   assert.match(api, /error: 'module_grants_unavailable'/);
-  assert.match(api, /platformSupport \? MODULE_KEYS\.map/);
-  assert.match(api, /canAccessAdmin: workspace\.canAccessAdmin \|\| platformSupport/);
+  const snapshot = source('src/lib/modules/workspace-module-snapshot.server.ts');
+  assert.match(snapshot, /platformSupport \? MODULE_KEYS\.map/);
+  assert.match(snapshot, /canAccessAdmin: workspace\.canAccessAdmin \|\| platformSupport/);
 });

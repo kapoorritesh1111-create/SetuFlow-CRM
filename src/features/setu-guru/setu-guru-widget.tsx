@@ -1,5 +1,9 @@
 'use client';
 
+import { readGuruRecordFaqIntent } from '@/lib/setu-guru/guru-record-faq-intent';
+import type { GuruRecordAnswerLink } from '@/lib/setu-guru/record-answer-link';
+import { guruNavigationFaq } from '@/lib/setu-guru/navigation-faq';
+
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import RightDrawer from '@/components/RightDrawer';
@@ -7,9 +11,15 @@ import { FaIcon } from '@/components/ui/fa-icon';
 import { cn } from '@/lib/utils';
 import { collectSetuGuruPageContext } from '@/lib/setu-guru/page-context';
 import { useTrialTour } from '@/features/trial/tour-provider';
-import { getBestSetuGuruHelpTopic, getRouteHelpSummary, getSetuGuruActionHref, getSetuGuruRouteTopics, type SetuGuruHelpTopic } from '@/lib/setu-guru/help-registry';
+import { getBestSetuGuruHelpTopic, getRouteHelpSummary, getSetuGuruActionHref, getSetuGuruRouteTopics, SETU_GURU_DISPATCH_CHECKLIST, type SetuGuruHelpTopic } from '@/lib/setu-guru/help-registry';
 import { isSetuGuruComplianceQuestion, isSetuGuruOrgSearchQuestion, isSetuGuruPricingDefaultQuestion } from '@/lib/setu-guru/guru-response-policy';
 import { SetuGuruFab } from '@/features/setu-guru/setu-guru-fab';
+import { askGuruKnowledge, getGuruExpertMention, isStarkPilotGuidance, CRM_RECORD_UNAVAILABLE, STARK_COMMERCIAL_UNAVAILABLE, shouldUseGuruLearning, useGuruLearningCapabilities, waitingForGuruAccess, type GuruKnowledgeCitation } from './guru-learning-client';
+import { isStarkCommercialQuestion, resolveStarkFaqTurn } from '@/lib/setu-guru/stark-commercial-intent';
+import { GuruLearningTools } from './guru-learning-tools';
+import { GuruAnswerLinks } from './guru-answer-links';
+import { guruAnswerActionClass, guruComposerFieldClass, guruSendButtonClass } from './guru-interaction-styles';
+import { formatGuruAnswerText, inferGuruAnswerActions, type GuruAnswerActionId } from '@/lib/setu-guru/answer-actions';
 
 type HsnCatalogReview = {
   productId?: string;
@@ -33,6 +43,9 @@ type ChatMessage = {
   rows?: Array<Record<string, unknown>>;
   hsnCatalogReview?: HsnCatalogReview | null;
   sourceQuestion?: string;
+  knowledgeCitation?: GuruKnowledgeCitation;
+  answerLinks?: GuruAnswerActionId[];
+  recordLinks?: GuruRecordAnswerLink[];
   tone?: 'normal' | 'loading' | 'error' | 'success';
   /** S24-TRIAL-205: registry-validated guided-tour step suggested by the trial coach. */
   trialAction?: TrialShowStepAction | null;
@@ -90,12 +103,12 @@ function packagingPricingMessage(question: string): ChatMessage {
   };
 }
 
-function topicMessage(topic: SetuGuruHelpTopic, routeTitle: string): ChatMessage {
+function topicMessage(topic: SetuGuruHelpTopic, _routeTitle: string): ChatMessage {
   const approval = topic.approvalRules.length ? [`Human approval boundary: ${topic.approvalRules.join(' ')}`] : [];
   return {
     id: `${topic.id}-${Date.now()}`,
     role: 'assistant',
-    content: [`Here’s the best guidance for ${topic.title.toLowerCase()} on ${routeTitle}.`, topic.summary, ...topic.answer, ...approval].join('\n\n'),
+    content: [topic.summary, ...topic.answer, ...approval].join('\n\n'),
     actions: topic.actions,
   };
 }
@@ -181,10 +194,11 @@ function SourceCard({ row, index }: { row: Record<string, unknown>; index: numbe
 
 function ResultRows({ rows }: { rows: Array<Record<string, unknown>> }) {
   if (!rows.length) return null;
+  const sources = rows.filter(isSourceRow);
+  const records = rows.filter(row => !isSourceRow(row));
   return (
     <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
-      {rows.slice(0, 6).map((row, index) => {
-        if (isSourceRow(row)) return <SourceCard key={String(row.id ?? index)} row={row} index={index} />;
+      {records.slice(0, 6).map((row, index) => {
         return (
           <div key={String(row.id ?? index)} className="rounded-2xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
             <div className="mb-1 flex flex-wrap items-center gap-1.5">{provenanceBadge(row.type)}{confidenceBadge(row.confidence)}{riskBadge(row.riskLevel ?? row.risk_level)}</div>
@@ -198,12 +212,20 @@ function ResultRows({ rows }: { rows: Array<Record<string, unknown>> }) {
           </div>
         );
       })}
+      {sources.length > 0 && <details className="text-xs">
+        <summary className="cursor-pointer font-medium">Research sources</summary>
+        <div className="mt-2 space-y-2">{sources.slice(0, 6).map((row, index) => <SourceCard key={String(row.id ?? index)} row={row} index={index} />)}</div>
+      </details>}
     </div>
   );
 }
 
 export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLabel }: { pathname: string; routeTitle: string; organizationName?: string | null; roleLabel: string }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const pilot = useGuruLearningCapabilities(drawerOpen, organizationName ?? '');
+  const [requestedAsk, setRequestedAsk] = useState<{ version: number; question: string } | null>(null);
+  const pilotAnswerRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => pilotAnswerRequest.current?.abort(), [pathname, organizationName]);
   const router = useRouter();
   const trialTour = useTrialTour();
 
@@ -220,6 +242,7 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
   }, [pathname, router, trialTour]);
 
   const [inputValue, setInputValue] = useState('');
+  const waitingForPilot = waitingForGuruAccess(pilot.checkingAccess, inputValue);
   const [feedbackSaved, setFeedbackSaved] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isThinking, setIsThinking] = useState(false);
@@ -244,8 +267,9 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
     const content = isPackagingPricingRoute(pathname)
       ? 'Hi, I’m Setu Guru. I can explain how this Packaging Pricing Template calculates material, print, add-ons, MOQ tiers, setup, rush, Flexo cylinder charges, and the final price per pouch / piece.'
       : `Hi, I’m Setu Guru. I can help with ${routeHelp.routeTitle || routeTitle}: ${routeHelp.summary} Ask me about blockers, missing data, pricing defaults, HS codes, compliance, or what to do next.`;
+    setRequestedAsk(null);
     setMessages([{ id: `welcome-${pathname}`, role: 'assistant', content }]);
-  }, [pathname, routeHelp.routeTitle, routeHelp.summary, routeTitle]);
+  }, [pathname, organizationName, routeHelp.routeTitle, routeHelp.summary, routeTitle]);
   useEffect(() => { const target = scrollRef.current; if (!target) return; requestAnimationFrame(() => target.scrollTo({ top: target.scrollHeight, behavior: 'smooth' })); }, [messages, isThinking, drawerOpen]);
 
   function appendAssistant(content: string, tone: ChatMessage['tone'] = 'normal', extra?: Partial<ChatMessage>) {
@@ -256,7 +280,7 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
     const loadingId = `loading-${Date.now()}`;
     const ctx = collectSetuGuruPageContext();
     setIsThinking(true);
-    setMessages((current) => [...current, { id: loadingId, role: 'assistant', content: requestedMode === 'page_help' ? 'Checking this page help registry…' : 'Searching this live workspace and the visible page context…', tone: 'loading' }]);
+    setMessages((current) => [...current, { id: loadingId, role: 'assistant', content: 'Looking that up…', tone: 'loading' }]);
     try {
       const mode = requestedMode ?? (isSetuGuruComplianceQuestion(question) ? 'quote_compliance' : undefined);
       const response = await fetch('/api/setu-guru/org-search', {
@@ -269,10 +293,11 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
       setMessages((current) => current.filter((message) => message.id !== loadingId).concat({
         id: `org-${Date.now()}`,
         role: 'assistant',
-        content: typeof data.answer === 'string' ? data.answer : 'I searched your organization data, but did not find a matching answer.',
+        content: typeof data.answer === 'string' ? formatGuruAnswerText(data.answer) : 'I couldn’t find a match.',
         actions: Array.isArray(data.actions) ? data.actions.filter((action): action is string => typeof action === 'string') : typeof data.nextAction === 'string' ? [data.nextAction] : undefined,
         actionHref: typeof data.actionHref === 'string' ? data.actionHref : null,
         actionHrefs: data.actionHrefs && typeof data.actionHrefs === 'object' ? data.actionHrefs as Record<string, string | null> : undefined,
+        answerLinks: typeof data.answer === 'string' && !data.actionHref && !data.actionHrefs && !data.actions && !data.nextAction ? inferGuruAnswerActions(data.answer) : undefined,
         rows: Array.isArray(data.rows) ? data.rows.filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object' && !Array.isArray(row))) : [],
         hsnCatalogReview: data.hsnCatalogReview && typeof data.hsnCatalogReview === 'object' ? data.hsnCatalogReview as HsnCatalogReview : null,
         trialAction: data.trialAction && typeof data.trialAction === 'object' && (data.trialAction as Record<string, unknown>).type === 'show_step' && typeof (data.trialAction as Record<string, unknown>).stepId === 'string' ? (data.trialAction as TrialShowStepAction) : null,
@@ -336,12 +361,7 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
     setMessages((current) => [...current, { id: `user-${topic.id}-${Date.now()}`, role: 'user', content: topic.title }, answer]);
   }
 
-  function handleAsk(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const question = inputValue.trim();
-    if (!question || isThinking) return;
-    setInputValue('');
-    setMessages((current) => [...current, { id: `user-${Date.now()}`, role: 'user', content: question }]);
+  function runExistingAnswer(question: string) {
     if (isPackagingPricingRoute(pathname) && isPackagingPricingQuestion(question)) {
       setMessages((current) => [...current, packagingPricingMessage(question)]);
       requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
@@ -354,17 +374,69 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
     requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   }
 
+  async function handleAsk(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const question = inputValue.trim();
+    if (!question || isThinking || waitingForPilot) return;
+    setInputValue('');
+    const mention = pilot.expertAvailable ? getGuruExpertMention(question) : null;
+    if (mention !== null) {
+      setRequestedAsk({ version: Date.now(), question: mention });
+      return;
+    }
+    const faqQuestion = resolveStarkFaqTurn(question, [...messages].reverse().find(m => m.role === 'user')?.content);
+    setMessages((current) => [...current, { id: `user-${Date.now()}`, role: 'user', content: question }]);
+    const navigation = guruNavigationFaq(question);
+    if (navigation) {
+      appendAssistant(navigation.answer, 'normal', { answerLinks: navigation.actions, sourceQuestion: question });
+      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+      return;
+    }
+    const recordIntent = readGuruRecordFaqIntent(question);
+    const usesPilotAnswer = pilot.enabled && shouldUseGuruLearning(faqQuestion) &&
+      (isStarkPilotGuidance(faqQuestion) || (!isPageHelpQuestion(question) && !(isPackagingPricingRoute(pathname) && isPackagingPricingQuestion(question))));
+    if (recordIntent || usesPilotAnswer) {
+      const controller = new AbortController();
+      pilotAnswerRequest.current?.abort();
+      pilotAnswerRequest.current = controller;
+      setIsThinking(true);
+      const loadingId = `stark-knowledge-${Date.now()}`;
+      appendAssistant('Looking that up…', 'loading', { id: loadingId });
+      const learned = await askGuruKnowledge(faqQuestion, pathname, controller.signal);
+      setMessages((current) => current.filter((message) => message.id !== loadingId));
+      setIsThinking(false);
+      if (controller.signal.aborted) return;
+      if (learned) {
+        appendAssistant(learned.answer, 'normal', { knowledgeCitation: learned.citation, answerLinks: learned.actions, recordLinks: learned.recordLinks, sourceQuestion: question });
+        requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+        return;
+      }
+    }
+    if (recordIntent) {
+      appendAssistant(CRM_RECORD_UNAVAILABLE, 'normal');
+      return;
+    }
+    if (pilot.enabled && isStarkCommercialQuestion(faqQuestion)) {
+      appendAssistant(STARK_COMMERCIAL_UNAVAILABLE, 'normal', { answerLinks: ['quickQuote'], sourceQuestion: question });
+      return;
+    }
+    runExistingAnswer(question);
+  }
+
   function handleAction(message: ChatMessage, action: string) {
     const key = actionKey(action);
     if (key.includes('check the live preview')) { appendAssistant('Use “Test your price” on the right. Enter the same dimensions, material, colors and quantity as a known manual quote, then tick each priced finish/add-on. The preview uses the same engine as Quote Builder.'); return; }
     if (key.includes('review template blockers')) { appendAssistant('Use Template check above the preview. Fix the listed items before activation: material rates, quantity tiers, setup/pre-press handling, rush pricing and standard lead time as applicable.'); return; }
     if (key.includes('approve catalog hsn update')) { void applyHsnUpdate(message); return; }
+    if (key.includes('dispatch evidence checklist')) {
+      appendAssistant(SETU_GURU_DISPATCH_CHECKLIST, 'normal', { actions: ['Check order blockers', 'Review order approval boundary'] });
+      return;
+    }
     if (key.includes('ask ai') || key.includes('evidence checklist')) { setInputValue('what evidence or documents are needed to fix this compliance blocker?'); appendAssistant('I queued an evidence-checklist question. Send it when ready; I will draft guidance only and will not clear or waive compliance.', 'success'); requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true })); return; }
-    if (key.includes('dispatch evidence checklist')) { setInputValue('Draft a dispatch evidence checklist for this order. Separate commercial, document, compliance, and dispatch blockers. Do not advance order state.'); appendAssistant('I queued a dispatch evidence checklist. This is guidance only; humans approve release, dispatch sends, waivers, and order state changes.', 'success'); requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true })); return; }
-    if (key.includes('order approval boundary')) { appendAssistant('Order approval boundary: Setu Guru can explain blockers, draft evidence checklists, and route to Orders, Compliance, or Documents. It must not advance order state, approve release, waive compliance, send dispatch documents, delete evidence, or change accepted terms without explicit human approval.', 'normal', { actions: ['Open Orders', 'Draft dispatch evidence checklist'] }); return; }
-    if (key.includes('check order blockers')) { void runOrgSearch('Check this order for commercial, document, compliance, and dispatch blockers. Do not advance order state.'); return; }
+    if (key.includes('order approval boundary')) { appendAssistant('Order approval boundary: Setu Guru can explain blockers, draft evidence checklists, and route to Orders, Compliance, or Documents. It must not advance order state, approve release, waive compliance, send dispatch documents, delete evidence, or change accepted terms. An authorized person takes those actions in the order workspace.', 'normal', { actions: ['Open Orders', 'Draft dispatch evidence checklist'] }); return; }
+    if (key.includes('check order blockers')) { void runOrgSearch('Check this order for commercial, document, compliance, and dispatch blockers. Do not advance order state.', 'workflow_status'); return; }
     if (key.includes('ask live research') || key.includes('research follow up')) { setInputValue('Research this with sources and check the catalog before any write-back.'); appendAssistant('I queued a source-backed research follow-up. Send it when ready; no CRM value will be saved without approval.', 'success'); requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true })); return; }
-    if (key.includes('review sources')) { appendAssistant('Review the source cards above first. I can use them for draft guidance, but a human must approve any HSN, duty, margin, compliance, or catalog write-back.', 'normal', { actions: ['Ask live research follow-up'] }); return; }
+    if (key.includes('review sources')) { appendAssistant('Open Research sources above if you need to verify the evidence. An authorized person must approve any HSN, duty, margin, compliance, or catalog change.', 'normal', { actions: ['Ask live research follow-up'] }); return; }
     if (key.includes('check blocker')) { void runOrgSearch('Check this page for live blockers and tell me what needs human approval.'); return; }
     const href = actionHrefFor(message, action);
     if (href) { window.location.assign(href); return; }
@@ -374,6 +446,14 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
   }
 
   function saveFeedback(label: 'helpful' | 'missing') {
+    const last = messages[messages.length - 1];
+    if (last?.knowledgeCitation) {
+      // Never send tenant-only lessons through the legacy cross-workspace localStorage bridge.
+      appendAssistant(label === 'missing'
+        ? 'Use Ask @Akshay to report a correction privately. Only an authorized teacher can change the approved answer.'
+        : 'Thanks for letting me know.');
+      return;
+    }
     const feedback = { label, lastMessage: messages[messages.length - 1]?.content ?? '', pathname, routeTitle, helpFile: routeHelp.helpFile, createdAt: new Date().toISOString() };
     const existingRaw = localStorage.getItem('setu-guru-feedback-log');
     const existing = existingRaw ? (JSON.parse(existingRaw) as unknown[]) : [];
@@ -392,8 +472,8 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
     <>
       {launcher}
       <RightDrawer open={drawerOpen} onClose={closeDrawer} title={undefined} widthClassName="sm:max-w-[430px]" bodyClassName="!p-0" hideHeader>
-        <div className="flex h-full min-h-0 flex-col overflow-hidden bg-brand-50">
-          <header className="shrink-0 border-b border-slate-200 bg-white px-5 py-4">
+        <div className="flex h-full min-h-0 flex-col overflow-hidden bg-surface-app">
+          <header className="shrink-0 border-b border-line bg-surface-1 px-5 py-4">
             <div className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-3">
                 <div className="relative grid h-12 w-12 shrink-0 place-items-center rounded-full bg-slate-950 p-1">
@@ -401,39 +481,50 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
                   {guruOnline && <span className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-white bg-emerald-400" />}
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2"><h2 className="truncate text-[17px] font-semibold text-slate-950">Setu Guru</h2>{guruOnline ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">Online</span> : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">Ready</span>}</div>
+                  <div className="flex items-center gap-2"><h2 className="truncate text-[17px] font-semibold text-content-primary">Setu Guru</h2>{guruOnline ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">Online</span> : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">Ready</span>}</div>
                   <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-slate-500"><span className="rounded-full bg-slate-100 px-2 py-1 font-medium">{routeHelp.routeTitle || routeTitle}</span><span className="rounded-full bg-slate-100 px-2 py-1 font-medium">{roleLabel}</span><span className="rounded-full bg-slate-100 px-2 py-1 font-medium">{organizationName ?? 'Setu Flow'}</span></div>
                 </div>
               </div>
-              <button type="button" onClick={closeDrawer} className="rounded-full border border-slate-200 px-3 py-2 text-xs font-medium text-slate-500 transition hover:bg-slate-50">Hide</button>
+              <button type="button" onClick={closeDrawer} className="rounded-full border border-line px-3 py-2 text-xs font-medium text-content-secondary transition hover:bg-surface-2">Hide</button>
             </div>
           </header>
           <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-            <div className="rounded-panel border border-sky-100 bg-white p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
-              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-sky-700">Quick starts</p>
-              <p className="mt-1 text-xs leading-5 text-slate-500">{routeHelp.summary}</p>
-              <div className="mt-3 grid grid-cols-2 gap-2">{quickPrompts.map((topic) => <button key={topic.id} type="button" onClick={() => askTopic(topic)} className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3 text-left text-xs font-medium text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-900">{topic.title}</button>)}</div>
+            <div className="rounded-panel border border-line bg-surface-1 p-4 shadow-card">
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-content-secondary">Quick starts</p>
+              <p className="mt-1 text-xs leading-5 text-content-secondary">{routeHelp.summary}</p>
+              <div className="mt-3 grid grid-cols-2 gap-2">{quickPrompts.map((topic) => <button key={topic.id} type="button" onClick={() => askTopic(topic)} className="rounded-ctl border border-line bg-surface-2 px-3 py-3 text-left text-xs font-medium text-content-primary transition hover:bg-surface-3">{topic.title}</button>)}</div>
             </div>
+            {drawerOpen && <GuruLearningTools
+              key={organizationName ?? ''}
+              capabilities={pilot}
+              route={pathname}
+              lastQuestion={[...messages].reverse().find((message) => message.role === 'user')?.content}
+              lastReviewedAnswer={messages.slice(messages.map((message) => message.role).lastIndexOf('user') + 1)
+                .find((message) => message.knowledgeCitation && !('source' in message.knowledgeCitation))?.content}
+              requestedAsk={requestedAsk}
+            />}
             <div className="mt-4 space-y-3 pb-2">
               {messages.map((message) => (
                 <div key={message.id} className={cn('flex', message.role === 'user' ? 'justify-end' : 'justify-start')}>
                   <div className={cn('max-w-[88%]', message.role === 'assistant' ? 'pr-8' : 'pl-8')}>
-                    {message.role === 'assistant' ? <div className="mb-1 flex items-center gap-2 pl-1"><div className="grid h-6 w-6 place-items-center rounded-full bg-slate-950 p-[2px]"><img src="/setu-guru/guru-avatar-128.png" alt="Setu Guru" className="h-full w-full rounded-full object-contain" /></div><span className="text-[11px] font-semibold text-slate-500">Setu Guru</span></div> : null}
-                    <div className={cn('rounded-panel px-4 py-3 text-sm leading-6 shadow-[0_8px_24px_rgba(15,23,42,0.04)]', message.role === 'user' ? 'rounded-br-md bg-sky-600 text-white' : message.tone === 'error' ? 'rounded-bl-md border border-rose-200 bg-rose-50 text-rose-900' : message.tone === 'success' ? 'rounded-bl-md border border-emerald-200 bg-emerald-50 text-emerald-900' : 'rounded-bl-md border border-slate-200 bg-white text-slate-700')}>
+                    {message.role === 'assistant' ? <div className="mb-1 flex items-center gap-2 pl-1"><div className="grid h-6 w-6 place-items-center rounded-full bg-slate-950 p-[2px]"><img src="/setu-guru/guru-avatar-128.png" alt="Setu Guru" className="h-full w-full rounded-full object-contain" /></div><span className="text-[11px] font-semibold text-content-secondary">Setu Guru</span></div> : null}
+                    <div className={cn('rounded-panel px-4 py-3 text-sm leading-6 shadow-[0_8px_24px_rgba(15,23,42,0.04)]', message.role === 'user' ? 'rounded-br-md bg-brand-700 text-white' : message.tone === 'error' ? 'rounded-bl-md border border-danger-border bg-danger-bg text-danger-fg' : message.tone === 'success' ? 'rounded-bl-md border border-success-border bg-success-bg text-success-fg' : 'rounded-bl-md border border-line bg-surface-1 text-content-primary')}>
                       {message.content.split('\n\n').map((paragraph) => <p key={paragraph} className="mb-2 last:mb-0">{paragraph}</p>)}
+                      <GuruAnswerLinks actions={message.answerLinks} recordLinks={message.recordLinks} />
                       <ResultRows rows={message.rows ?? []} />
                       {message.trialAction && trialTour ? <div className="mt-3 border-t border-slate-100 pt-3"><button type="button" onClick={() => handleShowStep(message.trialAction!)} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-700"><FaIcon icon="hand-o-right" fixedWidth />Show me: {message.trialAction.title}</button></div> : null}
-                      {message.actions?.length ? <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">{message.actions.map((action) => <button key={action} type="button" onClick={() => handleAction(message, action)} className="rounded-full bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-sky-700">{action}</button>)}</div> : null}
+                      {message.actions?.length ? <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">{message.actions.map((action) => <button key={action} type="button" onClick={() => handleAction(message, action)} className={guruAnswerActionClass}>{action}</button>)}</div> : null}
                     </div>
                   </div>
                 </div>
               ))}
             </div>
           </div>
-          <footer className="shrink-0 border-t border-slate-200 bg-white px-4 pb-4 pt-3">
-            <div className="mb-3 flex items-center justify-between gap-2"><div className="flex gap-2"><button type="button" onClick={() => saveFeedback('helpful')} className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">Helpful</button><button type="button" onClick={() => saveFeedback('missing')} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">Missing detail</button></div><span className="text-[11px] text-slate-400">{feedbackSaved ? 'Saved' : 'Live org search ready'}</span></div>
-            <form onSubmit={handleAsk} className="flex items-end gap-2 rounded-panel border border-slate-200 bg-brand-50 p-2 focus-within:border-sky-300 focus-within:ring-4 focus-within:ring-sky-100"><textarea ref={inputRef} value={inputValue} onChange={(event) => setInputValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={1} placeholder={isPackagingPricingRoute(pathname) ? 'Ask how material, add-ons, MOQ or the pouch price is calculated…' : 'Ask about this page, products, pricing defaults, buyers, HSN codes…'} className="max-h-28 min-h-11 flex-1 resize-none bg-transparent px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400" /><button type="submit" disabled={isThinking} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-600 text-white shadow-[0_10px_24px_rgba(2,132,199,0.24)] transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60" aria-label="Send message"><FaIcon icon={isThinking ? 'circle-o-notch' : 'send'} className={isThinking ? 'animate-spin' : undefined} /></button></form>
-            <p className="mt-2 px-1 text-center text-[11px] text-slate-400">Setu Guru checks page context, the help registry, and live organization data. Humans approve prices, compliance, sends, and write-backs.</p>
+          <footer className="shrink-0 border-t border-line bg-surface-1 px-4 pb-4 pt-3">
+            <div className="mb-3 flex items-center justify-between gap-2"><div className="flex gap-2"><button type="button" onClick={() => saveFeedback('helpful')} className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">Helpful</button><button type="button" onClick={() => saveFeedback('missing')} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">Missing detail</button></div><span className="text-[11px] text-content-secondary">{feedbackSaved ? 'Saved' : 'Live org search ready'}</span></div>
+            <form onSubmit={handleAsk} className="flex items-end gap-2 rounded-panel border border-line bg-surface-1 p-2"><textarea aria-label="Ask Setu Guru" ref={inputRef} value={inputValue} onChange={(event) => setInputValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={1} placeholder={isPackagingPricingRoute(pathname) ? 'Ask how material, add-ons, MOQ or the pouch price is calculated…' : 'Ask about this page, products, pricing defaults, buyers, HSN codes…'} className={`max-h-28 resize-none ${guruComposerFieldClass}`} /><button type="submit" disabled={isThinking || waitingForPilot} className={guruSendButtonClass} aria-label="Send message"><FaIcon icon={isThinking ? 'circle-o-notch' : 'send'} className={isThinking ? 'animate-spin' : undefined} /></button></form>
+            {waitingForPilot && <p role="status" className="mt-2 text-xs text-content-muted">Checking access to workspace guidance…</p>}
+            <p className="mt-2 px-1 text-center text-[11px] text-content-secondary">Setu Guru checks page context, the help registry, and live organization data. Humans approve prices, compliance, sends, and write-backs.</p>
           </footer>
         </div>
       </RightDrawer>

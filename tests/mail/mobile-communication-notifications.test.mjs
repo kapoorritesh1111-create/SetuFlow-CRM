@@ -51,33 +51,73 @@ test('worker activation has a bounded wait and cleans up its state listener', as
 });
 
 function senderHarness(fail = false) {
-  const sends = [], pruned = [];
+  const sends = [], pruned = [], messages = new Map();
   const rows = [
     { id: 'crm-a', user_id: 'user-a', organization_id: 'org-a', app_scope: 'crm', endpoint: 'crm-a' },
     { id: 'mail-a', user_id: 'user-a', organization_id: 'org-a', app_scope: 'setu-mail', endpoint: 'mail-a' },
     { id: 'mail-b', user_id: 'user-a', organization_id: 'org-b', app_scope: 'setu-mail', endpoint: 'mail-b' },
     { id: 'other', user_id: 'user-b', organization_id: 'org-a', app_scope: 'setu-mail', endpoint: 'other' },
   ];
-  const db = { from() { let selected = [...rows]; return {
+  const db = { from(table) { let selected = [...rows]; return {
     select() { return this; }, in(key, values) { selected = selected.filter(row => values.includes(row[key])); return this; }, eq(key, value) { selected = selected.filter(row => row[key] === value); return this; },
-    then(resolve, reject) { return Promise.resolve({ data: selected, error: fail ? new Error('DB unavailable') : null }).then(resolve, reject); },
+    then(resolve, reject) { return Promise.resolve({ data: selected, count: table === 'notifications' ? 7 : undefined, error: fail ? new Error('DB unavailable') : null }).then(resolve, reject); },
     delete() { return { in: async (_, ids) => { pruned.push(...ids); } }; },
   }; } };
-  const push = { setVapidDetails() {}, async sendNotification(subscription) { sends.push(subscription.endpoint); } };
-  const module = loadTs('src/lib/notifications/web-push.ts', { 'web-push': push, './communication-scope': scope }, { process: { env: { WEB_PUSH_PUBLIC_KEY: 'test', WEB_PUSH_PRIVATE_KEY: 'test' } } });
-  return { db, sends, pruned, send: module.sendWebPushToUsers };
+  const push = { setVapidDetails() {}, async sendNotification(subscription, body) { sends.push(subscription.endpoint); messages.set(subscription.endpoint, JSON.parse(body)); return { statusCode: 201 }; } };
+  const module = loadTs('src/lib/notifications/web-push.ts', { 'web-push': push, './communication-scope': scope }, { process: { env: { WEB_PUSH_PUBLIC_KEY: 'test', WEB_PUSH_PRIVATE_KEY: 'test', NEXT_PUBLIC_APP_URL: 'https://www.example.test' } }, console: { info() {}, warn() {} } });
+  return { db, sends, messages, pruned, send: module.sendWebPushToUsers };
 }
 
 test('actual server sender excludes SETU Mail devices for CRM/SMC events', async () => {
   const h = senderHarness();
   await h.send(h.db, ['user-a'], { title: 'CRM', body: 'CRM', type: 'smc_issue_new' });
   assert.deepEqual(h.sends, ['crm-a']);
+  assert.equal(h.messages.get('crm-a').icon, '/icons/icon-192.png');
+  assert.equal(h.messages.get('crm-a').badge, '/icons/icon-192.png');
 });
 
 test('actual communication send is user-, organization-, and product-scoped', async () => {
   const h = senderHarness();
   await h.send(h.db, ['user-a'], { title: 'Mail', body: 'Mail', type: 'mail_received' }, 'org-a');
   assert.deepEqual(h.sends.sort(), ['crm-a', 'mail-a']);
+});
+
+test('serialized Declarative Web Push and legacy worker data use the scoped Mail deep link and brand', async () => {
+  const h = senderHarness();
+  const actionUrl = '/api/mail/open?mailboxId=box&messageId=message';
+  const result = await h.send(h.db, ['user-a'], { title: 'New mail', body: 'Fixture', type: 'mail_received', action_url: actionUrl }, 'org-a');
+  assert.equal(result.sent, 2);
+  const mail = h.messages.get('mail-a');
+  assert.equal(mail.web_push, 8030);
+  assert.equal(mail.app_badge, '7');
+  assert.equal(mail.notification.title, 'New mail');
+  assert.equal(mail.notification.navigate, 'https://www.example.test' + actionUrl);
+  assert.equal(mail.notification.silent, false);
+  assert.equal(mail.notification.app_badge, '7'); // Legacy WebKit shape.
+  assert.equal(mail.notification.icon, 'https://www.example.test/icons/setu-mail-192.png');
+  assert.equal(mail.icon, '/icons/setu-mail-192.png');
+  assert.equal(mail.badge, mail.icon);
+  assert.equal(mail.action_url, actionUrl);
+  assert.deepEqual(mail.notification.data, { type: 'mail_received', action_url: actionUrl });
+
+  const worker = workerHarness();
+  await worker.push(mail);
+  assert.equal(worker.shown[0].options.data.url, actionUrl);
+  assert.equal(worker.shown[0].options.icon, '/icons/setu-mail-source.png');
+  assert.equal(worker.badges[0], 7);
+});
+
+test('Calendar alerts keep the CRM target in CRM and the Calendar target and Mail icon in SETU Mail', async () => {
+  const h = senderHarness();
+  await h.send(h.db, ['user-a'], { title: 'Calendar', body: 'Fixture', type: 'calendar_reminder', action_url: '/leads/fixtures' }, 'org-a');
+  const crm = h.messages.get('crm-a');
+  assert.equal(crm.notification.navigate, 'https://www.example.test/leads/fixtures');
+  assert.equal(crm.notification.icon, 'https://www.example.test/icons/icon-192.png');
+  assert.equal(crm.icon, '/icons/icon-192.png');
+  const mail = h.messages.get('mail-a');
+  assert.equal(mail.notification.navigate, 'https://www.example.test/calendar');
+  assert.equal(mail.action_url, '/calendar');
+  assert.equal(mail.icon, '/icons/setu-mail-192.png');
 });
 
 test('subscription lookup errors fail closed without sending or broadening scope', async () => {
@@ -88,11 +128,11 @@ test('subscription lookup errors fail closed without sending or broadening scope
 });
 
 function workerHarness() {
-  const handlers = {}, shown = [], opened = [];
-  const self = { location: { origin: 'https://www.setuflowcrm.com' }, addEventListener: (name, handler) => { handlers[name] = handler; }, registration: { showNotification: async (title, options) => { shown.push({ title, options }); } }, clients: { matchAll: async () => [], openWindow: async url => { opened.push(url); } } };
+  const handlers = {}, shown = [], opened = [], badges = [];
+  const self = { navigator: { setAppBadge: async value => { badges.push(value); } }, location: { origin: 'https://www.setuflowcrm.com' }, addEventListener: (name, handler) => { handlers[name] = handler; }, registration: { showNotification: async (title, options) => { shown.push({ title, options }); } }, clients: { matchAll: async () => [], openWindow: async url => { opened.push(url); } } };
   vm.runInNewContext(read('public/setu-mail-sw.js'), { self, URL });
   const push = async payload => { let work; handlers.push({ data: { json: () => payload }, waitUntil: promise => { work = promise; } }); await work; };
-  return { handlers, shown, opened, push };
+  return { handlers, shown, opened, badges, push };
 }
 
 test('real worker suppresses unrelated pushes and renders Mail with the approved icon', async () => {

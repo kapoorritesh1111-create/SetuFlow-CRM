@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { checkRateLimit, publicRateLimitKey } from '@/lib/rate-limit/simple';
 import { sendWebPushToUsers } from '@/lib/notifications/web-push';
+import { isStarkQuoteIssuanceToken, recordStarkIssuedQuoteDecision, StarkIssuedQuoteError } from '@/lib/quotes/stark-quote-issuance';
 
 export async function POST(request: NextRequest) {
   const limit = await checkRateLimit(publicRateLimitKey('quote-decision', request), 12, 60 * 60 * 1000);
@@ -27,6 +28,48 @@ export async function POST(request: NextRequest) {
   }
   if (decision === 'rejected' && comment.length < 3) {
     return NextResponse.json({ error: 'Please tell us why you are rejecting the quote.' }, { status: 400 });
+  }
+
+  // Never let a new immutable package fall through to the old quote-level
+  // token flow: that flow resolves the editable current version.
+  if (isStarkQuoteIssuanceToken(token)) {
+    try {
+      const result = await recordStarkIssuedQuoteDecision(admin, {
+        token, decision, signerName, acceptedTerms: body.acceptedTerms === true, comment,
+      });
+      // The protected preview shares client data. Exercise their notification
+      // paths against local fixtures; never send a preview Web Push to staff.
+      if (process.env.VERCEL_ENV === 'production' && result.created && result.notifyUserId) {
+        const title = result.decision === 'approved' ? 'Customer signed quote'
+          : result.decision === 'rejected' ? 'Customer rejected quote' : 'Customer requested quote revision';
+        const actionUrl = '/leads/' + result.leadId + '/quote?quoteId=' + result.quoteId;
+        const notificationBody = result.decision === 'approved' ? 'The customer signed the issued quotation. Open it to review the order handoff.'
+          : 'Open the issued quotation to review the customer response.';
+        const organizationId = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
+        try {
+          const notification = await admin.from('notifications').insert({
+            organization_id: organizationId, user_id: result.notifyUserId, type: 'approval_request',
+            title, body: notificationBody, icon: 'file-check', priority: 'high', entity_type: 'quote',
+            entity_id: result.quoteId, entity_ref: 'Issued quotation', action_url: actionUrl, channels_sent: ['in_app','push'],
+          });
+          if (!notification.error) {
+            await sendWebPushToUsers(admin, [result.notifyUserId], { title, body: notificationBody, action_url: actionUrl, priority: 'high', type: 'approval_request' }, organizationId);
+          }
+        } catch { /* Customer decision and order are already committed. Never resubmit on notification failure. */ }
+      }
+      try {
+        revalidatePath('/leads/' + result.leadId + '/quote');
+        revalidatePath('/quotes');
+        revalidatePath('/orders');
+      } catch { /* Cache refresh does not change a committed decision. */ }
+      return NextResponse.json({ ok: true, decision: result.decision, reviewedAt: result.reviewedAt, handoffCreated: Boolean(result.orderId) });
+    } catch (error) {
+      const status = error instanceof StarkIssuedQuoteError ? error.status : 503;
+      const message = status === 409 ? 'This quotation changed, expired, or already has a decision. Contact the seller for the current quotation.'
+        : status === 404 ? 'Quote link not found.' : status === 400 ? 'Check the required quotation decision fields.'
+        : 'The quotation decision could not be confirmed. Please try again.';
+      return NextResponse.json({ error: message }, { status });
+    }
   }
 
   const { data: quotes, error: lookupError } = await admin

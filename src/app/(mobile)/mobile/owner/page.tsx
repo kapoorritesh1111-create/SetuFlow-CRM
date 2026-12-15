@@ -1,4 +1,6 @@
+import { canOpenStarkOwnerBrief, OWNER_BRIEF_HREF } from '@/features/packaging-intelligence/owner-brief';
 import Link from 'next/link';
+import { renderPackagingReportEntry } from '@/features/packaging-intelligence/components/packaging-report-entry';
 import { requireAdminWorkspace } from '@/lib/workspace/auth';
 import { createClient } from '@/lib/supabase/server';
 
@@ -22,17 +24,18 @@ function CountCard({
 
 const STARK_PACKMATE_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 
-export default async function MobileOwnerPage() {
+export default async function MobileOwnerPage({ searchParams }: { searchParams?: Record<string, string | string[] | undefined> }) {
   // Server authorization is mandatory; hiding the card is not a permission boundary.
   const workspace = await requireAdminWorkspace();
   if (!workspace.organization || !workspace.membership) return null;
   const organization = workspace.organization;
   const supabase = await createClient();
-  const [leadsResult, unassignedResult, quotesResult, teamResult] = await Promise.all([
+  const [leadsResult, unassignedResult, quotesResult, teamResult, packaging] = await Promise.all([
     supabase.from('leads').select('id', { count: 'exact', head: true }).eq('organization_id', organization.id),
     supabase.from('leads').select('id', { count: 'exact', head: true }).eq('organization_id', organization.id).is('owner_user_id', null),
     supabase.from('quotes').select('id', { count: 'exact', head: true }).eq('organization_id', organization.id),
     supabase.from('organization_members').select('id', { count: 'exact', head: true }).eq('organization_id', organization.id).eq('is_active', true),
+    renderPackagingReportEntry('home', searchParams, true),
   ]);
 
   const isStark = organization.id === STARK_PACKMATE_ID || organization.slug === 'starkpackmate';
@@ -45,6 +48,9 @@ export default async function MobileOwnerPage() {
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-content-primary">Your team, in focus.</h1>
         <p className="mt-2 text-sm leading-5 text-content-muted">{organization.name} · Live organization data, not sample metrics.</p>
       </header>
+
+      {packaging && canOpenStarkOwnerBrief(organization.id, workspace.canAccessAdmin) ? <Link href={OWNER_BRIEF_HREF} prefetch={false} className="inline-flex min-h-11 items-center rounded-lg bg-brand-900 px-4 text-sm font-semibold text-white">Open owner brief →</Link> : null}
+      {packaging}
 
       <section aria-label="Live workspace overview" className="space-y-3">
         <div className="flex items-center justify-between">

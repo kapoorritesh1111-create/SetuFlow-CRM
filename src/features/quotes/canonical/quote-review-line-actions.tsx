@@ -5,8 +5,8 @@ import { useState, useTransition } from 'react';
 import { prepareMutableQuoteRevision, removeMutableQuoteLine, updateMutablePackagingQuoteLineQuantity } from '@/features/quotes/server/quote-line-management-actions';
 
 export default function QuoteReviewLineActions({
-  quoteId,leadId,lineId,editHref,editLabel='Edit',quantity,isPricingV5=false,
-}:{quoteId:string;leadId:string;lineId:string;editHref:string;editLabel?:string;quantity:number;isPricingV5?:boolean}){
+  quoteId,leadId,lineId,editHref,editLabel='Edit',quantity,quantityUnit,isPricingV5=false,
+}:{quoteId:string;leadId:string;lineId:string;editHref:string;editLabel?:string;quantity:number;quantityUnit?:'Roll repeats'|'Pieces';isPricingV5?:boolean}){
   const router=useRouter();
   const [pending,startTransition]=useTransition();
   const [error,setError]=useState('');
@@ -46,7 +46,10 @@ export default function QuoteReviewLineActions({
 
   return <div className="flex w-full flex-wrap items-center gap-2 md:justify-end">
     {isPricingV5?<div className="flex min-w-0 flex-1 items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 sm:flex-none">
-      <input aria-label="Quote quantity" inputMode="numeric" value={qty} onChange={(e)=>setQty(e.target.value)} className="min-w-0 w-20 flex-1 rounded-md border border-slate-200 px-2 py-2 text-right text-sm font-bold text-slate-700 sm:flex-none"/>
+      <label className="min-w-0 flex-1 text-xs font-semibold text-slate-600 sm:flex-none">
+        {quantityUnit ? <span className="mb-1 block">{quantityUnit}</span> : null}
+        <input aria-label={quantityUnit ?? 'Quote quantity'} inputMode="numeric" value={qty} onChange={(e)=>setQty(e.target.value)} className="w-full min-w-0 rounded-md border border-slate-200 px-2 py-2 text-right text-sm font-bold text-slate-700 sm:w-24"/>
+      </label>
       <button type="button" disabled={pending||String(quantity)===qty} onClick={updateQty} className="min-h-10 rounded-md bg-slate-950 px-3 py-2 text-xs font-bold text-white disabled:opacity-40">{pending?'Saving…':'Update Qty'}</button>
     </div>:null}
     <button type="button" disabled={pending} onClick={edit} className="min-h-10 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 disabled:opacity-50">{editLabel}</button>

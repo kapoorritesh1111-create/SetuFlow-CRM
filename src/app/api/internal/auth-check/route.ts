@@ -20,7 +20,10 @@ import { NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { INTERNAL_ORG_ID } from '@/lib/config/internal';
 
+export const dynamic = 'force-dynamic';
+
 const SETU_FLOW_ORG_ID = INTERNAL_ORG_ID;
+const noStore = { 'Cache-Control': 'private, no-store' };
 
 export async function GET() {
   try {
@@ -30,7 +33,7 @@ export async function GET() {
     const { data: { user }, error: userErr } = await supabase.auth.getUser();
 
     if (userErr || !user) {
-      return NextResponse.json({ authenticated: false }, { status: 401 });
+      return NextResponse.json({ authenticated: false }, { status: 401, headers: noStore });
     }
 
     // Verify SETU Flow org membership
@@ -44,7 +47,7 @@ export async function GET() {
     if (memErr || !membership) {
       return NextResponse.json(
         { authenticated: false, reason: 'not_org_member' },
-        { status: 403 },
+        { status: 403, headers: noStore },
       );
     }
 
@@ -73,9 +76,9 @@ export async function GET() {
       // authenticated user since it's already in their browser cookies.
       access_token: session?.access_token ?? null,
       refresh_token: session?.refresh_token ?? null,
-    });
+    }, { headers: noStore });
   } catch (err) {
     console.error('[/api/internal/auth-check]', err);
-    return NextResponse.json({ authenticated: false }, { status: 500 });
+    return NextResponse.json({ authenticated: false }, { status: 500, headers: noStore });
   }
 }

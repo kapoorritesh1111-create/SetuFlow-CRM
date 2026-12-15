@@ -59,8 +59,8 @@ test('quote pdf keeps quote-only behavior out of product defaults and schema cha
   assert.match(pdfRoute, /quote_line_items/);
 });
 
-test('quotes help teaches the professional pdf table and selected currency rule', () => {
-  assert.match(quotesHelp, /professional quote PDF/);
-  assert.match(quotesHelp, /Line total in selected quote currency, calculated as MOQ cases × case price/);
-  assert.match(quotesHelp, /Do not hardcode USD/);
+test('quotes help teaches the currency and the separately labeled saved price alternatives', () => {
+  assert.match(quotesHelp, /selected quotation currency when all amounts share it/);
+  assert.match(quotesHelp, /does not guess a conversion/);
+  assert.match(quotesHelp, /selected quantities and totals, separately labeled suggested quantities, and the approved terms/);
 });

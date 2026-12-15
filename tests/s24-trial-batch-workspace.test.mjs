@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { require as loadTs } from 'tsx/cjs/api';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -12,8 +13,8 @@ const layout = read('src/app/(app)/layout.tsx');
 const adminActions = read('src/features/client-management/server/actions.ts');
 const adminPage = read('src/app/(app)/admin/client-management/page.tsx');
 const migration = read('supabase/migrations/20260609013000_s24_trial_batch_workspace.sql');
-const guruRegistry = read('src/lib/setu-guru/help-registry.ts');
-const guruContext = read('src/lib/setu-guru/page-context.ts');
+const { getBestSetuGuruHelpTopic, getRouteHelpSummary, getSetuGuruActionHref } =
+  loadTs('../src/lib/setu-guru/help-registry.ts', import.meta.url);
 const pkg = JSON.parse(read('package.json'));
 
 test('trial template registry covers guided trial and Stark Packmate scenarios', () => {
@@ -62,10 +63,16 @@ test('live migration aligns capability RPC, enforcement, and Packmate pricing he
 });
 
 test('Setu Guru has trial workspace help and Packmate routing', () => {
-  assert.match(guruContext, /makeContext\('trial'/);
-  assert.match(guruRegistry, /Guided trial workspace help/);
-  assert.match(guruRegistry, /Stark Packmate/);
-  assert.match(guruRegistry, /'\/trial'/);
+  const route = '/trial?from=guru';
+  const routeHelp = getRouteHelpSummary(route);
+  assert.equal(routeHelp.routeKey, 'trial');
+  const topic = getBestSetuGuruHelpTopic('What is the Stark Packmate dimensional pricing trial estimate?', route);
+  assert.equal(topic.id, 'trial');
+  assert.match(topic.title, /guided trial workspace help/i);
+  assert.match(topic.answer.join(' '), /Stark Packmate.*sample/);
+  assert.match(topic.answer.join(' '), /not live pricing or a customer quote/);
+  assert.equal(getSetuGuruActionHref(topic.actions[0]), '/trial');
+  assert.match(read(topic.helpFile), /Stark Packmate test estimate/);
 });
 
 test('batch regression is wired into npm test', () => {

@@ -1,6 +1,8 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { revalidateInboundWork } from './inbound-work-cache';
+import { isInboundSupportAssignee } from '@/features/integrations/interakt/inbound-owner-policy';
 import { redirect } from 'next/navigation';
 
 import { assessInteraktContact } from '@/features/integrations/interakt/qualification';
@@ -30,6 +32,16 @@ function isSupportedProvider(value: unknown): value is (typeof SUPPORTED_PROVIDE
 }
 function providerLabel(value: unknown) { return clean(value).toLowerCase() === 'indiamart' ? 'IndiaMART' : 'Interakt'; }
 
+function canManageInboundAssignments(workspace: StarkWorkspace) {
+  return workspace.currentRoles.some((role) => MANAGER_ROLES.has(clean(role).toLowerCase()));
+}
+
+function requireAssignedInboundWriter(workspace: StarkWorkspace, assignedUserId: unknown) {
+  if (!canManageInboundAssignments(workspace) && clean(assignedUserId) !== workspace.user.id) {
+    throw new Error('This inbound inquiry is not assigned to you.');
+  }
+}
+
 async function readInboundInternalNotes(db: any, organizationId: string, intakeId: string) {
   const { data, error } = await db.from('lead_intake_messages')
     .select('id,message_text,actor_name,message_payload,sent_at,created_at')
@@ -56,54 +68,70 @@ async function transferInboundInternalNotesToLead(db: any, organizationId: strin
   if (error) throw new Error(`Lead was created, but inbound notes could not be transferred: ${String(error.message ?? 'unknown database error')}`);
 }
 
-export async function addStarkInboundQuickNote(formData: FormData): Promise<void> {
+async function transferInboundFollowUpsToLead(db: any, organizationId: string, intakeId: string, leadId: string, userId: string, now: string) {
+  const { data: scheduled } = await db.from('inbound_follow_ups')
+    .select('id,assigned_user_id,scheduled_at,notes,created_by')
+    .eq('organization_id', organizationId).eq('inbound_staging_id', intakeId).eq('status', 'scheduled')
+    .order('scheduled_at', { ascending: true });
+  let firstTransferred: string | null = null;
+  for (const followUp of scheduled ?? []) {
+    const { error } = await db.from('lead_follow_ups').insert({
+      organization_id: organizationId, lead_id: leadId, assigned_user_id: followUp.assigned_user_id,
+      scheduled_at: followUp.scheduled_at, status: 'scheduled', notes: followUp.notes,
+      created_by: followUp.created_by ?? userId,
+    });
+    if (error) continue;
+    firstTransferred ??= followUp.scheduled_at;
+    await db.from('inbound_follow_ups').update({ status: 'transferred', updated_at: now })
+      .eq('organization_id', organizationId).eq('inbound_staging_id', intakeId).eq('id', followUp.id).eq('status','scheduled');
+  }
+  if (firstTransferred) {
+    // On an existing lead the imported task must not replace an earlier reminder.
+    await db.from('leads').update({ next_follow_up_at: firstTransferred, updated_by: userId })
+      .eq('organization_id', organizationId).eq('id', leadId)
+      .or(`next_follow_up_at.is.null,next_follow_up_at.gt.${firstTransferred}`);
+  }
+}
+
+async function recordInboundInternalAction(formData: FormData, action: 'note' | 'review' | 'clear_review') {
   const workspace = await requireStarkWriteAccess();
-  const organizationId = workspace.organization.id;
   const db = createAdminSupabaseClient() as any;
   if (!db) throw new Error('Database admin client unavailable.');
   const rowId = clean(formData.get('rowId'));
-  const note = clean(formData.get('note')).slice(0, 2000);
-  if (!rowId || !note) throw new Error('Add a note before saving.');
-
-  const { data: row, error: rowError } = await db.from('lead_intake_staging')
-    .select('id,source_provider,qualified_lead_id')
-    .eq('organization_id', organizationId)
-    .eq('id', rowId)
-    .maybeSingle();
-  if (rowError || !row?.id || !isSupportedProvider(row.source_provider)) throw new Error('Inbound inquiry not found.');
-
-  const now = nowIso();
-  const actorName = clean(workspace.profile?.full_name) || clean(workspace.user.email) || 'Stark Packmate user';
-  const { error } = await db.from('lead_intake_messages').insert({
-    organization_id: organizationId,
-    intake_id: row.id,
-    provider: clean(row.source_provider).toLowerCase(),
-    external_message_id: `setu-note:${crypto.randomUUID()}`,
-    event_type: 'internal_note',
-    direction: 'system',
-    actor_type: 'agent',
-    actor_name: actorName,
-    message_type: 'Internal note',
-    message_text: note,
-    message_payload: { actor_user_id: workspace.user.id, source: 'inbound_quick_note' },
-    sent_at: now,
-    status: 'logged',
-    updated_at: now,
-  });
-  if (error) throw new Error(`Unable to save note: ${String(error.message ?? 'unknown database error')}`);
-
-  if (row.qualified_lead_id) {
-    await db.from('lead_activities').insert({
-      organization_id: organizationId,
-      lead_id: row.qualified_lead_id,
-      actor_user_id: workspace.user.id,
-      kind: 'crm_note',
-      message: note,
-      occurred_at: now,
-    });
-    revalidatePath(`/leads/${row.qualified_lead_id}`);
+  const isNote = action === 'note';
+  const body = clean(formData.get(isNote ? 'note' : 'reason')).slice(0, isNote ? 2000 : 400);
+  if (!rowId || (action !== 'clear_review' && !body)) {
+    throw new Error(isNote ? 'Add a note before saving.' : 'Add a reason before marking for review.');
   }
-  revalidatePath(INBOUND_PATH);
+  const { error } = await db.rpc('record_stark_inbound_internal_action', {
+    p_organization_id: workspace.organization.id,
+    p_intake_id: rowId,
+    p_actor_user_id: workspace.user.id,
+    p_actor_name: clean(workspace.profile?.full_name) || clean(workspace.user.email) || 'Stark Packmate user',
+    p_action: action,
+    p_body: body,
+    p_manager: canManageInboundAssignments(workspace),
+  });
+  if (error) {
+    if (error.code === '42501') throw new Error('This inbound inquiry is not assigned to you.');
+    if (error.code === 'P0002') throw new Error('Inbound inquiry not found.');
+    if (error.code === '22023') throw new Error('This inquiry does not accept that action.');
+    throw new Error(isNote ? 'Unable to save the inbound note.' : 'Unable to update the review state.');
+  }
+  revalidateInboundWork(workspace.organization.id);
+  if (isNote) revalidatePath('/leads/[leadId]', 'page');
+}
+
+export async function addStarkInboundQuickNote(formData: FormData): Promise<void> {
+  await recordInboundInternalAction(formData, 'note');
+}
+
+export async function setStarkInboundReview(formData: FormData): Promise<void> {
+  await recordInboundInternalAction(formData, 'review');
+}
+
+export async function clearStarkInboundReview(formData: FormData): Promise<void> {
+  await recordInboundInternalAction(formData, 'clear_review');
 }
 
 async function requireStarkWriteAccess(): Promise<StarkWorkspace> {
@@ -205,7 +233,7 @@ export async function evaluateStarkInteraktPage(formData: FormData): Promise<voi
       updated_at: now,
     }).eq('organization_id', organizationId).eq('intake_id', row.id).is('ended_at', null);
   }
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(workspace.organization.id);
 }
 
 async function findDuplicateLead(db: any, organizationId: string, email: string | null, phone: string | null) {
@@ -230,7 +258,7 @@ async function resolveInboundLeadOwnerUserId(db: any, organizationId: string, ro
 
   const { data: member, error: memberError } = await db
     .from('organization_members')
-    .select('id,user_id,is_active')
+    .select('id,user_id,is_active,is_internal_support')
     .eq('organization_id', organizationId)
     .eq('user_id', assignedUserId)
     .eq('is_active', true)
@@ -252,9 +280,10 @@ async function resolveInboundLeadOwnerUserId(db: any, organizationId: string, ro
   if (rolesError) throw new Error('Unable to validate the assigned sales owner.');
 
   const eligibleRole = (roles ?? []).some((role: any) => ['sales', 'field_sales'].includes(clean(role.name).toLowerCase()));
-  const { data: profile } = await db.from('profiles').select('id,email,full_name').eq('id', assignedUserId).maybeSingle();
-  const supportLike = /^support@/i.test(clean(profile?.email)) || /^support@/i.test(clean(profile?.full_name));
-  if (!eligibleRole || supportLike) {
+  const { data: profile, error: profileError } = await db.from('profiles').select('id,email,full_name').eq('id', assignedUserId).maybeSingle();
+  if (profileError || !profile?.id) throw new Error('Unable to validate the assigned sales owner.');
+  // Support can perform the action under its workspace role, but may never receive ownership.
+  if (!eligibleRole || isInboundSupportAssignee({ internalSupport: member.is_internal_support, email: profile.email, name: profile.full_name })) {
     throw new Error('The inbound owner must be an active Sales or Field Sales user. Support accounts cannot own converted leads.');
   }
 
@@ -273,6 +302,15 @@ export async function createStarkInteraktLeadOverride(formData: FormData): Promi
 
   const { data: row, error } = await db.from('lead_intake_staging').select('*').eq('id', rowId).eq('organization_id', organizationId).maybeSingle();
   if (error || !row?.id || !isSupportedProvider(row.source_provider)) throw new Error('Inbound inquiry not found.');
+  const canManageAllInbound = canManageInboundAssignments(workspace);
+  if (!canManageAllInbound) {
+    const assignedUserId = clean(row.setu_assigned_user_id);
+    if (!assignedUserId) throw new Error('Assign this inbound inquiry to an active Sales or Field Sales user before creating a Setu Lead.');
+    if (assignedUserId !== userId) {
+      const assignedName = clean(row.setu_assigned_name) || clean(row.interakt_assignee_name) || 'another Sales user';
+      redirect(`${INBOUND_PATH}?assignmentChanged=1&assigned=${encodeURIComponent(assignedName)}`);
+    }
+  }
   if (row.qualified_lead_id) redirect(`/leads/${row.qualified_lead_id}`);
   if (row.sales_queue_suppressed) throw new Error('This contact is browsing only. Wait for meaningful requirement details before creating a Lead.');
 
@@ -280,6 +318,21 @@ export async function createStarkInteraktLeadOverride(formData: FormData): Promi
   const duplicate = await findDuplicateLead(db, organizationId, row.email ?? null, row.full_phone_number ?? null);
   if (duplicate?.id) {
     const now = nowIso();
+    // Claim the intake before touching notes or inquiry history. A concurrent
+    // reassignment or conversion must not leave changes on the matched CRM lead.
+    let claim = db.from('lead_intake_staging').update({
+      intake_status: 'duplicate',
+      qualified_lead_id: duplicate.id,
+      qualified_at: now,
+      qualified_by: userId,
+      qualification_notes: [row.qualification_notes, overrideReason ? `Lead creation override: ${overrideReason}` : null].filter(Boolean).join('\n'),
+      updated_at: now,
+    }).eq('organization_id', organizationId).eq('id', row.id).is('qualified_lead_id', null);
+    if (!canManageAllInbound) claim = claim.eq('setu_assigned_user_id', userId);
+    const { data: claimed, error: claimError } = await claim.select('id').maybeSingle();
+    if (claimError) throw new Error('Unable to link this inbound inquiry to the existing Lead.');
+    if (!claimed?.id) throw new Error('This inquiry changed. Reopen it before creating a Lead.');
+
     await transferInboundInternalNotesToLead(db, organizationId, duplicate.id, inboundInternalNotes, userId);
     if (inboundInternalNotes.length) {
       const { data: duplicateLead } = await db.from('leads').select('notes').eq('organization_id', organizationId).eq('id', duplicate.id).maybeSingle();
@@ -287,10 +340,10 @@ export async function createStarkInteraktLeadOverride(formData: FormData): Promi
       const nextNotes = [clean(duplicateLead?.notes), carriedNotes ? `Inbound notes:\n${carriedNotes}` : null].filter(Boolean).join('\n\n');
       await db.from('leads').update({ notes: nextNotes, updated_by: userId }).eq('organization_id', organizationId).eq('id', duplicate.id);
     }
-    await db.from('lead_intake_staging').update({ intake_status: 'duplicate', qualified_lead_id: duplicate.id, qualified_at: now, qualified_by: userId, qualification_notes: [row.qualification_notes, overrideReason ? `Lead creation override: ${overrideReason}` : null].filter(Boolean).join('\n'), updated_at: now }).eq('id', row.id);
+    await transferInboundFollowUpsToLead(db, organizationId, row.id, duplicate.id, userId, now);
     await db.from('lead_intake_inquiries').update({ status: 'duplicate', qualified_lead_id: duplicate.id, qualified_at: now, qualified_by: userId, updated_at: now }).eq('organization_id', organizationId).eq('intake_id', row.id).is('ended_at', null);
     revalidatePath('/leads');
-    revalidatePath(INBOUND_PATH);
+    revalidateInboundWork(workspace.organization.id);
     redirect(`/leads/${duplicate.id}?source=inbound-duplicate`);
   }
 
@@ -328,12 +381,6 @@ export async function createStarkInteraktLeadOverride(formData: FormData): Promi
   ].filter(Boolean).join('\n');
   const now = nowIso();
   const leadOwnerUserId = await resolveInboundLeadOwnerUserId(db, organizationId, row);
-  const canManageAllInbound = workspace.currentRoles.some((role) => MANAGER_ROLES.has(clean(role).toLowerCase()));
-  if (!canManageAllInbound && leadOwnerUserId !== userId) {
-    const assignedName = clean(row.setu_assigned_name) || clean(row.interakt_assignee_name) || 'another Sales user';
-    redirect(`${INBOUND_PATH}?assignmentChanged=1&assigned=${encodeURIComponent(assignedName)}`);
-  }
-
   const { data: lead, error: leadError } = await db.from('leads').insert({
     organization_id: organizationId, lead_type: 'buyer', owner_user_id: leadOwnerUserId,
     created_by: userId, updated_by: userId, company_name: companyName,
@@ -403,35 +450,12 @@ export async function createStarkInteraktLeadOverride(formData: FormData): Promi
     }
   }
 
-  const { data: inboundFollowUps } = await db.from('inbound_follow_ups')
-    .select('id,assigned_user_id,scheduled_at,notes,created_by')
-    .eq('organization_id', organizationId)
-    .eq('inbound_staging_id', row.id)
-    .eq('status', 'scheduled')
-    .order('scheduled_at', { ascending: true });
-  if (inboundFollowUps?.length) {
-    for (const followUp of inboundFollowUps) {
-      const { error: transferError } = await db.from('lead_follow_ups').insert({
-        organization_id: organizationId,
-        lead_id: lead.id,
-        assigned_user_id: followUp.assigned_user_id,
-        scheduled_at: followUp.scheduled_at,
-        status: 'scheduled',
-        notes: followUp.notes,
-        created_by: followUp.created_by ?? userId,
-      });
-      if (!transferError) {
-        await db.from('inbound_follow_ups').update({ status: 'transferred', updated_at: now }).eq('id', followUp.id);
-      }
-    }
-    const nextFollowUpAt = inboundFollowUps[0]?.scheduled_at ?? null;
-    if (nextFollowUpAt) await db.from('leads').update({ next_follow_up_at: nextFollowUpAt, updated_by: userId }).eq('organization_id', organizationId).eq('id', lead.id);
-  }
+  await transferInboundFollowUpsToLead(db, organizationId, row.id, lead.id, userId, now);
 
   await db.from('lead_intake_staging').update({ intake_status: 'qualified', qualified_lead_id: lead.id, qualified_at: now, qualified_by: userId, qualification_score: assessment.score, qualification_notes: [row.qualification_notes, overrideReason ? `Lead creation override: ${overrideReason}` : null].filter(Boolean).join('\n'), updated_at: now }).eq('id', row.id);
   await db.from('lead_intake_inquiries').update({ status: 'qualified', qualified_lead_id: lead.id, qualified_at: now, qualified_by: userId, guru_score: assessment.score, guru_band: assessment.bandLabel, guru_missing_fields: assessment.leadBlockers, guru_evaluation: { lead_blockers: assessment.leadBlockers, later_enrichment: assessment.laterEnrichment }, updated_at: now }).eq('organization_id', organizationId).eq('intake_id', row.id).is('ended_at', null);
   revalidatePath('/leads');
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(workspace.organization.id);
 
   if (!canManageAllInbound) {
     const { data: finalAssignment } = await db
@@ -461,19 +485,23 @@ export async function markStarkInboundBadInquiry(formData: FormData): Promise<vo
   if (!rowId || !confirmed) throw new Error('Check “Mark as bad inquiry” before hiding this inquiry.');
 
   const { data: row, error: rowError } = await db.from('lead_intake_staging')
-    .select('id,source_provider')
+    .select('id,source_provider,setu_assigned_user_id')
     .eq('organization_id', organizationId)
     .eq('id', rowId)
     .maybeSingle();
   if (rowError || !row?.id || !isSupportedProvider(row.source_provider)) throw new Error('Inbound inquiry not found.');
+  requireAssignedInboundWriter(workspace, row.setu_assigned_user_id);
 
   const now = nowIso();
-  const { error } = await db.from('lead_intake_staging')
+  let update = db.from('lead_intake_staging')
     .update({ bad_inquiry_at: now, bad_inquiry_by: workspace.user.id, updated_at: now })
     .eq('organization_id', organizationId)
     .eq('id', rowId);
+  if (!canManageInboundAssignments(workspace)) update = update.eq('setu_assigned_user_id', workspace.user.id);
+  const { data: updated, error } = await update.select('id').maybeSingle();
   if (error) throw new Error(`Unable to mark inquiry as bad: ${String(error.message ?? 'unknown database error')}`);
+  if (!updated?.id) throw new Error('This inbound inquiry is no longer available to you.');
 
-  revalidatePath(INBOUND_PATH);
+  revalidateInboundWork(workspace.organization.id);
   redirect(`${INBOUND_PATH}?view=list&badInquiry=1`);
 }

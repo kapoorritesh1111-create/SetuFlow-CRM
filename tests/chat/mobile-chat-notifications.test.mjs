@@ -21,7 +21,7 @@ test('mobile Chat panels and close controls respect the iPhone safe area', () =>
 test('DMs and mentions create CRM-scoped phone push with a working Chat deep link', () => {
   assert.match(messages, /sendWebPushToUsers/);
   assert.match(messages, /type: "chat_message"/);
-  assert.match(messages, /\/dashboard\?chat=open&conversation_id=/);
+  assert.match(messages, /\/dashboard\?mode=all&chat=open&conversation_id=/);
   assert.match(messages, /recipientIds/);
   assert.match(messages, /pushResult\.sent === 0/);
   assert.match(messages, /best-effort and must never roll back the saved message/);
@@ -45,4 +45,16 @@ test('channel history scroll stays inside the thread and cannot displace mobile 
   assert.match(chatThread, /flex: 1, minHeight: 0, overflowY: "auto"/);
   assert.match(smcChat, /flex: 1, minHeight: 0, display: "flex", flexDirection: "column", minWidth: 0, overflow: "hidden"/);
   assert.match(safeChat, /flex: 1, minHeight: 0, display: "flex", flexDirection: "column", minWidth: 0, overflow: "hidden"/);
+});
+
+test('touch has a persistent Reply control and Chat notices populate the existing notification center', () => {
+  const messageRow=fs.readFileSync('src/components/chat/message-row.tsx','utf8');
+  const css=fs.readFileSync('src/components/chat/crm-chat-fab.module.css','utf8');
+  const center=fs.readFileSync('src/components/notifications/notification-center-live.tsx','utf8');
+  assert.match(messageRow,/className=\{styles\.touchReply\}[^\n]*onSetReplyingTo\(m\)/);
+  assert.match(css,/@media \(hover: hover\) and \(pointer: fine\)[\s\S]*\.touchReply \{ display: none; \}/);
+  assert.match(center,/from\('chat_notifications'\)[^\n]*\.eq\('organization_id', organizationId\)\.eq\('user_id', userId\)/);
+  assert.match(center,/return 'Chat';/);
+  assert.match(center,/\/dashboard\?mode=all&chat=open&conversation_id=/);
+  assert.doesNotMatch(center,/action_url: row\.link/);
 });

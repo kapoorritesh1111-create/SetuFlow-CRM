@@ -28,9 +28,7 @@ test('communication pushes are deliverable by the service worker even when the a
   assert.match(communications, /sendWebPushToUsers/);
 });
 
-test('SETU Mail communication pushes use SETU Mail app branding without replacing generic CRM alerts', () => {
-  assert.match(communications, /SETU_MAIL_PUSH_ICON = '\/icons\/setu-mail-192\.png'/);
-  assert.match(communications, /icon: SETU_MAIL_PUSH_ICON/);
+test('CRM worker keeps a generic fallback icon when no payload branding is supplied', () => {
   assert.match(serviceWorker, /const icon = payload\.icon \|\| '\/icons\/icon-192\.png'/);
   assert.match(serviceWorker, /const badge = payload\.badge \|\| icon/);
 });

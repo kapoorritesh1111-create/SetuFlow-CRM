@@ -11,6 +11,12 @@ export type QuoteWorkspaceLineItem = {
   productId: string | null;
   productName: string;
   quantity: number;
+  packagingDisplay?: {
+    quantityLabel: string;
+    estimatedOutputLabel: string | null;
+    rate: number | null;
+    unit: 'kg' | 'pcs';
+  };
   unitPrice: number | null;
   currency: string | null;
   catalogPriceAmount: number | null;
@@ -61,6 +67,9 @@ export type QuoteWorkspaceListItem = {
   hasPriceOverride: boolean;
   latestApprovedAt: string | null;
   latestSentAt: string | null;
+  validUntil?: string | null;
+  /** Server projection for the Stark workspace only, never inferred from PDF/WhatsApp preparation. */
+  starkSendEvidence?: 'provider_receipt' | 'no_provider_receipt';
 };
 
 export type QuoteHistoryItem = {

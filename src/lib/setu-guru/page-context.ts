@@ -1,6 +1,9 @@
 export type SetuGuruRouteKey =
   | 'dashboard'
   | 'leads'
+  | 'inbound'
+  | 'quick-quote'
+  | 'reporting'
   | 'pipeline'
   | 'products'
   | 'quotes'
@@ -28,6 +31,7 @@ export type SetuGuruLiveSearchMode =
   | 'supplier_search'
   | 'lead_search'
   | 'quote_compliance'
+  | 'workflow_status'
   | 'pricing_defaults'
   | 'hsn_enrichment'
   | 'document_requirements'
@@ -90,6 +94,12 @@ export function normalizeSetuGuruPath(pathname: string) {
 export function routeMatchesSetuGuruPath(pathname: string, route: string) {
   const path = normalizeSetuGuruPath(pathname);
   const normalizedRoute = normalizeSetuGuruPath(route.replace(/\*$/, ''));
+  if (normalizedRoute.split('/').includes('*')) {
+    const requested = path.split('/');
+    const pattern = normalizedRoute.split('/');
+    return requested.length === pattern.length && pattern.every((segment, i) =>
+      segment === '*' ? Boolean(requested[i]) : requested[i] === segment);
+  }
   return path === normalizedRoute || path.startsWith(`${normalizedRoute}/`);
 }
 
@@ -98,6 +108,10 @@ const PACKAGING_APPROVALS = ['Human approval is required for quote send, pricing
 const PACKAGING_DOC = 'docs/setu-guru/SETU_GURU_PACKAGING_INTELLIGENCE.md';
 
 export const SETU_GURU_PAGE_CONTEXTS: SetuGuruPageContext[] = [
+  makeContext('quick-quote', 'Quick Quote', ['/quick-quote'], 'Internal estimate using the published pricing calculator. It does not issue a customer quotation.', ['page_help', 'packaging_moq_alternatives', 'packaging_cost_driver_explanation'], ['Which product families can I quote?', 'What is the minimum for Center Seal roll?', 'How do I use Quick Quote?'], { helpFile: 'docs/setu-guru/SPRINT_52_STARK_LEARNING_PILOT.md' }),
+  makeContext('inbound', 'Inbound', ['/leads/inbound', '/mobile/inbound', '/mobile/leads/inbound'], 'Review the inbound conversation, record calls and meetings, and hand qualified inquiries to CRM.', ['page_help','lead_search'], ['How can I log a phone conversation here?', 'Where did my conversation go after I converted the lead?'], {helpFile:'docs/help/leads.md'}),
+  makeContext('reporting', 'Dashboard reports and analytics', ['/reports', '/analytics'], 'Review filtered results, drill down to source records, or export the view your role can see.', ['page_help'], ['How do I compare this month to last month?', 'Where can I find Won leads this month?'], {helpFile:'docs/help/dashboard.md'}),
+
   makeContext('packaging-design', 'Packaging Design Queue', ['/design-queue'], 'Artwork and proof readiness for accepted Packaging work before production.', ['page_help', 'packaging_artwork_status', 'packaging_proof_status', 'packaging_design_queue', 'packaging_production_readiness'], ['Does this job need customer artwork or a Design Team proof?', 'Why can this job not move to Printing?', 'What happens after a proof is approved?', 'Which packaging jobs still need artwork?'], { helpFile: PACKAGING_DOC, commonBlockers: ['No artwork uploaded', 'Design Team proof pending customer approval', 'Proof rejected or revision required', 'Accepted quote line missing from Design Queue'], dataSources: PACKAGING_DATA, approvalRequiredActions: PACKAGING_APPROVALS }),
   makeContext('packaging-dispatch', 'Packaging Dispatch Board', ['/dispatch-board'], 'Packaging production and dispatch from Pre-Press through Printing, Converting, Finishing, QC, Packed and Dispatched.', ['page_help', 'packaging_dispatch_status', 'packaging_production_readiness', 'packaging_artwork_status', 'packaging_proof_status'], ['Why is this packaging job blocked?', 'What must be complete before Printing?', 'What is ready for QC, packing or dispatch?', 'Which proof or artwork controls production release?'], { helpFile: PACKAGING_DOC, commonBlockers: ['Final design missing', 'Production stage overdue', 'QC incomplete', 'Packing or dispatch evidence missing', 'Order and production state misaligned'], dataSources: PACKAGING_DATA, approvalRequiredActions: PACKAGING_APPROVALS }),
   makeContext('packaging-proof', 'Packaging Proof Approval', ['/packaging-proof', '/proof-approval'], 'External review of one exact Packaging Design Team proof version.', ['page_help', 'packaging_proof_status'], ['What am I approving?', 'What happens after approval?', 'How do I request a revision?'], { helpFile: PACKAGING_DOC, commonBlockers: ['Approval token expired', 'Proof already reviewed', 'Wrong proof version', 'Review comment missing for rejection'], dataSources: ['packaging_proofs', 'quote_line_items', 'quotes'], allowedActions: ['Explain proof and version', 'Explain approval outcome', 'Route back to Design Queue'], approvalRequiredActions: ['The customer or authorized reviewer must explicitly approve or reject the proof.'] }),
@@ -111,19 +125,23 @@ export const SETU_GURU_PAGE_CONTEXTS: SetuGuruPageContext[] = [
   makeContext('pipeline', 'Pipeline', ['/pipeline'], 'Pipeline workspace for stage movement and commercial focus.', ['page_help', 'lead_search', 'quote_compliance', 'document_requirements'], ['Which packaging deals are ready to quote?', 'What is blocking this card?']),
   makeContext('products', 'Catalog', ['/products', '/catalog', '/admin/product-management', '/admin/categories'], 'Catalog workspace for standard products and buyer-facing Packaging Service Families.', ['page_help', 'catalog_search', 'pricing_defaults', 'hsn_enrichment', 'document_requirements', 'packaging_family_search', 'packaging_template_search'], ['How does the Packaging Catalog differ from Classic Product Catalog?', 'Which Service Family should sales choose?', 'Where does Packaging pricing come from?', 'What makes a Packaging family quote-ready?']),
   makeContext('quotes', 'Quote Builder', ['/quotes', '/approval-send', '/leads/*/quote'], 'Quote workspace that prices Packaging lines from the selected Service Family, Pricing Template and entered specifications.', ['page_help', 'quote_compliance', 'pricing_defaults', 'document_requirements', 'packaging_quote_readiness', 'packaging_moq_alternatives', 'packaging_cost_driver_explanation'], ['How was this packaging price calculated?', 'Why did Zipper or another add-on change the quote?', 'Why is this quantity below MOQ?', 'Which template is pricing this line?', 'What happens to this packaging line after quote acceptance?']),
-  makeContext('orders', 'Orders', ['/orders'], 'Accepted quote execution and order follow-through.', ['page_help', 'quote_compliance', 'document_requirements', 'packaging_artwork_status', 'packaging_production_readiness', 'packaging_dispatch_status'], ['Which packaging order needs artwork?', 'Is this order ready for production?', 'What is blocking dispatch?']),
+  makeContext('orders', 'Orders', ['/orders'], 'Accepted quote execution and order follow-through.', ['page_help', 'workflow_status', 'quote_compliance', 'document_requirements', 'packaging_artwork_status', 'packaging_production_readiness', 'packaging_dispatch_status'], ['Which packaging order needs artwork?', 'Is this order ready for production?', 'What is blocking dispatch?'], { allowedActions: ['Explain order blockers', 'Draft an evidence checklist', 'Route to the order workspace'], approvalRequiredActions: ['An authorized person approves release, compliance waivers, dispatch, and order-state changes. Setu Guru provides guidance only.'] }),
   makeContext('compliance', 'Compliance', ['/compliance', '/documents'], 'Compliance workspace for stage-specific document and evidence review.', ['page_help', 'quote_compliance', 'document_requirements', 'hsn_enrichment', 'packaging_material_guidance'], ['What packaging evidence is needed?', 'Is this a quote blocker or dispatch requirement?', 'What material declaration should I request?']),
   makeContext('trade-events', 'Trade Events', ['/trade-events', '/capture'], 'Capture packaging prospects at events and carry the packaging inquiry into Follow-up.', ['page_help', 'lead_search', 'buyer_search', 'supplier_search', 'packaging_family_search', 'packaging_specification_review'], ['What packaging details should I capture at the booth?', 'Which Service Family fits this prospect?', 'What should I ask before creating a quote?', 'How does this event contact reach Quote Builder?']),
   makeContext('admin-organization', 'Admin', ['/admin', '/settings/lists'], 'Organization setup and governance, including Packaging vertical configuration.', ['page_help', 'pricing_defaults', 'document_requirements', 'packaging_template_search', 'packaging_family_search'], ['What must be set up before Packaging quotes work?', 'What should the owner configure first?', 'Which packaging setup is still incomplete?', 'Who can change pricing rules?']),
   makeContext('pricing-calculator', 'Pricing calculator', ['/products', '/quotes', '/admin/product-management'], 'Pricing hierarchy and landed-cost guidance.', ['page_help', 'pricing_defaults', 'margin_benchmark', 'packaging_cost_driver_explanation'], ['Which pricing default is active?', 'Should this be quote-only?', 'What drives this Packaging price?']),
   makeContext('trial', 'Guided Trial', ['/trial'], 'Guided trial workspace for Packaging pricing onboarding.', ['page_help', 'pricing_defaults', 'catalog_search', 'packaging_quote_readiness'], ['How do I validate Packaging dimensional pricing?', 'How do I test a complete packaging quote?']),
-  makeContext('setu-guru', 'Setu Guru', ['/setu-guru'], 'Assistant policy and source guidance.', ['page_help', 'catalog_search', 'lead_search', 'quote_compliance', 'document_requirements', 'margin_benchmark', 'packaging_family_search', 'packaging_template_search', 'packaging_quote_readiness', 'packaging_artwork_status', 'packaging_dispatch_status'], ['What Packaging work needs attention?', 'How is Packaging pricing calculated?', 'What source are you using?']),
+  makeContext('setu-guru', 'Setu Guru', ['/setu-guru', '/mobile/guru'], 'Assistant policy and source guidance.', ['page_help', 'catalog_search', 'lead_search', 'quote_compliance', 'document_requirements', 'margin_benchmark', 'packaging_family_search', 'packaging_template_search', 'packaging_quote_readiness', 'packaging_artwork_status', 'packaging_dispatch_status'], ['What Packaging work needs attention?', 'How is Packaging pricing calculated?', 'What source are you using?']),
   makeContext('growth-agent', 'Growth Center', ['/growth-agent'], 'Packaging Operations intelligence for quote readiness, pricing gaps, artwork/proofs, production, dispatch and repeat orders.', ['page_help', 'lead_search', 'buyer_search', 'supplier_search', 'quote_compliance', 'pricing_defaults', 'document_requirements', 'margin_benchmark', 'packaging_quote_readiness', 'packaging_design_queue', 'packaging_dispatch_status', 'packaging_template_search'], ['Which Packaging quotes are at risk and why?', 'Which pricing templates have setup gaps?', 'Which proofs or production jobs are blocked?', 'Which customers are ready for a repeat order?', 'What packaging cross-sell opportunity is supported by live data?']),
 ];
 
 export function getSetuGuruPageContext(pathname: string) {
-  const match = SETU_GURU_PAGE_CONTEXTS.find((item) => item.routes.some((route) => routeMatchesSetuGuruPath(pathname, route)));
-  return match ?? SETU_GURU_PAGE_CONTEXTS[0];
+  const path = normalizeSetuGuruPath(pathname);
+  // Prefer a specific record route over the generic section prefix.
+  const match = SETU_GURU_PAGE_CONTEXTS.find((item) => item.routes.some((route) => route.includes('/*/') && routeMatchesSetuGuruPath(path, route)))
+    ?? SETU_GURU_PAGE_CONTEXTS.find((item) => item.routes.some((route) => routeMatchesSetuGuruPath(path, route)));
+  return match ?? SETU_GURU_PAGE_CONTEXTS.find((item) => item.routeKey === 'setu-guru')!;
+
 }
 
 let _liveWorkspaceState: SetuGuruPageContext['liveWorkspaceState'] = {};

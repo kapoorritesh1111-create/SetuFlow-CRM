@@ -52,6 +52,8 @@ export function OwnerFilterSelect({ value = '' }: { value?: string }) {
     const params = new URLSearchParams(currentSearchParams.toString());
     if (nextOwner) params.set('owner', nextOwner);
     else params.delete('owner');
+    params.delete('inbox');
+    params.delete('panel');
     params.delete('page');
     params.delete('review');
     if (!params.get('view')) params.set('view', 'review');

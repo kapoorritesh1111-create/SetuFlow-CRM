@@ -2,12 +2,14 @@
 
 import type { ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
+import type { WorkspaceModuleSnapshot } from '@/lib/modules/module-grants';
 import { BrandedMobileTopBar } from './mobile-navigation';
 import { MobileBottomTabs } from './mobile-bottom-tabs';
 import { MobilePermissionsProvider, useMobilePermissions } from './mobile-permissions';
 
 export type MobileSignedInIdentity = {
   name: string;
+  userId?: string;
   initials?: string;
   email?: string | null;
   organizationName?: string | null;
@@ -40,29 +42,31 @@ export function MobileShell({
   signedIn,
   canonical = false,
   organizationId,
+  initialPermissions,
 }: {
   children: ReactNode;
   signedIn?: MobileSignedInIdentity;
   canonical?: boolean;
   organizationId: string;
+  initialPermissions?: WorkspaceModuleSnapshot | null;
 }) {
   const pathname = usePathname();
   const createBar = createBarConfig(pathname);
 
   return (
-    <MobilePermissionsProvider key={organizationId} organizationId={organizationId}>
+    <MobilePermissionsProvider key={`${organizationId}:${signedIn?.userId ?? ""}`} organizationId={organizationId} userId={signedIn?.userId} initialPermissions={initialPermissions}>
     <div
       className="sfm-app min-h-screen min-w-0 overflow-x-clip bg-surface-2 text-slate-950 dark:bg-slate-950 dark:text-white"
       data-feature-flag="feature/mobile_app_v1"
       data-mobile-shell={canonical ? 'canonical' : 'standalone'}
     >
-      <BrandedMobileTopBar signedIn={signedIn} canonical={canonical} />
+      <BrandedMobileTopBar signedIn={signedIn} canonical={canonical} organizationId={organizationId} />
       <MobileWorkspaceConnectivity />
       <main className="mx-auto w-full min-w-0 max-w-[460px] space-y-4 px-3 py-4 pb-[calc(170px+env(safe-area-inset-bottom))] sm:px-4">
         {children}
       </main>
       {createBar ? (
-        <div className="fixed bottom-[86px] left-1/2 z-[450] w-full max-w-[460px] -translate-x-1/2 px-4 pb-3 pt-2">
+        <div data-mobile-create-bar className="fixed bottom-[86px] left-1/2 z-[450] w-full max-w-[460px] -translate-x-1/2 px-4 pb-3 pt-2">
           <a
             href={createBar.href}
             className="block rounded-card bg-brand-800 py-3.5 text-center text-[13.5px] font-semibold text-white shadow-[0_12px_30px_rgba(20,44,84,.35)]"
@@ -78,10 +82,12 @@ export function MobileShell({
 }
 
 function MobileWorkspaceConnectivity() {
-  const { error, loaded, refresh } = useMobilePermissions();
+  const { error, loaded, refresh, accessChanged } = useMobilePermissions();
   if (!loaded || !error) return null;
   return <div role="alert" className="mx-auto max-w-[460px] border-b border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-    <strong>Workspace connection interrupted.</strong> Actions already shown remain subject to server permissions.
-    <button type="button" onClick={refresh} className="ml-2 font-bold underline">Retry</button>
+    {accessChanged ? <><strong>Workspace access has changed.</strong><a href="/mobile" className="ml-2 font-bold underline">Reload workspace</a></> : <>
+      <strong>Workspace connection interrupted.</strong> Actions already shown remain subject to server permissions.
+      <button type="button" onClick={refresh} className="ml-2 font-bold underline">Retry</button>
+    </>}
   </div>;
 }

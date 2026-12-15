@@ -3,7 +3,7 @@
 import { headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { persistActiveOrganization, requireWorkspace } from '@/lib/workspace/auth';
+import { requireWorkspace } from '@/lib/workspace/auth';
 import { createClient } from '@/lib/supabase/server';
 import { type AuditEventType, writeAuditLog } from '@/lib/auditLog';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -928,124 +928,6 @@ export async function revokeInvitation(formData: FormData): Promise<void> {
   revalidatePath('/admin/invitations');
   revalidatePath('/admin/users');
   redirectWithNotice(returnPath, 'invite-revoked');
-}
-
-export async function acceptInvitationByToken(formData: FormData): Promise<void> {
-  const token = String(formData.get('token') ?? '').trim();
-  if (!token) return;
-
-  const supabase = (await createClient()) as any;
-  const { data: auth } = await supabase.auth.getUser();
-  const user = auth.user;
-  if (!user) {
-    redirect(`/login?next=${encodeURIComponent(`/invite/${token}`)}`);
-  }
-
-  const admin = createAdminSupabaseClient() as any;
-  if (!admin || !user) return;
-
-  const tokenHash = hashInvitationToken(token);
-  const { data: invitation, error: invitationError } = await admin
-    .from('organization_invitations')
-    .select('id, organization_id, email, role_id, status, expires_at, accepted_at, revoked_at, token_hash, metadata')
-    .eq('token_hash', tokenHash)
-    .maybeSingle();
-
-  if (invitationError || !invitation) return;
-
-  const inviteEmail = normalizeEmail(invitation.email);
-  const userEmail = normalizeEmail(user.email);
-  if (!userEmail || inviteEmail !== userEmail) return;
-
-  const expiresAt = invitation.expires_at ? new Date(invitation.expires_at) : null;
-  const isExpired = expiresAt ? expiresAt.getTime() < Date.now() : false;
-  if (invitation.status === 'accepted' || invitation.status === 'revoked' || isExpired) return;
-
-  const { error: finalizeError } = await admin.rpc('app_finalize_invitation_acceptance_tx', {
-    p_payload: {
-      invitation_id: invitation.id,
-      organization_id: invitation.organization_id,
-      user_id: user.id,
-      email: user.email ?? invitation.email,
-      full_name: (user.user_metadata as Record<string, unknown> | undefined)?.full_name ?? ((invitation.metadata as Record<string, any> | null)?.invitee?.full_name ?? null),
-      accepted_via: 'existing_session',
-    },
-  });
-
-  if (finalizeError) return;
-
-  persistActiveOrganization(invitation.organization_id);
-
-  revalidatePath('/admin/invitations');
-  revalidatePath('/admin/users');
-  redirect('/dashboard');
-}
-
-export async function registerAndAcceptInvitation(formData: FormData): Promise<void> {
-  const token = String(formData.get('token') ?? '').trim();
-  let fullName = String(formData.get('full_name') ?? '').trim();
-  const username = String(formData.get('username') ?? '').trim();
-  const password = String(formData.get('password') ?? '');
-
-  if (!token || !username || !password) return;
-
-  const admin = createAdminSupabaseClient() as any;
-  if (!admin) return;
-
-  const tokenHash = hashInvitationToken(token);
-  const { data: invitation, error: invitationError } = await admin
-    .from('organization_invitations')
-    .select('id, organization_id, email, role_id, status, expires_at, accepted_at, revoked_at, token_hash, metadata')
-    .eq('token_hash', tokenHash)
-    .maybeSingle();
-  if (invitationError || !invitation) return;
-  if (!fullName) fullName = String((invitation.metadata as Record<string, any> | null)?.invitee?.full_name ?? '').trim();
-
-  const expiresAt = invitation.expires_at ? new Date(invitation.expires_at) : null;
-  const isExpired = expiresAt ? expiresAt.getTime() < Date.now() : false;
-  if (invitation.status === 'accepted' || invitation.status === 'revoked' || isExpired) return;
-
-  const existingUsername = await admin
-    .from('profiles')
-    .select('id')
-    .ilike('username', username)
-    .limit(1);
-  if (Array.isArray(existingUsername?.data) && existingUsername.data.length > 0) return;
-
-  const createUserResult = await admin.auth.admin.createUser({
-    email: invitation.email,
-    password,
-    email_confirm: true,
-    user_metadata: fullName ? { full_name: fullName } : undefined,
-  });
-  const createdUser = createUserResult.data.user;
-  if (!createdUser) return;
-
-  const { error: finalizeError } = await admin.rpc('app_finalize_invitation_acceptance_tx', {
-    p_payload: {
-      invitation_id: invitation.id,
-      organization_id: invitation.organization_id,
-      user_id: createdUser.id,
-      email: invitation.email,
-      full_name: fullName || null,
-      username,
-      accepted_via: 'signup',
-    },
-  });
-
-  if (finalizeError) {
-    await admin.auth.admin.deleteUser(createdUser.id);
-    return;
-  }
-
-  const signInClient = await createClient();
-  await signInClient.auth.signInWithPassword({ email: invitation.email, password });
-
-  persistActiveOrganization(invitation.organization_id);
-
-  revalidatePath('/admin/invitations');
-  revalidatePath('/admin/users');
-  redirect('/dashboard');
 }
 
 function normalizeText(value: FormDataEntryValue | null | undefined) { const text = String(value ?? '').trim(); return text.length > 0 ? text : null; }

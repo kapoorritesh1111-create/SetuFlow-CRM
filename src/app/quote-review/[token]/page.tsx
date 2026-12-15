@@ -1,13 +1,17 @@
+import { packagingQuantityDisplay } from '@/features/quotes/logic/packaging-quantity-display';
 import { quoteLineGst } from '@/lib/quotes/stark-label-gst';
 import {resolveFrameQuotePresentation} from '@/lib/packaging-pricing-v5/customer-quote-unit';
 import { notFound } from 'next/navigation';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import type { Metadata } from 'next';
+import { isStarkQuoteIssuanceToken, readStarkIssuedQuoteReview } from '@/lib/quotes/stark-quote-issuance';
 import QuoteDecisionForm from './quote-decision-form';
 import QuoteVolumeOptionAction from './quote-volume-option-action';
 import { customerVolumeSuggestions } from '@/lib/packaging-pricing-v5/volume-suggestions';
 import { isStarkPackmateOrganization, STARK_PACKMATE_POLICY, STARK_PACKMATE_POLICY_TITLE, STARK_PACKMATE_POLICY_INTRO, STARK_PACKMATE_POLICY_ACKNOWLEDGEMENT } from '@/lib/quotes/stark-packmate-policy';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { robots: { index: false, follow: false }, referrer: 'no-referrer' };
 
 function money(value: unknown, currency: string) {
   const amount = Number(value ?? 0);
@@ -31,13 +35,85 @@ function formatDate(value: unknown) {
   return Number.isNaN(date.getTime()) ? raw : date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+type IssuedReview = NonNullable<Awaited<ReturnType<typeof readStarkIssuedQuoteReview>>>;
+const ISSUED_REVIEW_STATUS = {
+  open: null,
+  expired: 'This quotation has expired. Ask Stark Packmate for a current copy.',
+  superseded: 'This version is no longer open for a decision. Ask Stark Packmate for the latest quotation.',
+  approved: 'This quotation was approved and signed.',
+  rejected: 'This quotation was rejected.',
+  revision_requested: 'Your revision request was recorded. Stark Packmate will share a new version when it is ready.',
+} as const;
+
+function StarkIssuedQuoteReview({ token, issued }: { token: string; issued: IssuedReview }) {
+  // Do not reconstruct totals, line details, product media or policy from live
+  // CRM tables for issued links; the exact document is the offer the buyer saw.
+  const pdf = `/api/public/stark-quote-pdf/${encodeURIComponent(issued.quoteId)}?token=${encodeURIComponent(token)}`;
+  const status = ISSUED_REVIEW_STATUS[issued.state];
+  const recordedAt = issued.decisionAt ? new Date(issued.decisionAt) : null;
+  return (
+    <main className="min-h-screen bg-slate-50 px-4 py-8 text-slate-950 sm:px-6">
+      <div className="mx-auto max-w-3xl space-y-5">
+        <header className="rounded-3xl bg-slate-950 p-6 text-white sm:p-8">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">Stark Packmate</p>
+          <h1 className="mt-2 text-3xl font-bold">Quotation {issued.quoteNumber || ''}</h1>
+          <p className="mt-3 text-sm text-slate-200">
+            {issued.versionNo ? `Version ${issued.versionNo} · ` : ''}Valid through {formatDate(issued.validUntil)}
+          </p>
+        </header>
+
+        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm" aria-labelledby="quotation-package">
+          <h2 id="quotation-package" className="text-xl font-bold">Quotation and Terms &amp; Conditions</h2>
+          <p className="mt-2 text-sm text-slate-600">
+            Open the issued PDF to review the product details, prices and Stark Packmate Terms &amp; Conditions for this version.
+          </p>
+          <div className="mt-5 flex flex-wrap gap-3">
+            <a href={pdf} target="_blank" rel="noopener noreferrer" className="rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white">Open quotation PDF</a>
+            <a href={`${pdf}&download=1`} className="rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-800">Download PDF</a>
+          </div>
+        </section>
+
+        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm" aria-labelledby="quotation-decision">
+          <h2 id="quotation-decision" className="text-xl font-bold">Your decision</h2>
+          {issued.state === 'open' ? (
+            <>
+              <p className="mt-2 text-sm text-slate-600">
+                Review the PDF and its Terms &amp; Conditions before approving and signing this version. You can also request a revision or reject the quotation.
+              </p>
+              <QuoteDecisionForm token={token} />
+            </>
+          ) : (
+            <div className="mt-3 rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
+              <p className="font-semibold">{status}</p>
+              {issued.state === 'approved' && issued.signerName ? <p className="mt-2">Signed by {issued.signerName}</p> : null}
+              {recordedAt && !Number.isNaN(recordedAt.getTime()) ? (
+                <time className="mt-1 block text-slate-600" dateTime={recordedAt.toISOString()}>
+                  Recorded {recordedAt.toLocaleDateString('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })}
+                </time>
+              ) : null}
+            </div>
+          )}
+        </section>
+      </div>
+    </main>
+  );
+}
+
 export default async function PublicQuoteReviewPage({ params }: { params: { token: string } }) {
   const token = String(params.token || '').trim();
   if (!token || token.length < 32) notFound();
-  const admin = createAdminSupabaseClient() as any;
+  const admin = createAdminSupabaseClient();
   if (!admin) notFound();
 
-  const { data: quotes, error: quoteError } = await admin
+  if (token.startsWith('starkq1_')) {
+    if (!isStarkQuoteIssuanceToken(token)) notFound();
+    const issued = await readStarkIssuedQuoteReview(admin, { token });
+    if (!issued) notFound();
+    return <StarkIssuedQuoteReview token={token} issued={issued} />;
+  }
+
+  const legacyAdmin = admin as any;
+  const { data: quotes, error: quoteError } = await legacyAdmin
     .from('quotes')
     .select('id,organization_id,lead_id,current_version_id,quote_number,status,currency,display_currency,valid_until,notes_customer,industry_metadata')
     .contains('industry_metadata', { customer_review_token: token })
@@ -46,21 +122,21 @@ export default async function PublicQuoteReviewPage({ params }: { params: { toke
   const quote = quotes[0];
 
   const [{ data: lead }, { data: lines }, { data: attachments }, { data: org }, { data: quoteVersion }] = await Promise.all([
-    admin.from('leads').select('company_name,contact_name').eq('id', quote.lead_id).eq('organization_id', quote.organization_id).maybeSingle(),
-    admin.from('quote_line_items').select('id,line_type,product_id,quantity,unit_price,currency,notes,input_snapshot_json,pricing_breakdown_json,calculation_version,packaging_family_id,packaging_product_variation_id,packaging_kld_file_id,packaging_size_profile_v5_id').eq('quote_id', quote.id).order('created_at'),
-    admin.from('lead_attachments').select('id,file_name,mime_type,attachment_type,created_at').eq('lead_id', quote.lead_id).eq('organization_id', quote.organization_id).order('created_at', { ascending: true }),
-    admin.from('organizations').select('id,name,legal_name,logo_url').eq('id', quote.organization_id).maybeSingle(),
-    quote.current_version_id ? admin.from('quote_versions').select('id,valid_until,pricing_basis,customer_message').eq('quote_id',quote.id).eq('id',quote.current_version_id).maybeSingle() : Promise.resolve({data:null}),
+    legacyAdmin.from('leads').select('company_name,contact_name').eq('id', quote.lead_id).eq('organization_id', quote.organization_id).maybeSingle(),
+    legacyAdmin.from('quote_line_items').select('id,line_type,product_id,quantity,unit_price,currency,notes,input_snapshot_json,pricing_breakdown_json,calculation_version,packaging_family_id,packaging_product_variation_id,packaging_kld_file_id,packaging_size_profile_v5_id').eq('quote_id', quote.id).order('created_at'),
+    legacyAdmin.from('lead_attachments').select('id,file_name,mime_type,attachment_type,created_at').eq('lead_id', quote.lead_id).eq('organization_id', quote.organization_id).order('created_at', { ascending: true }),
+    legacyAdmin.from('organizations').select('id,name,legal_name,logo_url').eq('id', quote.organization_id).maybeSingle(),
+    quote.current_version_id ? legacyAdmin.from('quote_versions').select('id,valid_until,pricing_basis,customer_message').eq('quote_id',quote.id).eq('id',quote.current_version_id).maybeSingle() : Promise.resolve({data:null}),
   ]);
 
   const lineIds = (lines ?? []).map((l:any)=>l.id).filter(Boolean);
-  const { data: proofs } = lineIds.length ? await admin.from('packaging_proofs').select('id,quote_line_item_id,version,file_path,file_name,mime_type,status,uploaded_at').eq('organization_id', quote.organization_id).in('quote_line_item_id', lineIds).order('version',{ascending:false}) : { data: [] };
+  const { data: proofs } = lineIds.length ? await legacyAdmin.from('packaging_proofs').select('id,quote_line_item_id,version,file_path,file_name,mime_type,status,uploaded_at').eq('organization_id', quote.organization_id).in('quote_line_item_id', lineIds).order('version',{ascending:false}) : { data: [] };
   const latestProofByLine = new Map<string,any>();
   for (const proof of (proofs ?? []) as any[]) if (!latestProofByLine.has(String(proof.quote_line_item_id))) latestProofByLine.set(String(proof.quote_line_item_id),proof);
   const proofUrlByLine = new Map<string,string>();
   for (const [lineId,proof] of latestProofByLine.entries()) {
     if (!proof?.file_path) continue;
-    const { data } = await admin.storage.from('lead-attachments').createSignedUrl(proof.file_path,60*60);
+    const { data } = await legacyAdmin.storage.from('lead-attachments').createSignedUrl(proof.file_path,60*60);
     if (data?.signedUrl) proofUrlByLine.set(lineId,data.signedUrl);
   }
 
@@ -71,21 +147,21 @@ export default async function PublicQuoteReviewPage({ params }: { params: { toke
   const constructionIds = [...new Set((lines ?? []).map((l:any)=>l.input_snapshot_json?.input?.construction_id ?? l.input_snapshot_json?.construction_id).filter(Boolean).map(String))];
 
   const [{ data: products }, { data: families }, { data: variations }, { data: klds }, { data: constructions }] = await Promise.all([
-    productIds.length ? admin.from('products').select('id,name,description,image_url,brand_name,pack_size').in('id', productIds) : Promise.resolve({ data: [] }),
-    familyIds.length ? admin.from('packaging_service_families').select('id,name,description').in('id', familyIds) : Promise.resolve({ data: [] }),
-    variationIds.length ? admin.from('packaging_product_variations').select('id,name,capacity_label,dimension_label,width_mm,height_mm,bottom_gusset_each_mm').in('id', variationIds) : Promise.resolve({ data: [] }),
-    kldIds.length ? admin.from('packaging_kld_files').select('id,file_name,public_token,spec_key').in('id', kldIds) : Promise.resolve({ data: [] }),
-    constructionIds.length ? admin.from('packaging_constructions_v5').select('id,name,finish_type,barrier_type,sealant_code,layer_count').eq('organization_id',quote.organization_id).in('id',constructionIds) : Promise.resolve({data:[]}),
+    productIds.length ? legacyAdmin.from('products').select('id,name,description,image_url,brand_name,pack_size').in('id', productIds) : Promise.resolve({ data: [] }),
+    familyIds.length ? legacyAdmin.from('packaging_service_families').select('id,name,description').in('id', familyIds) : Promise.resolve({ data: [] }),
+    variationIds.length ? legacyAdmin.from('packaging_product_variations').select('id,name,capacity_label,dimension_label,width_mm,height_mm,bottom_gusset_each_mm').in('id', variationIds) : Promise.resolve({ data: [] }),
+    kldIds.length ? legacyAdmin.from('packaging_kld_files').select('id,file_name,public_token,spec_key').in('id', kldIds) : Promise.resolve({ data: [] }),
+    constructionIds.length ? legacyAdmin.from('packaging_constructions_v5').select('id,name,finish_type,barrier_type,sealant_code,layer_count').eq('organization_id',quote.organization_id).in('id',constructionIds) : Promise.resolve({data:[]}),
   ]);
 
   // Customer brochures are served by the existing token-validated brochure route, never by raw storage paths.
   const uniqueFamilyIds=[...new Set(familyIds.map(String))];
   const {data:brochureMappings,error:brochureMappingError}=uniqueFamilyIds.length
-    ? await admin.from('catalog_brochure_families').select('packaging_family_id,brochure_id').in('packaging_family_id',uniqueFamilyIds)
+    ? await legacyAdmin.from('catalog_brochure_families').select('packaging_family_id,brochure_id').in('packaging_family_id',uniqueFamilyIds)
     : {data:[],error:null};
   const brochureIds=[...new Set((brochureMappings??[]).map((m:any)=>String(m.brochure_id)))];
   const {data:activeBrochures,error:brochureError}=brochureIds.length
-    ? await admin.from('catalog_brochures').select('id,name').eq('organization_id',quote.organization_id).eq('is_active',true).in('id',brochureIds)
+    ? await legacyAdmin.from('catalog_brochures').select('id,name').eq('organization_id',quote.organization_id).eq('is_active',true).in('id',brochureIds)
     : {data:[],error:null};
   // Fail closed: never show stale or unapproved brochures when either lookup fails.
   const approvedBrochureIds=new Set((brochureMappingError||brochureError?[]:activeBrochures??[]).map((b:any)=>String(b.id)));
@@ -182,6 +258,8 @@ export default async function PublicQuoteReviewPage({ params }: { params: { toke
               const name = product?.name || variation?.name || family?.name || line.notes || `Packaging item ${index + 1}`;
               const lineTotal = Number(line.quantity || 0) * Number(line.unit_price || 0);
               const view=resolveFrameQuotePresentation(line);
+              const quantity = packagingQuantityDisplay({ unit: view.unit, quantity: view.displayQuantity,
+                estimatedUnits: view.productionQuantity, supplyForm: input.supply_form, currency: line.currency || currency });
               const alternatives = customerVolumeSuggestions(
                 line.quantity,
                 line.unit_price,
@@ -207,7 +285,7 @@ export default async function PublicQuoteReviewPage({ params }: { params: { toke
                     <div className="min-w-0 flex-1"><h3 className="text-lg font-black">{name}</h3><p className="mt-1 text-sm font-semibold text-slate-500">{isCustomSize
                       ? `Stand Up Pouch · ${dimensionText}`
                       : (snapshot.spec_summary || line.notes || family?.description || product?.description || 'Packaging specification as quoted.').replace(/\s*[·|,-]?\s*Packaging pricing v\d+\b/gi, '')}</p><div className="mt-3 flex flex-wrap gap-2 text-xs font-bold text-slate-600">{variation?.capacity_label ? <span className="rounded-full bg-slate-100 px-3 py-1">{variation.capacity_label}</span> : null}{dimensionText ? <span className="rounded-full bg-slate-100 px-3 py-1">Size: {dimensionText}</span> : null}{constructionName ? <span className="rounded-full bg-slate-100 px-3 py-1">Construction: {constructionName}</span> : null}{finishSpec ? <span className="rounded-full bg-slate-100 px-3 py-1">Finish: {label(finishSpec)}</span> : null}{supplyForm ? <span className="rounded-full bg-slate-100 px-3 py-1">Form: {supplyForm}</span> : null}{printSpec ? <span className="rounded-full bg-slate-100 px-3 py-1">Print: {String(printSpec)}</span> : null}{input.zipper ? <span className="rounded-full bg-slate-100 px-3 py-1">Zipper</span> : null}</div></div>
-                    <div className="text-right"><div className="text-sm font-bold text-slate-500">{view.isFrame?view.displayQuantity.toLocaleString('en-IN',{maximumFractionDigits:2}):Number(line.quantity||0).toLocaleString()} {view.isFrame?view.unit:'pcs'} × {money(view.isFrame?view.displayPrice:line.unit_price, line.currency || currency)} / {view.isFrame?view.unit:'pc'}</div><div className="mt-1 text-lg font-black">{money(lineTotal, line.currency || currency)}</div></div>
+                    <div className="text-right"><div className="text-sm font-bold text-slate-500">{quantity.quantityLabel} × {money(view.isFrame?view.displayPrice:line.unit_price, line.currency || currency)} / {view.unit==='kg'?'kg':'pc'}</div>{quantity.estimatedOutputLabel ? <div className="mt-1 text-xs font-semibold text-slate-500">{quantity.estimatedOutputLabel}</div> : null}<div className="mt-1 text-lg font-black">{money(lineTotal, line.currency || currency)}</div></div>
                   </div>
 
                   {alternatives.length && !isRoll ? <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">

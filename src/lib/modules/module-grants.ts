@@ -21,3 +21,11 @@ export function isModuleEnabled(enabledModules: ReadonlySet<ModuleKey>, moduleKe
 export function getModuleForPath(pathname: string): ModuleDefinition | null { const cleanPath = pathname.split('?')[0] || '/'; return MODULE_DEFINITIONS.flatMap((moduleDef) => moduleDef.routes.map((route) => ({ moduleDef, route }))).filter(({ route }) => cleanPath === route || cleanPath.startsWith(route + '/')).sort((a, b) => b.route.length - a.route.length)[0]?.moduleDef ?? null; }
 export function isPathEnabled(pathname: string, enabledModules: ReadonlySet<ModuleKey>) { const moduleDef = getModuleForPath(pathname); return !moduleDef || enabledModules.has(moduleDef.key); }
 export function getModuleForNavHref(href: string): ModuleDefinition | null { return getModuleForPath(href); }
+
+/** Verified server/bootstrap payload for a particular signed-in workspace. */
+export type WorkspaceModuleSnapshot = {
+  organizationId: string;
+  userId: string;
+  grants: OrgModuleGrant[];
+  canAccessAdmin: boolean;
+};

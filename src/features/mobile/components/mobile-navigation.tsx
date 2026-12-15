@@ -14,6 +14,8 @@ import { UserAvatar } from "@/components/ui/user-avatar";
 import type { MobileSignedInIdentity } from "./mobile-shell";
 import { MetricGrid, MetricTile, SegmentedControl } from './primitives';
 import { useMobilePermissions } from './mobile-permissions';
+import { profileGuruHref } from '../lib/guru-return';
+import { MobileChatNotificationBell } from '@/components/notifications/mobile-chat-notification-bell';
 
 type MobileScope = 'all' | 'buyer' | 'supplier';
 
@@ -81,7 +83,8 @@ function scopedHref(baseHref: string, scope: MobileScope) {
   return `${baseHref}${separator}mode=${modeParam(scope)}`;
 }
 
-export function BrandedMobileTopBar({ signedIn }: { signedIn?: MobileSignedInIdentity; canonical?: boolean }) {
+export function BrandedMobileTopBar({ signedIn, organizationId }: { signedIn?: MobileSignedInIdentity; canonical?: boolean; organizationId: string }) {
+  const router = useRouter();
   const { enabled: topModules } = useMobilePermissions();
   const canShareVCard = topModules.has('vcard') && Boolean(signedIn?.shareHref);
   const canUseGuru = topModules.has('setu_guru');
@@ -110,18 +113,22 @@ export function BrandedMobileTopBar({ signedIn }: { signedIn?: MobileSignedInIde
             <p className="mt-0.5 truncate text-xs font-semibold text-white/70">{firstName} · {dateLabel || "Today"}</p>
           </div>
           {canCapture ? <button type="button" onClick={() => setCaptureOpen(true)} className="grid h-11 w-11 place-items-center rounded-2xl border border-teal-300/30 bg-teal-500 text-lg font-bold text-white shadow-[0_12px_30px_rgba(53,159,145,.35)]" aria-label="Quick capture" title="Quick capture">+</button> : null}
-          <Link href="/mobile/notifications" className="relative grid h-11 w-11 place-items-center rounded-2xl border border-white/10 bg-white/10 text-white transition hover:bg-white/15" aria-label="Open notifications" title="Notifications"><SetuIcon name="bell" className="h-5 w-5" /></Link>
+          <MobileChatNotificationBell organizationId={organizationId} userId={signedIn?.userId} />
           <button type="button" onClick={() => setOpen(true)} className="grid h-11 w-11 place-items-center rounded-full" title={`Signed in as ${displayName}`} aria-label="Open profile settings"><UserAvatar name={displayName} email={signedIn?.email} avatarUrl={signedIn?.avatarUrl} initials={initials} size="md" className="ring-1 ring-white/20" /></button>
         </div>
       </header>
-      <MobileActionDrawer open={open} onClose={() => setOpen(false)} signedIn={signedIn} canShareVCard={canShareVCard} canUseGuru={canUseGuru} canUseDocuments={topModules.has('orders_compliance')} onShareVCard={() => setShareOpen(true)} />
+      <MobileActionDrawer open={open} onClose={() => setOpen(false)} signedIn={signedIn} canShareVCard={canShareVCard} canUseGuru={canUseGuru} canUseDocuments={topModules.has('orders_compliance')} onOpenGuru={() => {
+        setOpen(false);
+        const entryId = globalThis.crypto?.randomUUID?.() ?? String(Date.now());
+        router.push(profileGuruHref(window, entryId));
+      }} onShareVCard={() => setShareOpen(true)} />
       <MobileVCardShareSheet open={shareOpen} onClose={() => setShareOpen(false)} signedIn={signedIn} />
       <QuickCaptureSheet open={captureOpen} onClose={() => setCaptureOpen(false)} canCreateLeads={topModules.has('full_crm')} canUseTradeShow={topModules.has('trade_show')} />
     </>
   );
 }
 
-export function MobileActionDrawer({ open, onClose, signedIn, onShareVCard, canShareVCard = false, canUseGuru = false, canUseDocuments = false }: { open: boolean; onClose: () => void; canonical?: boolean; signedIn?: MobileSignedInIdentity; onShareVCard?: () => void; canShareVCard?: boolean; canUseGuru?: boolean; canUseDocuments?: boolean }) {
+export function MobileActionDrawer({ open, onClose, signedIn, onShareVCard, onOpenGuru, canShareVCard = false, canUseGuru = false, canUseDocuments = false }: { open: boolean; onClose: () => void; canonical?: boolean; signedIn?: MobileSignedInIdentity; onShareVCard?: () => void; onOpenGuru?: () => void; canShareVCard?: boolean; canUseGuru?: boolean; canUseDocuments?: boolean }) {
   if (!open) return null;
   const displayName = signedIn?.name ?? "SETU Flow user";
   const initials = signedIn?.initials ?? initialsFrom(displayName);
@@ -138,7 +145,12 @@ export function MobileActionDrawer({ open, onClose, signedIn, onShareVCard, canS
           </div>
         </div>
         <div className="mt-4 grid gap-2">
-          {canUseGuru ? <Link href="/mobile/guru" onClick={onClose} className="flex min-h-12 items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3 font-black text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-white"><span>✦</span>Ask Setu Guru</Link> : null}
+          {canUseGuru ? <Link href="/mobile/guru" onClick={(event) => {
+            if (!onOpenGuru) { onClose(); return; }
+            if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            onOpenGuru();
+          }} className="flex min-h-12 items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3 font-black text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-white"><span>✦</span>Ask Setu Guru</Link> : null}
           {canShareVCard ? <button type="button" onClick={() => { onClose(); onShareVCard?.(); }} className="flex min-h-12 items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-3 text-left font-black text-blue-800 shadow-sm dark:border-blue-900 dark:bg-blue-950/40 dark:text-sky-200"><span>📇</span>Share vCard</button> : null}
           {canShareVCard ? <Link href="/card" onClick={onClose} className="flex min-h-12 items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3 font-black text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-white"><span>👤</span>Profile card</Link> : null}
           {canUseDocuments ? <Link href="/documents" onClick={onClose} className="flex min-h-12 items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3 font-black text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-white"><span>📄</span>Documents</Link> : null}

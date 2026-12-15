@@ -152,7 +152,12 @@ Build these ~15 primitives in `src/components/ui/`; everything in `features/` co
 2. No `font-black` / `font-extrabold` outside `src/app/(marketing)`-type routes.
 3. New status-like UI must map through a semantic mapper (`getStatusTone`-family), not local class strings.
 4. `globals.css` may contain resets and token imports only — no feature patches, no `!important` DOM-shape selectors. Fix the component instead.
-5. Enforce with a repo test (the project already has this culture): grep-based `design-tokens.test.mjs` failing on rule 1–2 regressions in changed files.
+5. Run `node --test tests/design-tokens.test.mjs` for the product class rules.
+   The legacy migration file records exact existing usages per file and utility,
+   not a repo-wide allowance. A new file, different utility, or extra occurrence
+   does not inherit unused allowances from another file. Migrate legacy usages
+   to tokens as you work and remove the corresponding entries; do not refresh
+   the file to permit new usages.
 
 **Migration order (each step is shippable):**
 

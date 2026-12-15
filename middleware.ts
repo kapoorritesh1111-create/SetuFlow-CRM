@@ -1,6 +1,7 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { isPublicInvitationPath } from '@/lib/invitation-route';
 
 const workspaceRedirects: Record<string, string> = {
   '/workspace/dashboard': '/dashboard',
@@ -102,6 +103,7 @@ const PUBLIC_EXACT_PATHS = new Set([
   '/forgot-password',
   '/reset-password',
   '/onboarding',
+  '/onboarding/received',
   '/privacy',
   '/terms',
 ]);
@@ -131,7 +133,7 @@ function hasSupabaseMiddlewareEnv() {
 }
 
 function isPublicPath(pathname: string) {
-  return PUBLIC_EXACT_PATHS.has(pathname) || PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  return PUBLIC_EXACT_PATHS.has(pathname) || isPublicInvitationPath(pathname) || PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
 function isProtectedApiPath(pathname: string) {

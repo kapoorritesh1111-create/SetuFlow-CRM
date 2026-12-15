@@ -36,7 +36,7 @@ function ActionCard({ href, title, description, icon, featured = false }: {
 }
 
 export default function MobileHomePage() {
-  const { enabled, canAccessAdmin, loaded, error: grantsError, refresh } = useMobilePermissions();
+  const { organizationId, enabled, canAccessAdmin, loaded, error: grantsError, accessChanged, refresh } = useMobilePermissions();
   const crm = enabled.has('full_crm');
   const tradeShow = enabled.has('trade_show');
   const guru = enabled.has('setu_guru');
@@ -45,9 +45,16 @@ export default function MobileHomePage() {
 
   const [pulse, setPulse] = useState<WorkspacePulse | null>(null);
   const [pulseError, setPulseError] = useState(false);
+  const [pulseRetry, setPulseRetry] = useState(0);
+  const activePulse = pulse?.organizationId === organizationId ? pulse : null;
   useEffect(() => {
     if (!loaded || !crm) return;
     const controller = new AbortController();
+    setPulseError(false);
+    const deadline = window.setTimeout(() => {
+      controller.abort();
+      setPulseError(true);
+    }, 7000);
     fetch('/api/mobile/workspace-summary', { cache: 'no-store', signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error('Summary unavailable');
@@ -55,12 +62,18 @@ export default function MobileHomePage() {
       })
       .then(data => {
         if (controller.signal.aborted) return;
+        if (data.organizationId !== organizationId) {
+          setPulse(null);
+          setPulseError(true);
+          return;
+        }
         setPulse(data);
         setPulseError(Boolean(data.partial));
       })
-      .catch(() => { if (!controller.signal.aborted) setPulseError(true); });
-    return () => controller.abort();
-  }, [crm, loaded]);
+      .catch(() => { if (!controller.signal.aborted) setPulseError(true); })
+      .finally(() => window.clearTimeout(deadline));
+    return () => { window.clearTimeout(deadline); controller.abort(); };
+  }, [crm, loaded, organizationId, pulseRetry]);
 
   const primaryActions = [
     ...(crm ? [
@@ -87,21 +100,23 @@ export default function MobileHomePage() {
         {canAccessAdmin ? <Link href="/mobile/owner" className="mt-4 inline-flex min-h-11 items-center rounded-xl bg-brand-800 px-4 text-xs font-bold text-white">Open owner command center <span className="ml-2">›</span></Link> : null}
       </section>
 
-      {!loaded ? <p role="status" className="rounded-2xl border border-line bg-surface-1 p-4 text-sm text-content-muted">Loading your workspace…</p> : null}
+      {!loaded ? <p role="status" className="rounded-2xl border border-line bg-surface-1 p-4 text-sm text-content-muted">Loading your workspace… <a href="/mobile" className="ml-2 inline-flex min-h-11 items-center font-semibold underline">Reload workspace</a></p> : null}
       {loaded && grantsError ? <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-        <p className="font-semibold">Workspace permissions could not load.</p>
-        <p className="mt-1">No permissions have been changed. Retry your connection.</p>
-        <button type="button" onClick={refresh} className="mt-2 min-h-11 font-bold underline">Retry permissions</button>
+        <p className="font-semibold">{accessChanged ? 'Workspace access has changed.' : 'Workspace permissions could not load.'}</p>
+        {accessChanged ? <a href="/mobile" className="mt-2 inline-flex min-h-11 items-center font-bold underline">Reload workspace</a>
+          : <><p className="mt-1">No permissions have been changed. Retry your connection.</p>
+            <button type="button" onClick={refresh} className="mt-2 min-h-11 font-bold underline">Retry permissions</button></>}
       </div> : null}
 
       {crm && loaded ? <section className="space-y-2" aria-label="Live workspace summary">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-content-primary">Workspace at a glance</h2>
-          <span className="text-[10px] font-medium text-content-muted">{pulseError ? 'Data unavailable' : pulse ? 'Live CRM data' : 'Loading…'}</span>
+          <span className="text-[10px] font-medium text-content-muted">{pulseError ? 'Data unavailable' : activePulse ? 'Live CRM data' : 'Loading…'}</span>
+          {pulseError ? <button type="button" onClick={() => setPulseRetry(current => current + 1)} className="min-h-11 text-xs font-semibold underline">Retry summary</button> : null}
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <PulseValue value={pulse?.leads ?? null} label="Visible leads" href="/leads" />
-          <PulseValue value={pulse?.quotes ?? null} label="Visible quotations" href="/quotes" />
+          <PulseValue value={activePulse?.leads ?? null} label="Visible leads" href="/leads" />
+          <PulseValue value={activePulse?.quotes ?? null} label="Visible quotations" href="/quotes" />
         </div>
       </section> : null}
 

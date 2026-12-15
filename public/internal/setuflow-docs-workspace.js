@@ -463,6 +463,22 @@ const Docs = (() => {
     <div class="mod-card-dep">&#8592; Requires <b>Quotes</b> accepted</div>
   </div>
 
+  <div class="mod-card mod-card--teal">
+    <div class="mod-card-head">
+      <div class="mod-card-icon">&#128196;</div>
+      <div>
+        <div class="mod-card-name">Quick Quote</div>
+        <code class="mod-card-route">/quick-quote</code>
+      </div>
+    </div>
+    <ul class="mod-card-bullets">
+      <li>Compare published packaging prices using the service families available to your organization.</li>
+      <li>View internal estimates before entering customer details.</li>
+    </ul>
+    <div class="mod-card-signal">This workspace cannot issue a quote number, create a public quote link, or send an estimate.</div>
+    <div class="mod-card-dep">&#8594; Use <b>Quotes</b> to create a customer quotation.</div>
+  </div>
+
 </div>
 
 <div class="mod-group-label">Operations &amp; Reference</div>
@@ -543,7 +559,7 @@ const Docs = (() => {
       <div class="mod-card-icon">&#10024;</div>
       <div>
         <div class="mod-card-name">Growth Center</div>
-        <code class="mod-card-route">/growth-agent</code>
+        <code class="mod-card-route">/growth-agent &nbsp; /growth-center (redirect)</code>
       </div>
       <span class="mod-ready-badge">&#10003; Ready signal</span>
     </div>
@@ -555,6 +571,86 @@ const Docs = (() => {
     </ul>
     <div class="mod-card-signal">Every recommendation is assistive — sends, price changes, and price-list activation always require explicit human action.</div>
     <div class="mod-card-dep">&#8594; Reads from <b>Leads</b>, <b>Quotes</b>, <b>Products</b>, <b>Trade Events</b></div>
+  </div>
+
+  <div class="mod-card mod-card--purple">
+    <div class="mod-card-head">
+      <div class="mod-card-icon">&#9998;</div>
+      <div>
+        <div class="mod-card-name">Design Workspace</div>
+        <code class="mod-card-route">/design-queue</code>
+      </div>
+    </div>
+    <ul class="mod-card-bullets">
+      <li>Track sales design requests, claim or assign jobs according to role, and see upcoming due dates.</li>
+      <li>Review proofs and track customer feedback and required revisions against a quote line.</li>
+    </ul>
+    <div class="mod-card-signal">Available in packaging workspaces. Design users have a personal queue; workspace managers can assign jobs.</div>
+  </div>
+
+  <div class="mod-card mod-card--amber">
+    <div class="mod-card-head">
+      <div class="mod-card-icon">&#128230;</div>
+      <div>
+        <div class="mod-card-name">Dispatch Board</div>
+        <code class="mod-card-route">/dispatch-board</code>
+      </div>
+    </div>
+    <ul class="mod-card-bullets">
+      <li>Track accepted packaging quote lines from the catalog and custom configurator in one production queue.</li>
+      <li>See the current stage and design readiness even for work that is not yet ready to print.</li>
+    </ul>
+    <div class="mod-card-signal">Printing and later production stages require a final customer-provided or approved design.</div>
+  </div>
+
+</div>
+
+<div class="mod-group-label">People &amp; Communications</div>
+<div class="mod-card-grid">
+
+  <div class="mod-card mod-card--blue">
+    <div class="mod-card-head">
+      <div class="mod-card-icon">&#128100;</div>
+      <div>
+        <div class="mod-card-name">Contacts</div>
+        <code class="mod-card-route">/contacts</code>
+      </div>
+    </div>
+    <ul class="mod-card-bullets">
+      <li>Find, create, and maintain individual contacts in the organization workspace.</li>
+      <li>Link a contact to the matching CRM record and choose a primary contact where needed.</li>
+    </ul>
+    <div class="mod-card-signal">Contacts are independent records. Linking or archiving a contact does not change a lead.</div>
+  </div>
+
+  <div class="mod-card mod-card--teal">
+    <div class="mod-card-head">
+      <div class="mod-card-icon">&#128197;</div>
+      <div>
+        <div class="mod-card-name">Calendar</div>
+        <code class="mod-card-route">/calendar</code>
+      </div>
+    </div>
+    <ul class="mod-card-bullets">
+      <li>See scheduled work in the desktop or mobile calendar and open relevant records.</li>
+      <li>Open a lead's calendar context from the CRM instead of searching for its events manually.</li>
+    </ul>
+    <div class="mod-card-signal">Calendar requires an active organization membership.</div>
+  </div>
+
+  <div class="mod-card mod-card--navy">
+    <div class="mod-card-head">
+      <div class="mod-card-icon">&#9993;</div>
+      <div>
+        <div class="mod-card-name">Setu Mail</div>
+        <code class="mod-card-route">/mail</code>
+      </div>
+    </div>
+    <ul class="mod-card-bullets">
+      <li>Open the workspace inbox and compose or reply using a connected mailbox.</li>
+      <li>Desktop and mobile use layouts tailored to the screen size.</li>
+    </ul>
+    <div class="mod-card-signal">Available only to workspaces with the Setu Mail module enabled.</div>
   </div>
 
 </div>

@@ -138,14 +138,15 @@ export function parsePdfImage(buffer: Buffer, type?: string | null): PdfImage | 
   return pngImage(buffer);
 }
 
-export async function loadOrganizationLogo(db: any, organizationId: string, org?: any): Promise<PdfImage | null> {
+export async function loadOrganizationLogo(db: any, organizationId: string, org?: any, usage: 'workspace' | 'quote' = 'workspace'): Promise<PdfImage | null> {
   try {
     const { data: brandSettings } = await db
       .from('organization_brand_settings')
-      .select('workspace_logo_storage_path')
+      .select('workspace_logo_storage_path,quote_logo_storage_path')
       .eq('organization_id', organizationId)
       .maybeSingle();
-    const path = safeLogoPath((brandSettings as any)?.workspace_logo_storage_path ?? org?.logo_storage_path);
+    const path = safeLogoPath((usage === 'quote' ? brandSettings?.quote_logo_storage_path : null)
+      ?? brandSettings?.workspace_logo_storage_path ?? org?.logo_storage_path);
     if (!path) return null;
     const { data, error } = await db.storage.from(LOGO_BUCKET).download(path);
     if (error || !data) return null;
