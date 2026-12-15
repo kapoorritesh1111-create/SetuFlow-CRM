@@ -4,6 +4,10 @@ import { useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
+function openGuru() {
+  window.dispatchEvent(new Event('setu-guru:open'));
+}
+
 function contextCopy(context: string | null) {
   if (context === 'trade-events') {
     return {
@@ -28,11 +32,10 @@ export function SetuGuruPageClient() {
   const copy = useMemo(() => contextCopy(searchParams.get('context')), [searchParams]);
 
   useEffect(() => {
-    const timers = [150, 450, 900].map((delay) => window.setTimeout(() => {
-      const launcher = document.querySelector<HTMLButtonElement>('button[aria-label="Toggle Setu Guru"]');
-      launcher?.click();
-    }, delay));
-    return () => timers.forEach((timer) => window.clearTimeout(timer));
+    // Let the shell install its listener before requesting an idempotent open.
+    // Repeated clicks on the toggle can close the drawer during its first load.
+    const timer = window.setTimeout(openGuru, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   return (
@@ -51,8 +54,9 @@ export function SetuGuruPageClient() {
           </div>
         </div>
         <div className="space-y-4 p-6">
-          <p className="text-sm font-semibold leading-6 text-slate-600">The drawer should open automatically. If your browser blocks it, use the Setu Guru button in the lower-right corner.</p>
+          <p className="text-sm font-semibold leading-6 text-slate-600">The drawer should open automatically. You can also open it here.</p>
           <div className="flex flex-col gap-3 sm:flex-row">
+            <button type="button" onClick={openGuru} className="inline-flex min-h-11 items-center justify-center rounded-ctl border border-line bg-surface-1 px-5 text-sm font-semibold text-content-primary">Open Setu Guru</button>
             <Link href={copy.backHref} className="inline-flex min-h-11 items-center justify-center rounded-2xl bg-slate-950 px-5 text-sm font-black text-white">{copy.backLabel}</Link>
             <Link href="/dashboard" className="inline-flex min-h-11 items-center justify-center rounded-2xl border border-slate-200 bg-white px-5 text-sm font-black text-slate-700">Dashboard</Link>
           </div>

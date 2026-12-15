@@ -101,6 +101,14 @@ async function run() {
         await expect(offers.getByText(/30,001/)).toBeVisible();
         await expect(offers.getByText(/1,832\.27/)).toBeVisible();
         await page.getByRole('button',{name:'Three Side Seal Pouch'}).click();
+        const pouchWidth=page.getByLabel('Finished pouch width (mm)',{exact:true});
+        const pouchHeight=page.getByLabel('Finished pouch height (mm)',{exact:true});
+        await expect(pouchWidth).toHaveValue('');
+        await expect(pouchHeight).toHaveValue('');
+        await calculate.click();
+        await expect(page.getByRole('alert')).toContainText('Enter the finished pouch width and height');
+        await pouchWidth.fill('110');
+        await pouchHeight.fill('170');
         await calculate.click();
         if(!mobile) await expect(offers.getByRole('columnheader',{name:'Quantity (pcs)'})).toBeVisible();
         else await expect(offers.getByText(/5,000 pcs/)).toBeVisible();

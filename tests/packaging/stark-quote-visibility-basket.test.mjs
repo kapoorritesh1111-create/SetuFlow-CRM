@@ -7,7 +7,10 @@ const studio=fs.readFileSync('src/features/packaging/components/premium-packagin
 
 test('Stark lead details show all linked quotes instead of only two',()=>{
  assert.doesNotMatch(lead,/quotes\.slice\(0,\s*2\)/);
- assert.match(lead,/\[\.\.\.quotes\]\.sort/);
+ assert.match(lead,/setQuoteFilter\]\s*=\s*useState[^\n]+\('all'\)/);
+ assert.match(lead,/visibleQuotes\s*=\s*\[\.\.\.quotes\]\.filter\([^\n]+quoteFilter==='all'[^\n]+\.sort\(/);
+ assert.match(lead,/visibleQuotes\.map\(/);
+ assert.doesNotMatch(lead,/visibleQuotes\.slice\(/);
  assert.match(lead,/count:quotes\.length/);
 });
 test('Step 2 keeps a live basket and contextual line controls in view',()=>{

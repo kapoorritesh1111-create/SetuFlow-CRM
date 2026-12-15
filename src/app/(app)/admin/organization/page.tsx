@@ -66,13 +66,14 @@ function noticeCopy(notice?: string) {
 export default async function AdminOrganizationPage({ searchParams }: { searchParams?: Promise<{ notice?: string }> }) {
   if (!hasSupabaseEnv) return <StateMessage title="Supabase environment variables are missing" description="Configure the application environment before using the organization workspace." tone="warning" />;
   const params = await searchParams;
-  const { missingEnv, membership, organization, currentRoles } = await requireAdminWorkspace();
+  const { missingEnv, membership, organization, currentRoles, user } = await requireAdminWorkspace();
   if (missingEnv) return <StateMessage title="Supabase environment variables are missing" description="Configure the application environment before using the organization workspace." tone="warning" />;
   if (!membership || !organization) return null;
 
   const supabase = await createClient();
   const isStarkMember = (membership as typeof membership & { is_internal_support?: boolean }).is_internal_support === false;
   const showStarkQuoteSettings = organization.id === STARK_PACKMATE_ID && isStarkMember &&
+    membership.organization_id === STARK_PACKMATE_ID && membership.is_active && membership.user_id === user?.id &&
     currentRoles.some((role) => role === 'owner' || role === 'admin');
   const starkQuoteSettings = showStarkQuoteSettings ? await getStarkQuoteSettings() : null;
   const brandSettingsQuery = (supabase as any)
@@ -145,6 +146,12 @@ export default async function AdminOrganizationPage({ searchParams }: { searchPa
           </div>
         </div>
       </section>
+
+      {showStarkQuoteSettings ? <p className="mt-5">
+        <a href="#stark-quote-settings" className="inline-flex min-h-10 items-center rounded-xl border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50">
+          Quotation bank details
+        </a>
+      </p> : null}
 
       <div className="mt-5 grid gap-5 xl:grid-cols-[1.05fr_1.5fr]">
         <section className="rounded-panel border border-slate-200 bg-white p-5 shadow-xl shadow-slate-100">

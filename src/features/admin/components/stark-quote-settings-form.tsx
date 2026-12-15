@@ -43,6 +43,12 @@ export function StarkQuoteSettingsForm({ config, revision }: { config: StarkQuot
     </fieldset>
     <fieldset className="grid gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-2">
       <legend className={legendClass}>Customer payment instructions</legend>
+      <p className="text-sm text-slate-600 sm:col-span-2">
+        Only Stark Packmate owners and admins can edit these instructions. Once saved, they can appear as text on quotation PDFs that use this currency. Already issued PDFs keep their original details.
+      </p>
+      <p className="text-sm text-slate-600 sm:col-span-2">
+        The quotation QR opens the quote for review and approval. This form does not create a payment QR.
+      </p>
       {bankFields.map(([name, label, maxLength]) => <Field key={name} name={name} label={label} maxLength={maxLength} value={config?.bank?.[name]} />)}
       <label className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-950 sm:col-span-2">
         <input type="checkbox" className="mt-1" name="bank_publication_confirmed" />

@@ -29,9 +29,9 @@ async function main() {
       const url = new URL(req.url, 'http://localhost');
       const page = url.pathname;
       const days = url.searchParams.get('biPeriod');
-      const owner = page === '/dashboard' || page === '/mobile/owner';
+      const owner = page === '/dashboard' || page === '/mobile/owner' || page === '/dashboard/owner-brief';
       const html = owner ? renderToStaticMarkup(React.createElement(PackagingOwnerReview, {
-        dailyPath: page, periodLabel: days === 'yesterday' ? 'Yesterday' : 'Today (partial)', timeZone: 'Asia/Kolkata',
+        dailyPath: page, focused: page === '/dashboard/owner-brief', periodLabel: days === 'yesterday' ? 'Yesterday' : 'Today (partial)', timeZone: 'Asia/Kolkata',
         metrics: { inquiries: { status: 'available', count: 6 }, quotes: { status: 'available', count: 0 }, confirmedSends: 1, won: { status: 'unavailable', reason: 'source' } },
         currentCounts: { replyNow: 3, overdue: 0, awaitingOutcome: null },
         reportQuery: 'biPeriod=' + (days || 'today'), hasRecordFilters: false,
@@ -44,6 +44,7 @@ async function main() {
     browser = await chromium.launch({ executablePath: chrome, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
     const setups = [
       ['Desktop', '/dashboard', { viewport: { width: 1280, height: 800 } }],
+      ['Focused Owner Brief', '/dashboard/owner-brief', { viewport: { width: 390, height: 844 } }],
       ['iPhone 13', '/mobile/owner', devices['iPhone 13']],
       ['Pixel 7', '/mobile/owner', devices['Pixel 7']],
     ];
@@ -52,12 +53,15 @@ async function main() {
       const page = await context.newPage();
       await page.goto(origin + route);
       assert.ok(await page.getByRole('heading', { name: '30-minute owner review' }).isVisible());
+      assert.equal(await page.getByRole('link', {name:'Today',exact:true}).getAttribute('aria-current'), 'page');
       assert.ok(await page.getByRole('link', { name: 'Overdue inbound follow-ups 0' }).isVisible());
       assert.ok(await page.getByRole('link', { name: 'Meetings awaiting outcome Count unavailable' }).isVisible());
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
       await page.getByRole('link', { name: 'Yesterday', exact: true }).click();
       assert.equal(new URL(page.url()).pathname, route);
       assert.equal(new URL(page.url()).searchParams.get('biPeriod'), 'yesterday');
+      assert.equal(await page.getByRole('link', {name:'Yesterday',exact:true}).getAttribute('aria-current'), 'page');
+      assert.equal(await page.getByRole('link', {name:'Today',exact:true}).getAttribute('aria-current'), null);
       assert.ok(await page.getByRole('link', { name: 'Inbound replies due 3' }).isVisible());
       assert.ok(await page.getByRole('link', { name: 'Quotes pending approval Open' }).isVisible());
       await page.getByRole('link', { name: 'Confirmed quote sends 1' }).click();

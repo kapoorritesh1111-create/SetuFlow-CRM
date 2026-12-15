@@ -13,17 +13,17 @@ export function canUseLearnedGuruAnswer(question: string) {
 // not replace current dimensional limits, quote math, or production approval.
 export function isLearnedPackagingApplicationQuestion(question: string) {
   if (!canUseLearnedGuruAnswer(question) ||
-      /\b(?:costs?|estimat\w*|rates?|calculat\w*|stock|inventory|food.safe|food.contact|certif\w*|compliance|approv\w*|largest|smallest|max(?:imum)?|min(?:imum)?)\b/i.test(question) ||
-      !/\b(?:pouches?|laminates?|packaging|gussets?|bags?)\b/i.test(question)) return false;
-  if (/\b(?:air[ -]?fresheners?|hygroscopic|moisture[ -]?sensitive|moisture[ -]?absorbing|absorbs moisture)\b/i.test(question)) return true;
-  if (/\b(?:clear|transparent|frosted|hazy|matte|gloss)\b/i.test(question) && /\bwindow\b/i.test(question)) return true;
+      /\b(?:costs?|estimat\w*|rates?|calculat\w*|stock|inventory|food.safe|food.contact|certif\w*|compliance|approv\w*|largest|biggest|smallest|limits?|max(?:imum)?|min(?:imum)?)\b/i.test(question) ||
+      !/\b(?:pouch(?:es)?|laminates?|packaging|gussets?|bags?)\b/i.test(question)) return false;
+  if (/\b(?:air[ -]?fresheners?|hygroscopic|moisture[ -]?sensitive|moisture[ -]?absorbing|(?:absorbs?|attracts?) moisture)\b/i.test(question)) return true;
+  if (/\b(?:clear|transparent|frosted|hazy|matt(?:e)?|gloss(?:y)?)\b/i.test(question) && /\bwindows?\b/i.test(question)) return true;
   return /\b(?:gussets?)\b/i.test(question) && /\b(?:custom|tool(?:ing)?)\b/i.test(question);
 }
 
 // A deliberately coarse operational category. Never persist the original
 // question, a fingerprint, user ID, or identifying text in shared metrics.
 export function guruLearningTopic(text: string) {
-  if (/\b(?:pouches?|seal|rolls?|film|material|laminat|packag|artwork|labels?|bags?|gusset|zipper)\w*/i.test(text)) return 'packaging';
+  if (/\b(?:pouch|seal|rolls?|film|material|laminat|packag|artwork|labels?|bags?|gusset|zipper)\w*/i.test(text)) return 'packaging';
   if (/\b(?:leads?|inbound|interakt|assign|follow.?up|meetings?|calls?)\b/i.test(text)) return 'inbound';
   if (/\b(?:quotes?|quotations?|orders?|handoff|production|dispatch)\b/i.test(text)) return 'quotations_orders';
   return 'other';

@@ -7,7 +7,8 @@ const headers = { 'Cache-Control': 'private, no-store' };
 const json = (value: unknown, status = 200) => NextResponse.json(value, { status, headers });
 
 export async function GET(request: Request) {
-  const access = await getGuruLearningAccess().catch(() => null);
+  const access = await getGuruLearningAccess({ reportUnavailable: true }).catch(() => undefined);
+  if (access === undefined) return json({error:'Guru learning is temporarily unavailable.'},503);
   if (!access) return json({ enabled:false, canTeach:false, expertAvailable:false });
   const basic = { enabled:true, canTeach:access.canPublish, canPracticeTeaching:access.canPracticeTeaching, expertAvailable:access.userId !== access.expertUserId, canReviewExpert:access.userId === access.expertUserId };
   if (new URL(request.url).searchParams.get('manage') !== '1' || !access.canPublish) return json(basic);

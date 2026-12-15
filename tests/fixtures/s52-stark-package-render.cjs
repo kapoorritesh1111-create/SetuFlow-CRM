@@ -34,7 +34,7 @@ const source = {
   quote:{id:quoteId,organization_id:orgId,quote_number:'TEST-STARK-52',lead_id:leadId,created_by:actorId,
     status:'draft',current_version_id:versionId,created_at:'2026-12-07T08:00:00Z',display_currency:'INR',valid_until:'2099-12-31',
     industry_metadata:{billing_address:{address_line1:'TEST Bill Road'},shipping_address:{address_line1:'TEST Ship Road'}}},
-  version:{id:versionId,valid_until:'2099-12-31',created_at:'2026-12-07T08:00:00Z',customer_message:'Payment terms: Net 15'},
+  version:{id:versionId,valid_until:'2099-12-31',created_at:'2026-12-07T08:00:00Z',customer_message:'Payment terms: Net 15\nFreight: Additional, as per actual'},
   lines:[{id:'5a0524e7-4787-47ca-9df9-491d782f5176',quantity:3000,unit_price:15,currency:'INR',line_type:'packaging',calculation_version:5,packaging_family_id:familyId,
     input_snapshot_json:{hsn_code:'39239999',calculation_engine_key:'sup_formula_v5',input:{width_mm:160,height_mm:240,sku_count:6,quantity_per_sku:500}},
     pricing_breakdown_json:{construction:{name:'TEST Construction',structure_label:process.env.S52_STARK_TEST_AUTO_HSN?'60 LDPE':'18 BOPP / 12 PET / 60 PE',finish_type:'matte'},selling_price:{gst:8100},suggested_quantities:[{quantity:6000,unit_price:14,product_total:84000},{quantity:9000,unit_price:13,product_total:117000}]}},
@@ -42,7 +42,7 @@ const source = {
       input_snapshot_json:{calculation_engine_key:'frame_formula_v5',product_name:'TEST Centre Seal Roll',
         input:{width_mm:300,height_mm:200,supply_form:'centre_seal_roll'}},
       pricing_breakdown_json:{customer_quote_unit:'kg',roll_weight:{finished_weight_kg:200},construction:{structure_label:'20 BOPP / 12 MET PET / 75 PE',finish_type:'matte'},selling_price:{gst:6660}}}],
-  charges:[{label:'TEST Freight',amount:1000,currency:'INR'}],
+  charges:[{charge_type:'freight',label:'TEST Freight',amount:1000,currency:'INR'}],
   versionLines:[{id:'TEST-VER',final_unit_price:15,moq:3000}],
 };
 let saved;
@@ -152,6 +152,22 @@ const client = {
   assert.match(pdf,/Printed Packaging for Modern Brands/);
   assert.equal((pdf.match(/\/OnlineQuoteQR Do/g)??[]).length, 1);
   assert.equal(inProcessQuoteReads,0,'Must render from captured lines/version/charges without re-reading mutable quote');
+  const actuals = /Freight charges as per actuals/;
+  assert.doesNotMatch(pdf, actuals, 'No second freight claim when freight is priced');
+  assert.match(pdf, /TEST Freight/);
+  const pricedCharges = source.charges;
+  const pricedIssuance = saved;
+  source.charges = [{...pricedCharges[0], label:'TEST Spot UV', charge_type:'spot_uv'}];
+  const unpriced = await issueStarkQuoteCustomerPackage(packageInput);
+  const unpricedPdf = Buffer.from(unpriced.bytes).toString('latin1');
+  assert.equal((unpricedPdf.match(/Freight charges as per actuals/g) ?? []).length, 1);
+  assert.equal((unpricedPdf.match(/\/OnlineQuoteQR Do/g) ?? []).length, 1);
+  assert.match(unpricedPdf, /TEST Spot UV/);
+  assert.match(unpricedPdf, /97,760/);
+  assert.match(pdf, /97,760/, 'Freight note is not a separate charge and cannot change totals');
+  source.charges = pricedCharges;
+  // Use the earlier priced issuance for its immutable-bytes assertions below.
+  saved = pricedIssuance;
   const originalWeight = source.lines[1].pricing_breakdown_json.roll_weight.finished_weight_kg;
   source.lines[1].pricing_breakdown_json.roll_weight.finished_weight_kg = 999;
   const archived = await readStarkQuotePdf(client,{quoteId, token:saved.review_token});

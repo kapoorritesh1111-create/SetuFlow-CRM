@@ -40,7 +40,13 @@ test('knowledge retrieval, explicit publisher, redaction boundaries, retirement,
   assert.ok(summary.activity.every(x=>Object.keys(x).sort().join(',')==='count,outcome,topic'));
   assert.equal(summary.activity.reduce((n,x)=>n+x.count,0),4);
   await assert.rejects(db.query('select app_s52_guru_pilot_summary($1)',[staff]),{code:'42501'});
+  const windowLesson='Which glossy clear window and matte frosted window pouch should we choose?';
+  const windowRequest='Glossy clear-window pouch versus frosted-window pouch';
+  assert.equal((await search(staff,windowRequest)).rows.length,0);
+  const [windowEntry]=(await pub(teacher,windowLesson,'Use the approved window construction reference for the selected product.')).rows;
+  assert.equal((await search(staff,windowRequest)).rows[0]?.knowledge_id,windowEntry.id);
+  assert.equal((await search(outsider,windowRequest)).rows.length,0);
   await db.query('update setu_guru_learning_private.pilot_config set enabled=false');
-  assert.equal((await search(staff,question)).rows.length,0);
+  assert.equal((await search(staff,windowRequest)).rows.length,0);
  } finally { await db.close(); }
 });

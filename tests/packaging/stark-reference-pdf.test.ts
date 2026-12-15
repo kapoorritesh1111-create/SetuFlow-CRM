@@ -5,7 +5,7 @@ import { packagingQuantityDisplay } from '../../src/features/quotes/logic/packag
 import { buildQuotesPageViewModel } from '../../src/features/quotes/logic/build-quotes-page-view-model';
 import { parsePdfImage } from '../../src/lib/pdf/organization-logo';
 import { renderStarkReferencePdf, type StarkReferencePdfData } from '../../src/lib/quotes/stark-packmate-reference-pdf';
-import { starkAmountInWords, summarizeStarkQuote, summarizeStarkQuotePreview, useStarkReference } from '../../src/lib/quotes/stark-reference-data';
+import { starkAmountInWords, starkFreightNote, summarizeStarkQuote, summarizeStarkQuotePreview, useStarkReference } from '../../src/lib/quotes/stark-reference-data';
 import { STARK_PACKMATE_ID, quoteLineGst } from '../../src/lib/quotes/stark-label-gst';
 
 const row = { product: 'TEST Centre Seal Roll', size: '300 × 200 mm',
@@ -42,6 +42,26 @@ test('reconciles persisted pieces, rolls, fee, and GST; does not infer payable a
   assert.throws(() => summarizeStarkQuote('INR',[{quantity:1,unit_price:'x'}],[],0), /invalid amount/);
   assert.equal(starkAmountInWords(1_23_456.78,'INR'),'One lakh twenty-three thousand four hundred fifty-six rupees and seventy-eight paise only');
 });
+test('only explicitly unpriced freight prints; priced, included, pickup, and unknown terms take precedence', () => {
+  const base = {customerMessage:'Freight: Additional, as per actual', charges:[], versionLines:[]};
+  assert.equal(starkFreightNote(base), 'Freight charges as per actuals');
+  assert.equal(starkFreightNote({...base, customerMessage:'Freight charges as per actuals'}), 'Freight charges as per actuals');
+  assert.equal(starkFreightNote({...base, charges:[{charge_type:'spot_uv', amount:100}]}), 'Freight charges as per actuals');
+  for (const term of ['', 'Delivery: Domestic (India)', 'Freight: Not included', 'Freight: Included',
+    'Freight: INR 1000', 'Freight: As per actuals as agreed later', 'Shipping: Included\nFreight: At actuals']) {
+    assert.equal(starkFreightNote({...base, customerMessage:term}), '', term);
+  }
+  for (const term of ['Dispatch: self pickup', 'Dispatch mode: self_pickup', 'Delivery location: Factory pick-up',
+    'Delivery: Domestic (India) – customer pickup', 'Incoterm: EXW / Ex-Factory', 'Incoterm: CIF', 'Incoterm: DDP London']) {
+    assert.equal(starkFreightNote({...base, customerMessage:base.customerMessage+'\n'+term}), '', term);
+  }
+  assert.equal(starkFreightNote({...base, pricingBasis:'cif'}), '');
+  assert.equal(starkFreightNote({...base, charges:[{charge_type:'freight', label:'Special handling', amount:100}]}), '');
+  assert.equal(starkFreightNote({...base, charges:[{label:'Delivery', amount:100}]}), '');
+  assert.equal(starkFreightNote({...base, versionLines:[{freight_add_on_usd:'1.25'}]}), '');
+  assert.equal(starkFreightNote({...base, versionLines:null}), '');
+});
+
 test('staff review and PDF both total individually rounded commercial lines', () => {
   const lines = [19.28950579, 19.28950579, 19.84593278, 19.84593278]
     .map(unit_price => ({quantity: 2000, unit_price, currency: 'INR'}));

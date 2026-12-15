@@ -30,13 +30,18 @@ async function run() {
         import { createRoot } from 'react-dom/client';
         import { SetuGuruWidget } from './src/features/setu-guru/setu-guru-widget';
         import MobileGuruPage from './src/app/(mobile)/mobile/guru/page';
+        import { SetuGuruPageClient } from './src/app/(app)/setu-guru/setu-guru-page-client';
         const root = createRoot(document.getElementById('app'));
-        if ((window as any).small) root.render(<MobileGuruPage />);
-        else root.render(<SetuGuruWidget pathname="/quotes" routeTitle="Quotes" roleLabel="Sales" organizationName="Stark Packmate" />);` },
+        const {small, entry, actor} = window as any;
+        if (small) root.render(<MobileGuruPage />);
+        else root.render(<>{entry === 'direct' && <SetuGuruPageClient />}<SetuGuruWidget pathname={entry === 'direct' ? '/setu-guru' : entry === 'template' ? '/admin/packaging-templates' : '/quotes'} routeTitle="Workspace" roleLabel={actor.startsWith('owner') ? 'Owner' : 'Sales'} organizationName="Stark Packmate" /></>);` },
       plugins: [{ name: 'next-client-context-fixture', setup(p) {
         p.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: 'next-navigation', namespace: 'fixture' }));
-        p.onResolve({ filter: /^next\/image$/ }, () => ({ path: 'next-image', namespace: 'fixture' }));
-        p.onLoad({ filter: /.*/, namespace: 'fixture' }, ({path}) => path === 'next-image'
+        p.onResolve({ filter: /^next\/(image|link)$/ }, (args) => ({ path: args.path, namespace: 'fixture' }));
+        p.onLoad({ filter: /^next\/link$/, namespace: 'fixture' }, () => ({
+          loader: 'jsx', resolveDir: pathToFixture, contents: 'export default function Link(props) { return <a {...props} /> }',
+        }));
+        p.onLoad({ filter: /.*/, namespace: 'fixture' }, ({path}) => path === 'next/image'
           ? { loader: 'jsx', resolveDir: pathToFixture, contents: 'export default function Image({priority, ...props}) { return <img {...props} /> }' }
           : { contents: stub });
       } }],
@@ -44,7 +49,7 @@ async function run() {
     fs.writeFileSync(path.join(temp, 'index.html'), '<html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="app"></div></html>');
     browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-software-rasterizer'] });
 
-    async function mount(profile, actor, small) {
+    async function mount(profile, actor, small, entry = 'drawer') {
       const context = await browser.newContext(profile);
       const page = await context.newPage();
       const network = [];
@@ -52,8 +57,10 @@ async function run() {
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
       await page.goto('file://' + path.join(temp, 'index.html'));
-      await page.evaluate(({ small, actor, orgLesson, caseId, conId }) => {
+      await page.evaluate(({ small, actor, entry, orgLesson, caseId, conId }) => {
         window.small = small;
+        window.entry = entry;
+        window.actor = actor;
         window.apiCalls = [];
         if (actor === 'teacher') Object.defineProperty(navigator, 'mediaDevices', { configurable:true, value:{
           getUserMedia: async () => {
@@ -82,7 +89,10 @@ async function run() {
           if (url === '/api/setu-guru/health') return new Response(null,{status:200});
           if (url === '/api/setu-guru/learning' && method === 'GET') {
             if(actor === 'cold-start') await new Promise(resolve => { window.releasePilot = resolve; });
-            return ok({enabled:actor!=='outside', canTeach:actor==='teacher', expertAvailable:actor==='sales'||actor==='cold-start', canReviewExpert:actor==='teacher'});
+            const teacher = ['teacher', 'owner-authorized', 'owner-on-retry'].includes(actor);
+            if (actor === 'owner-on-retry' && window.apiCalls.filter(r => r.url === url).length === 1)
+              return new Response(JSON.stringify({error:'Guru learning is temporarily unavailable.'}),{status:503});
+            return ok({enabled:actor!=='outside', canTeach:teacher, expertAvailable:actor==='sales'||actor==='cold-start'||actor==='owner-not-designated', canReviewExpert:teacher});
           }
           if (url.endsWith('/learning/query')) {
             if (actor==='fallback' || /Courier Bags/i.test(payload.question)) return new Response('Unavailable',{status:503});
@@ -92,6 +102,7 @@ async function run() {
             if (/lead.*sample packaging/i.test(payload.question)) return ok({answer:'Phone: +1 202-555-0100.',citation:{title:'CRM',version:1,source:'crm_record'},recordHref:'/leads/'+conId});
             if (/quote sent to sample packaging/i.test(payload.question)) return ok({answer:'Confirmed sent quote Q-101, version 2: INR 15,300.00.',citation:{title:'CRM',version:1,source:'crm_record'},recordHref:'/quotes?quoteId='+conId});
             if (/Spout Pouches/i.test(payload.question)) return ok({answer:'Spout Pouches use manual pricing.',citation:{title:'Stark packaging and Quick Quote',version:1,source:'stark_commercial'},href:'/quick-quote'});
+            if (/^Glossy clear-window pouch versus frosted-window pouch$/i.test(payload.question)) return ok({answer:'Review the approved window construction reference for this product.',citation:{title:'Window guidance fixture',version:2,knowledgeId:orgLesson}});
             if (/morning owner review/i.test(payload.question)) return ok({answer:'Start from the Dashboard. Open the 30-minute owner review.',citation:{title:'Owner dashboard daily review',version:4,source:'sprint52_workflow'},actions:[payload.question.includes('morning')?'owner':'inbound']});
             if (/phone conversation here/i.test(payload.question)) return ok({answer:'Use Log call or Schedule meeting in the selected inbound conversation.',citation:{title:'Inbound calls and meetings',version:4,source:'sprint52_workflow'},actions:[payload.question.includes('morning')?'owner':'inbound']});
             return ok({answer:'Confirm the proof against the current artwork checklist.', citation:{title:'Artwork checks',version:2,knowledgeId:orgLesson}});
@@ -109,12 +120,50 @@ async function run() {
           if (url.endsWith('/learning') && method === 'POST') return ok({id:orgLesson,version:3});
           throw Error('Unmocked route: '+url);
         };
-      }, { small, actor, orgLesson, caseId, conId });
+      }, { small, actor, entry, orgLesson, caseId, conId });
       await page.addScriptTag({ content: fixture.outputFiles[0].text });
-      if (!small) await page.getByRole('button', { name: 'Toggle Setu Guru' }).click();
+      if (!small && entry !== 'direct') await page.getByRole('button', { name: 'Toggle Setu Guru' }).click();
       assert.deepEqual(errors,[]);
       return { page, context, network, errors, requests: () => page.evaluate(() => window.apiCalls) };
     }
+
+    const direct = await mount({ viewport:{width:1440,height:900} }, 'owner-authorized', false, 'direct');
+    await expect(direct.page.getByRole('button',{name:'Teach Guru'})).toBeVisible();
+    await direct.page.getByRole('button',{name:'Teach Guru'}).click();
+    await expect(direct.page.getByRole('button',{name:'Publish to Guru'})).toBeDisabled();
+    await direct.page.waitForTimeout(950); // Original entry point fired toggles at 150, 450 and 900ms.
+    assert.equal((await direct.requests()).filter(r=>r.url==='/api/setu-guru/learning').length,1);
+    await expect(direct.page.getByRole('button',{name:'Publish to Guru'})).toBeDisabled();
+    await direct.page.getByRole('button',{name:'Hide', exact:true}).click();
+    await direct.page.getByRole('button',{name:'Open Setu Guru', exact:true}).click();
+    await expect(direct.page.getByRole('button',{name:'Teach Guru'})).toBeVisible();
+    assert.deepEqual(direct.errors,[]);
+    await direct.context.close();
+
+    for (const [profile, small] of [[{viewport:{width:1440,height:900}},false],[devices['iPhone 13'],true]]) {
+      const retry = await mount(profile,'owner-on-retry',small);
+      await expect(retry.page.getByRole('button',{name:'Retry learning access'})).toBeVisible();
+      await expect(retry.page.getByRole('button',{name:'Teach Guru'})).toHaveCount(0);
+      await retry.page.getByRole('button',{name:'Retry learning access'}).click();
+      await expect(retry.page.getByRole('button',{name:'Teach Guru'})).toBeVisible();
+      assert.equal((await retry.requests()).filter(r=>r.url==='/api/setu-guru/learning').length,2);
+      await retry.context.close();
+    }
+
+    const notDesignated = await mount({ viewport:{width:1440,height:900} },'owner-not-designated',false);
+    await expect(notDesignated.page.getByRole('button',{name:'Ask @Akshay'})).toBeVisible();
+    await expect(notDesignated.page.getByRole('button',{name:'Teach Guru'})).toHaveCount(0);
+    await expect(notDesignated.page.getByRole('button',{name:'Retry learning access'})).toHaveCount(0);
+    await notDesignated.context.close();
+
+    const packagingPage = await mount({ viewport:{width:1440,height:900} },'owner-authorized',false,'template');
+    await expect(packagingPage.page.getByRole('button',{name:'Teach Guru'})).toBeVisible();
+    await packagingPage.page.getByRole('textbox',{name:'Ask Setu Guru'}).fill('Glossy clear-window pouch versus frosted-window pouch');
+    await packagingPage.page.getByRole('button',{name:'Send message'}).click();
+    await expect(packagingPage.page.getByText('Review the approved window construction reference for this product.')).toBeVisible();
+    assert.equal((await packagingPage.requests()).filter(r=>r.url.endsWith('/query')).length,1);
+    await packagingPage.context.close();
+    console.log('PASS authorized teacher on dedicated desktop route and during retries on desktop/mobile, non-designated owner denied, and terse window FAQ on the template screen.');
 
     async function checkSalesGuidance(surface) {
       const page=surface.page;

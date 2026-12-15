@@ -9,9 +9,15 @@ const original = Module._load;
 Module._load = function(name, ...args) {
   if (name === '@/lib/setu-guru/learning-access.server') return {
     guruRequestOriginOk: req => req.headers.get('origin') === 'https://fixture.invalid',
-    getGuruLearningAccess: async () => access && ({...access, service:{rpc:async (...args) => {
+    getGuruLearningAccess: async ({reportUnavailable} = {}) => {
+      if (access === 'offline') {
+        if (reportUnavailable) throw new Error('fixture access unavailable');
+        return null;
+      }
+      return access && ({...access, service:{rpc:async (...args) => {
       calls.push(args); return {data:[{id:'fixture',version:1}]};
-    }}}),
+      }}});
+    },
     GURU_UUID: /^[a-f0-9-]{36}$/i,
   };
   return original.call(this,name,...args);
@@ -50,4 +56,24 @@ test('practice is not public or granted to other members; the teacher still publ
  assert.equal(calls.length,1);
  assert.equal(calls[0][0],'app_s52_guru_pilot_publish');
  assert.equal(calls[0][1].p_actor,'expert');
+});
+
+test('capabilities distinguish explicit denial from lookup failure and neither can publish',async()=>{
+ const capRequest = new Request('https://fixture.invalid/api/setu-guru/learning');
+ calls=[];
+ access=null;
+ let response=await route.GET(capRequest);
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).enabled,false);
+ access='offline';
+ response=await route.GET(capRequest);
+ assert.equal(response.status,503);
+ assert.equal(response.headers.get('cache-control'),'private, no-store');
+ assert.deepEqual(await response.json(),{error:'Guru learning is temporarily unavailable.'});
+ assert.equal((await route.POST(req(lesson))).status,403);
+ assert.deepEqual(calls,[]);
+ access=expert;
+ assert.deepEqual(await (await route.GET(capRequest)).json(),{
+   enabled:true,canTeach:true,canPracticeTeaching:false,expertAvailable:false,canReviewExpert:true,
+ });
 });

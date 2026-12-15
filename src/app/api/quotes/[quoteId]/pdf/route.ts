@@ -5,7 +5,7 @@ import { getFrozenStarkRender } from '@/lib/quotes/stark-quote-render-context.se
 import { isStarkQuoteIssuanceToken, readLatestStarkQuotePdf, readStarkQuotePdf } from '@/lib/quotes/stark-quote-issuance';
 import { illustratedStarkCreator } from '@/lib/quotes/stark-brand-assets';
 import { renderStarkReferencePdf, type StarkReferencePdfData } from '@/lib/quotes/stark-packmate-reference-pdf';
-import { starkAmountInWords, summarizeStarkQuote, useStarkReference } from '@/lib/quotes/stark-reference-data';
+import { starkAmountInWords, starkFreightNote, summarizeStarkQuote, useStarkReference } from '@/lib/quotes/stark-reference-data';
 import { quoteLineGst } from '@/lib/quotes/stark-label-gst';
 import QRCode from 'qrcode';
 import { parsePdfImage } from '@/lib/pdf/organization-logo';
@@ -666,7 +666,7 @@ async function buildStarkReferenceData(input: {
   quote: any; quoteVersion: any; db: any; org: any; leadRow: any; creatorProfile: any;
   rows: PdfRow[]; lines: any[]; charges: any[]; tax: number; logoImage: PdfImage | null;
   reviewQrImage: PdfImage | null; secureReviewUrl?: string; currency: string; currentCustomerMessage: string;
-  volumeSuggestions: string[]; leadTime: string; paymentTerms: string; deliveryTerms: string; exportDestination: string;
+  volumeSuggestions: string[]; leadTime: string; paymentTerms: string; deliveryTerms: string; exportDestination: string; freightNote: string;
 }): Promise<StarkReferencePdfData> {
   const { quote, quoteVersion, db, org, leadRow, creatorProfile, currency } = input;
   const organizationId = String(quote.organization_id ?? org.id);
@@ -738,9 +738,9 @@ async function buildStarkReferenceData(input: {
       { label: 'Net Total', value: formatMoney(totals.net), emphasis: true },
     ],
     amountInWords: starkAmountInWords(totals.net, currency),
-    commercialNote: strings(storedTerms && 'Payment terms: ' + storedTerms,
+    commercialNote: strings(strings(storedTerms && 'Payment terms: ' + storedTerms,
       commercialValue(input.currentCustomerMessage,'Lead time') && 'Lead time: ' + input.leadTime,
-      input.deliveryTerms, STARK_PACKMATE_POLICY[2].points[0]).join(' | '),
+      input.deliveryTerms, STARK_PACKMATE_POLICY[2].points[0]).join(' | '), input.freightNote).join('\n'),
     footer: typeof settings.footer === 'string' ? settings.footer : '',
     logoImage: input.logoImage, onlineQuoteQrImage: input.reviewQrImage, reviewUrl: input.secureReviewUrl,
   };
@@ -903,7 +903,7 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
     }catch{reviewQrImage=null;}
     if (frozenRender && !reviewQrImage) return NextResponse.json({error:'Unable to create the online quotation QR.'},{status:503});
   }
-  const { data: optionalCharges, error: chargesError } = frozenRender ? {data:frozenRender.source.charges,error:null} : await db.from('quote_optional_charges').select('label, amount, currency').eq('organization_id', resolvedOrganizationId).eq('quote_id', quote.id);
+  const { data: optionalCharges, error: chargesError } = frozenRender ? {data:frozenRender.source.charges,error:null} : await db.from('quote_optional_charges').select('charge_type, label, amount, currency').eq('organization_id', resolvedOrganizationId).eq('quote_id', quote.id);
 
   if (referenceLayout && chargesError) return NextResponse.json({error:'Unable to validate quotation charges.'},{status:503});
 
@@ -1076,11 +1076,22 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
   if (referenceLayout) {
     if (!org || !lines.length) return NextResponse.json({error:'A quotation needs a seller and at least one priced line.'},{status:409});
     try {
+      // Issuance must use the snapshot's commercial rows, not current mutable
+      // data. Drafts read the same freight add-on from the current version.
+      const draftFreight = !frozenRender && quoteVersion?.id
+        ? await db.from('quote_version_line_items').select('freight_add_on_usd').eq('quote_version_id', quoteVersion.id).neq('freight_add_on_usd', 0).limit(1)
+        : null;
+      const freightNote = starkFreightNote({
+        customerMessage: currentCustomerMessage,
+        pricingBasis: quoteVersion?.pricing_basis ?? quote.pricing_basis,
+        charges: optionalCharges ?? [],
+        versionLines: frozenRender?.source.versionLines ?? (draftFreight?.error ? null : draftFreight?.data ?? []),
+      });
       const reference = await buildStarkReferenceData({
         quote, quoteVersion, db, org, leadRow, creatorProfile: leadOwnerProfile,
         rows, lines, charges: optionalCharges ?? [], tax: v5TaxTotal, logoImage,
         reviewQrImage, secureReviewUrl, currency, currentCustomerMessage,
-        volumeSuggestions, leadTime, paymentTerms, deliveryTerms,
+        volumeSuggestions, leadTime, paymentTerms, deliveryTerms, freightNote,
         exportDestination: domesticQuote ? '' : text(quote.destination_port ?? freight?.destination_port,''),
       });
       bytes = renderStarkReferencePdf(reference);

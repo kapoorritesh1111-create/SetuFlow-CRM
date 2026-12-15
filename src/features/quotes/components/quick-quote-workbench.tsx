@@ -7,15 +7,16 @@ import { previewPackagingPricingV5 } from '@/features/packaging/server/pricing-v
 import { previewPackagingFramePricingV5 } from '@/features/packaging/server/pricing-v5-frame-actions';
 import { previewStarkLabelQuote } from '@/features/packaging/server/stark-label-quote-actions';
 import { STARK_LABEL_WORKBOOK_SEED } from '@/lib/packaging-pricing-v5/stark-label-workbook';
+import { sortStarkConstructionOptions, starkSupConstructionLabel } from './stark-quick-quote-constructions';
 import { quickQuoteQuantityUnits, quickQuoteQuantityWeight, quickQuoteRollDisplay, type QuickQuoteRollDisplay } from './quick-quote-quantity-presentation';
 
 type Result = { quantity:number; unit:number; total:number; currency:string; weight:number|null; perKg:number|null; minimumOrder?:boolean };
 type BasketItem = QuickQuoteItem & { rollDisplay?: QuickQuoteRollDisplay };
-type Props = { sup:any; frame:any; manualFamilies:any[] };
+type Props = { sup:any; frame:any; manualFamilies:any[]; starkSalesQuote?:boolean };
 const LADDER=[1000,2000,3000,5000,10000,20000,30000,50000];
 const money=(n:number,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency:c,maximumFractionDigits:2}).format(n);
 
-export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
+export default function QuickQuoteWorkbench({sup,frame,manualFamilies,starkSalesQuote=false}:Props){
   const [mode,setMode]=useState('');
   const [templateId,setTemplateId]=useState('');
   const [sizeId,setSizeId]=useState('');
@@ -23,6 +24,8 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
   const [defaultWidth,setDefaultWidth]=useState('150'),[defaultHeight,setDefaultHeight]=useState('220'),[gusset,setGusset]=useState('50');
   const [finishedPouchWidth,setFinishedPouchWidth]=useState('');
   const [finishedPouchHeight,setFinishedPouchHeight]=useState('');
+  const [centerSealWidth,setCenterSealWidth]=useState('150');
+  const [centerSealHeight,setCenterSealHeight]=useState('220');
   const [constructionId,setConstructionId]=useState('');
   const [qty,setQty]=useState('5000');
   const [quantityUnit,setQuantityUnit]=useState<'kg'|'pcs'>('pcs');
@@ -61,21 +64,32 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
   const chosen=all.find(f=>f.id===mode)??null;
   const frameTemplate=(frame?.templates??[]).find((t:any)=>String(t.id)===String(templateId))??null;
   const isFrameRoll=chosen?.kind==='frame'&&String(frameTemplate?.supply_form??'').endsWith('_roll');
-  // The frame engine expects finished dimensions for 3SS pouches, not laminate dimensions.
-  // Keep them separate so values entered for a roll cannot be reused as a finished pouch size.
+  // The pouch engines take finished dimensions; roll forms take laminate dimensions.
+  // Keep separate inputs so the value entered for one form is never carried into the other.
   const isThreeSideSealPouch=chosen?.kind==='frame'&&frameTemplate?.supply_form==='three_side_seal_pouch';
-  const width=isThreeSideSealPouch?finishedPouchWidth:defaultWidth;
-  const height=isThreeSideSealPouch?finishedPouchHeight:defaultHeight;
-  const setWidth=isThreeSideSealPouch?setFinishedPouchWidth:setDefaultWidth;
-  const setHeight=isThreeSideSealPouch?setFinishedPouchHeight:setDefaultHeight;
+  const isCenterSealPouch=chosen?.kind==='frame'&&frameTemplate?.supply_form==='center_seal_pouch';
+  const isFramePouch=isThreeSideSealPouch||isCenterSealPouch;
+  const isThreeSideSealRoll=isFrameRoll&&frameTemplate?.supply_form==='three_side_seal_roll';
+  const width=isThreeSideSealPouch?finishedPouchWidth:isCenterSealPouch?centerSealWidth:defaultWidth;
+  const height=isThreeSideSealPouch?finishedPouchHeight:isCenterSealPouch?centerSealHeight:defaultHeight;
+  const setWidth=isThreeSideSealPouch?setFinishedPouchWidth:isCenterSealPouch?setCenterSealWidth:setDefaultWidth;
+  const setHeight=isThreeSideSealPouch?setFinishedPouchHeight:isCenterSealPouch?setCenterSealHeight:setDefaultHeight;
   const sizes=sup?.sizes??[];
   const size=sizes.find((s:any)=>String(s.id)===sizeId)??sizes[0];
-  const constructions=chosen?.kind==='frame'?frameTemplate?.constructions??[]:(sup?.constructions??[]).filter((c:any)=>{
+  const availableConstructions=chosen?.kind==='frame'?frameTemplate?.constructions??[]:(sup?.constructions??[]).filter((c:any)=>{
     if(custom)return true;
     const allowed=size?.allowed_pe_microns??[];
     return allowed.includes(Number(c.pe_micron));
   });
+  const constructions=starkSalesQuote?sortStarkConstructionOptions(availableConstructions):availableConstructions;
   const construction=constructions.find((c:any)=>String(c.id)===constructionId)??constructions[0];
+  const unavailableConstructions: {id:string;name:string}[]=starkSalesQuote&&chosen?.kind==='frame'
+    ? frameTemplate?.unavailable_constructions??[] : [];
+  const displayedConstructions=unavailableConstructions.length
+    ? sortStarkConstructionOptions([
+        ...constructions.map((option:any)=>({...option,unavailable:false})),
+        ...unavailableConstructions.map(option=>({...option,unavailable:true})),
+      ]) : constructions;
   const frameKey=JSON.stringify([templateId,construction?.id,width,height,print,qty,quantityUnit,extras]);
   const rows=chosen?.kind==='frame'&&pricedFrameKey!==frameKey?[]:pricedRows;
   const minimumOrder=rows.some(r=>r.minimumOrder);
@@ -131,7 +145,7 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
     if(!Number.isFinite(Number(qty))||Number(qty)<=0)return setError('Enter a positive requested quantity.');
     if(quantityUnit==='pcs'&&!Number.isInteger(Number(qty)))return setError('PCS quantity must be a whole number.');
     if(!(isFrameRoll&&quantityUnit==='kg')&&!quantities.includes(Number(qty)))return setError('Requested quantity is not permitted for this size.');
-    if(![width,height].every(value=>Number.isFinite(Number(value))&&Number(value)>0))return setError(isThreeSideSealPouch?'Enter the finished pouch width and height in millimetres.':'Dimensions must be greater than zero.');
+    if(![width,height].every(value=>Number.isFinite(Number(value))&&Number(value)>0))return setError(isFramePouch?'Enter the finished pouch width and height in millimetres.':'Dimensions must be greater than zero.');
     start(async()=>{
       const found:Result[]=[];
       let requestedPieces=Number(qty);
@@ -264,20 +278,30 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
       <h2 className="mb-3 text-lg font-bold text-slate-900 dark:text-white">2. Configure specifications</h2>
       <div className="grid gap-3 sm:grid-cols-2">
         {chosen.kind==='sup'?<label className="text-sm font-medium">Size<select className={field} value={size?.id??''} onChange={e=>{setSizeId(e.target.value);setRows([]);setConstructionId('')}}>{sizes.map((s:any)=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>:null}
-        {chosen.kind==='sup'?<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={custom} onChange={e=>{setCustom(e.target.checked);setRows([])}}/>Custom size</label>:null}
+        {chosen.kind==='sup'&&!starkSalesQuote?<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={custom} onChange={e=>{setCustom(e.target.checked);setRows([])}}/>Custom size</label>:null}
         {(chosen.kind!=='sup'||custom)?<>
-          <label className="text-sm">{isThreeSideSealPouch?'Finished pouch width (mm)':chosen.kind==='frame'?'Open web width (mm)':'Width (mm)'}<input className={field} inputMode="decimal" value={width} onChange={e=>setWidth(e.target.value)}/></label>
-          <label className="text-sm">{isThreeSideSealPouch?'Finished pouch height (mm)':chosen.kind==='frame'?'Repeat length (mm)':'Height (mm)'}<input className={field} inputMode="decimal" value={height} onChange={e=>setHeight(e.target.value)}/></label>
-          {isThreeSideSealPouch?<p className="sm:col-span-2 text-xs text-slate-600 dark:text-slate-300">Enter the dimensions of the finished pouch. Open laminate width and repeat length are calculated automatically.</p>:null}
+          <label className="text-sm">{isFramePouch?'Finished pouch width (mm)':isThreeSideSealRoll?'Open web width, book fold (mm)':isFrameRoll?'Open web width (mm)':'Width (mm)'}<input className={field} inputMode="decimal" value={width} onChange={e=>setWidth(e.target.value)}/></label>
+          <label className="text-sm">{isFramePouch?'Finished pouch height (mm)':isFrameRoll?'Repeat length (mm)':'Height (mm)'}<input className={field} inputMode="decimal" value={height} onChange={e=>setHeight(e.target.value)}/></label>
+          {isFramePouch?<p className="sm:col-span-2 text-xs text-slate-600 dark:text-slate-300">Enter the dimensions of the finished pouch. Open laminate width and repeat length are calculated automatically.</p>:null}
+          {isFrameRoll?<p className="sm:col-span-2 text-xs text-slate-600 dark:text-slate-300">Enter the laminate width measured flat, not the finished pouch width. Repeat length is one unit along the running direction.</p>:null}
+          {isThreeSideSealRoll?<figure className="sm:col-span-2 w-fit rounded-lg border border-slate-300 p-2 text-slate-700 dark:border-slate-600 dark:text-slate-200">
+            <svg viewBox="0 0 235 84" width="235" height="84" role="img" aria-label="Book-fold laminate opened flat, with the width measured edge to edge across both panels">
+              <path d="M18 32h199v45H18z M18 23h199 M18 19v8 M217 19v8" fill="none" stroke="currentColor"/>
+              <path d="M117.5 32v13 M117.5 64v13" fill="none" stroke="currentColor" strokeDasharray="4 3"/>
+              <text x="117.5" y="15" textAnchor="middle" fill="currentColor" fontSize="11">Open web width · edge to edge</text>
+              <text x="117.5" y="60" textAnchor="middle" fill="currentColor" fontSize="10">Fold</text>
+            </svg>
+            <figcaption className="text-xs">Book fold opened flat (illustrative).</figcaption>
+          </figure>:null}
           {chosen.kind==='sup'?<label className="text-sm">Bottom gusset each (mm)<input className={field} inputMode="decimal" value={gusset} onChange={e=>setGusset(e.target.value)}/></label>:null}
         </>:null}
         {chosen.kind!=='manual'&&chosen.kind!=='label'?<>
-          <label className="text-sm">Construction<select className={field} value={construction?.id??''} onChange={e=>{setConstructionId(e.target.value);setRows([])}}>{constructions.map((c:any)=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <label className="text-sm">Construction<select className={field} value={construction?.id??''} onChange={e=>{setConstructionId(e.target.value);setRows([])}}>{displayedConstructions.map((c:any)=><option key={c.id} value={c.id} disabled={c.unavailable===true}>{starkSalesQuote&&chosen.kind==='sup'?starkSupConstructionLabel(c):c.name}{c.unavailable===true?' (pricing setup needed)':''}</option>)}</select></label>
           <label className="text-sm">Print<select className={field} value={print} onChange={e=>setPrint(e.target.value as any)}><option value="CMYK">CMYK</option><option value="CMYKW">CMYK + White</option></select></label>
           {askBottomPrint?<label className="text-sm">Bottom print<select className={field} value={bottom} onChange={e=>setBottom(e.target.value as any)}><option value="solid_unregistered">Solid / unregistered</option><option value="registered_artwork">Registered / artwork</option></select></label>:null}
           <div className="sm:col-span-2"><p className="mb-2 text-sm font-medium">Add-ons (optional)</p>{allowedExtras.map((x:any)=><label key={x.code} className="mr-4 inline-flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={extras.includes(x.code)} onChange={e=>{setExtras(v=>e.target.checked?[...v,x.code]:v.filter(c=>c!==x.code));setRows([])}}/>{x.name}</label>)}{chosen.kind==='sup'&&manualSpotUv?<div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3"><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={spotUvEnabled} onChange={e=>{setSpotUvEnabled(e.target.checked);setRows([]);if(!e.target.checked)setSpotUvAmount('')}}/>Spot UV — manual approved rate</label>{spotUvEnabled?<label className="mt-2 block text-sm">Spot UV total charge (INR)<input className={field} inputMode="decimal" value={spotUvAmount} onChange={e=>{setSpotUvAmount(e.target.value);setRows([])}}/></label>:null}</div>:null}</div>
         </>:null}
-        <label className="text-sm">Requested quantity ({isFrameRoll?quantityUnit.toUpperCase():'PCS'})<div className="flex gap-2"><input className={field} inputMode={quantityUnit==='kg'?'decimal':'numeric'} value={qty} onChange={e=>{setQty(e.target.value);setRows([])}}/>{isFrameRoll?<select aria-label="Quantity unit" className={field+' max-w-24'} value={quantityUnit} onChange={e=>{setQuantityUnit(e.target.value as 'kg'|'pcs');setRows([]);setSelected(0);setError('')}}><option value="kg">KG</option><option value="pcs">PCS</option></select>:null}</div></label>
+        <label className="text-sm">Requested quantity ({isFrameRoll?quantityUnit.toUpperCase():'PCS'})<div className="flex gap-2"><input className={field} inputMode={quantityUnit==='kg'?'decimal':'numeric'} value={qty} onChange={e=>{setQty(e.target.value);setRows([])}}/>{isFrameRoll?<select aria-label="Choose one quantity unit: estimated pieces or kilograms" className={field+' max-w-24'} value={quantityUnit} onChange={e=>{setQuantityUnit(e.target.value as 'kg'|'pcs');setRows([]);setSelected(0);setError('')}}><option value="kg">KG</option><option value="pcs">PCS</option></select>:null}</div></label>
         {chosen.kind==='label'?<label className="text-sm">Material and finish<select className={field} value={labelCode} onChange={e=>{setLabelCode(e.target.value);setRows([])}}>{STARK_LABEL_WORKBOOK_SEED.map(x=><option key={x.code} value={x.code}>{x.code} · {x.specification}</option>)}</select></label>:null}
         {chosen.kind==='frame'?<p className="sm:col-span-2 text-xs font-semibold text-slate-600">Minimum manufacturing run: {frameMinRun??250} metres. Quantities below this run length cannot be quoted.</p>:null}
         {chosen.kind==='manual'?<label className="text-sm">Approved unit price (INR)<input className={field} inputMode="decimal" value={manualPrice} onChange={e=>setManualPrice(e.target.value)}/></label>:null}

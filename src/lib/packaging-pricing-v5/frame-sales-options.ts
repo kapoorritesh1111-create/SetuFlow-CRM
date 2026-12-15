@@ -46,23 +46,28 @@ export async function listSalesPackagingFramePricingV5Options(organizationId:str
     if(!family) continue;
     const context=await loadPricingContextV5(organizationId,template.id,{publishedOnly:true});
     const supplyForm=String(template.production_rules_json?.supply_form??'');
-    const constructions=context.constructions
-      .filter((item)=>item.is_active&&item.is_quoteable&&constructionMatchesSupplyForm(item,supplyForm))
-      .map((item)=>{
-        const resolved=resolveConstructionV5(item.id,context.constructions,context.constructionLayers,context.masters);
-        if(!resolved||resolved.validation_errors.length) return null;
-        return {
-          id:item.id,
-          name:item.name,
-          construction_key:item.construction_key,
-          layer_count:item.layer_count,
-          finish_type:item.finish_type,
-          barrier_type:item.barrier_type,
-          sealant_code:item.sealant_code,
-          structure_label:resolved.structure_label,
-        };
-      })
-      .filter(Boolean);
+    const constructions=[];
+    const unavailableConstructions: {id:string;name:string}[]=[];
+    for(const item of context.constructions){
+      if(!item.is_active||!item.is_quoteable||!constructionMatchesSupplyForm(item,supplyForm)) continue;
+      const resolved=resolveConstructionV5(item.id,context.constructions,context.constructionLayers,context.masters);
+      if(!resolved||resolved.validation_errors.length){
+        // Expose only the approved label. Do not expose rates or internal
+        // validation detail, and never make these rows valid pricing choices.
+        unavailableConstructions.push({id:item.id,name:item.name});
+        continue;
+      }
+      constructions.push({
+        id:item.id,
+        name:item.name,
+        construction_key:item.construction_key,
+        layer_count:item.layer_count,
+        finish_type:item.finish_type,
+        barrier_type:item.barrier_type,
+        sealant_code:item.sealant_code,
+        structure_label:resolved.structure_label,
+      });
+    }
     if(!constructions.length) continue;
 
     const suggestedBucket=Number(template.production_rules_json?.default_commercial_bucket??0);
@@ -79,6 +84,7 @@ export async function listSalesPackagingFramePricingV5Options(organizationId:str
       suggested_bucket:Number.isInteger(suggestedBucket)&&suggestedBucket>=1&&suggestedBucket<=99?suggestedBucket:null,
       bucket_status:String(template.production_rules_json?.commercial_bucket_mapping??''),
       constructions,
+      unavailable_constructions:unavailableConstructions,
     });
   }
 

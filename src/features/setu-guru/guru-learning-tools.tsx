@@ -170,7 +170,7 @@ function GuruTeachingPractice({ id }: { id: string }) {
 }
 
 export function GuruLearningTools({ capabilities, route, lastQuestion, lastReviewedAnswer, requestedAsk }: {
-  capabilities: GuruLearningCapabilities;
+  capabilities: GuruLearningCapabilities & { accessError?: boolean; retryAccess?: () => void };
   route: string;
   lastQuestion?: string;
   lastReviewedAnswer?: string;
@@ -272,6 +272,12 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
     setBusy(false);
   }, [enabled]);
 
+  if (capabilities.accessError) return (
+    <section aria-label="Guru learning access" className="my-3 flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface-1 p-3">
+      <p role="status" className="text-xs text-content-secondary">Couldn’t check access to Guru learning.</p>
+      <button type="button" className={buttonClass} onClick={capabilities.retryAccess}>Retry learning access</button>
+    </section>
+  );
   if (!enabled || (!canTeach && !canPracticeTeaching && !canOpenCases)) return null;
 
   function setMode(next: Panel) {

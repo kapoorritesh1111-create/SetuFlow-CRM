@@ -123,9 +123,10 @@ const applicationQuestions = [
   'What laminate structure do you recommend for a stand up zipper pouch for hygroscopic powder?',
   'What material do you recommend for a pouch with a clear window, gloss versus matte?',
   'Can I get a custom 100 mm bottom gusset on a 140 mm wide stand up zipper pouch?',
+  'Glossy clear-window pouch versus frosted-window pouch',
 ];
 
-test('the four packaging application questions can reach tenant lessons', async () => {
+test('packaging application questions and terse window comparisons can reach tenant lessons', async () => {
   mode = 'match';
   for (const question of applicationQuestions) {
     calls.length = 0;
@@ -142,6 +143,8 @@ test('application lessons cannot take over pricing, MOQ or current size limits',
     'What is the price of a custom 100 mm bottom gusset on a stand up zipper pouch?',
     'What is the MOQ for a stand up zipper pouch for hygroscopic powder?',
     'What is the largest size for a stand up zipper pouch with a custom gusset?',
+    'What is the biggest size of a glossy-window stand-up pouch?',
+    'What is the price of a glossy-window stand-up pouch?',
   ]) {
     calls.length = 0;
     const { body } = await ask(question);

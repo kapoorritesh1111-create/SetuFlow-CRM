@@ -2,11 +2,11 @@ import { inferGuruAnswerActions, readGuruAnswerActionIds, type GuruAnswerActionI
 import { readGuruRecordFaqIntent } from '@/lib/setu-guru/guru-record-faq-intent';
 import { guruRecordAnswerLinks, type GuruRecordAnswerLink } from '@/lib/setu-guru/record-answer-link';
 import { guruNavigationFaq } from '@/lib/setu-guru/navigation-faq';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { classifyFilteredLeadCount } from '@/lib/setu-guru/lead-count-intent';
 import { isSetuGuruOrgSearchQuestion, shouldUseLiveResearch } from '@/lib/setu-guru/guru-response-policy';
 import { isStarkCommercialQuestion } from '@/lib/setu-guru/stark-commercial-intent';
-import { canUseLearnedGuruAnswer } from '@/lib/setu-guru/learning-knowledge';
+import { canUseLearnedGuruAnswer, isLearnedPackagingApplicationQuestion } from '@/lib/setu-guru/learning-knowledge';
 
 export type GuruLearningCapabilities = { enabled: boolean; canTeach: boolean; canPracticeTeaching: boolean; expertAvailable: boolean; canReviewExpert: boolean };
 export type GuruKnowledgeCitation =
@@ -41,25 +41,29 @@ export function readGuruCapabilities(data: unknown): GuruLearningCapabilities {
 }
 
 export function useGuruLearningCapabilities(active: boolean, scopeKey = '') {
-  const [session, setSession] = useState<{scopeKey: string; capabilities: GuruLearningCapabilities} | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retryAccess = useCallback(() => setAttempt((previous) => previous + 1), []);
+  const [session, setSession] = useState<{scopeKey: string; attempt: number; capabilities: GuruLearningCapabilities; accessError: boolean} | null>(null);
   useEffect(() => {
     if (!active) { setSession(null); return; }
     const controller = new AbortController();
-    const finish = (capabilities: GuruLearningCapabilities) => {
-      if (!controller.signal.aborted) setSession({scopeKey, capabilities});
+    const finish = (capabilities: GuruLearningCapabilities, accessError = false) => {
+      if (!controller.signal.aborted) setSession({scopeKey, attempt, capabilities, accessError});
     };
     const timeout = setTimeout(() => {
-      finish(disabled);
+      finish(disabled, true);
       controller.abort();
     }, 6000);
     void guruLearningRequest('', { signal: controller.signal })
-      .then((data) => finish(readGuruCapabilities(data)))
-      .catch(() => finish(disabled))
+      .then((data) => finish(readGuruCapabilities(data), typeof data.enabled !== 'boolean'))
+      .catch(() => finish(disabled, true))
       .finally(() => clearTimeout(timeout));
     return () => { clearTimeout(timeout); controller.abort(); };
-  }, [active, scopeKey]);
-  if (active && session?.scopeKey === scopeKey) return { ...session.capabilities, checkingAccess: false };
-  return { ...disabled, checkingAccess: active };
+  }, [active, scopeKey, attempt]);
+  if (active && session?.scopeKey === scopeKey && session.attempt === attempt) {
+    return { ...session.capabilities, checkingAccess: false, accessError: session.accessError, retryAccess };
+  }
+  return { ...disabled, checkingAccess: active, accessError: false, retryAccess };
 }
 
 export function getGuruExpertMention(question: string): string | null {
@@ -76,6 +80,7 @@ export function isStarkPilotGuidance(question: string) {
   const q = question.trim();
   if (readGuruRecordFaqIntent(q) || isStarkCommercialQuestion(q)) return true;
   if (shouldUseLiveResearch(q) || classifyFilteredLeadCount(q)) return false;
+  if (isLearnedPackagingApplicationQuestion(q) && !isSetuGuruOrgSearchQuestion(q)) return true;
   return /^(?:(?:how|where|what|when|why|can|could|should|do|does|after|if|is|are)\b|(?:i|we) (?:can|need|want|am|think)|(?:ask akshay|teach guru|schedule|log|open|start|use)\b)/i.test(q);
 }
 export function shouldUseGuruLearning(question: string) {

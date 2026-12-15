@@ -61,7 +61,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
   const isVideoHeroPage = pathname === '/trade-show-trial';
   const hasSharedHeroBackground = sharedHeroRoutes.has(pathname);
   const headerClassName = isVideoHeroPage
-    ? 'sticky top-0 z-40 border-b border-white/15 bg-[#061e34]/90 shadow-[0_12px_38px_rgba(0,0,0,0.18)] backdrop-blur-2xl'
+    ? 'sticky top-0 z-40 border-b border-white/15 bg-brand-marketing-nav/90 shadow-[0_12px_38px_rgba(0,0,0,0.18)] backdrop-blur-2xl'
     : 'sticky top-0 z-40 border-b border-brand-700/10 bg-white/95 shadow-[0_8px_24px_rgba(31,72,124,0.07)] backdrop-blur-xl';
   const navLinkClassName = (active: boolean) => isVideoHeroPage
     ? `relative whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] font-semibold transition ${active ? 'bg-white/15 text-white' : 'text-white/85 hover:bg-white/10 hover:text-white'}`

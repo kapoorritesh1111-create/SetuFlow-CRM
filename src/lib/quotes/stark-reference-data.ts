@@ -5,6 +5,46 @@ type Charge = Entry & { amount: number | string; label?: string | null };
 type Item = Entry & { quantity: number | string; unit_price: number | string | null };
 type Advance = { percent?: unknown; basis?: unknown };
 
+const FREIGHT_AT_ACTUALS = 'Freight charges as per actuals';
+const FREIGHT_CLASSIFICATION = /^\s*(?:freight(?: charges)?|shipping(?: charges)?)\s*:\s*(.*?)\s*$/i;
+const AT_ACTUALS = /^(?:(?:additional|extra)\s*[,;–—-]?\s*)?(?:(?:as per|at)\s+)?actuals?\.?$/i;
+const UNLABELLED_AT_ACTUALS = /^freight(?: charges)?\s+(?:(?:additional|extra)\s*[,;–—-]?\s*)?(?:as per|at)\s+actuals?\.?$/i;
+const CHARGE_FREIGHT = /\b(?:freight|shipping|delivery|transport(?:ation)?|courier)\b/i;
+const PICKUP = /\b(?:self|customer|buyer|factory)\s+pick\s*up\b|^pick\s*up$|\b(?:customer|buyer)\s+collect(?:s|ion)?\b/i;
+const SELLER_CARRIAGE = /^(?:cif|cfr|cnf|cip|cpt|dap|dpu|ddp)(?:\b|$)/i;
+const EXPLICIT_EX_WORKS = /^(?:exw|ex works|ex factory)(?:\b|$)/i;
+const normalizeTerm = (value: unknown) => String(value ?? '').trim().replace(/[-_]/g, ' ').replace(/\s+/g, ' ');
+const nonzero = (value: unknown) =>
+  (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number(value) !== 0;
+
+/**
+ * The version's saved customer terms carry the freight classification. A
+ * domestic quote or absence of a freight fee alone does not classify it.
+ * An explicit measured charge, included Incoterm, or pickup takes precedence.
+ */
+export function starkFreightNote(input: {
+  customerMessage: string;
+  pricingBasis?: unknown;
+  charges: (Charge & { charge_type?: unknown })[];
+  versionLines: { freight_add_on_usd?: unknown }[] | null;
+}) {
+  const lines = input.customerMessage.split(/\r?\n/).map(line => line.trim());
+  const freightTerms = lines.map(line => line.match(FREIGHT_CLASSIFICATION)?.[1]).filter(value => value !== undefined);
+  if (freightTerms.some(value => !AT_ACTUALS.test(value)) ||
+      (!freightTerms.length && !lines.some(line => UNLABELLED_AT_ACTUALS.test(line)))) return '';
+  if (SELLER_CARRIAGE.test(normalizeTerm(input.pricingBasis))) return '';
+  for (const line of lines) {
+    const entry = line.match(/^(Dispatch(?: mode)?|Delivery(?: type| location)?|Incoterm)\s*:\s*(.*)$/i);
+    if (!entry) continue;
+    const value = normalizeTerm(entry[2]);
+    if (entry[1].toLowerCase() === 'incoterm' ? SELLER_CARRIAGE.test(value) || EXPLICIT_EX_WORKS.test(value) : PICKUP.test(value)) return '';
+  }
+  if (input.charges.some(charge => nonzero(charge.amount) &&
+    (String(charge.charge_type).toLowerCase() === 'freight' || CHARGE_FREIGHT.test(charge.label ?? '')))) return '';
+  if (!input.versionLines || input.versionLines.some(line => nonzero(line.freight_add_on_usd))) return '';
+  return FREIGHT_AT_ACTUALS;
+}
+
 export function useStarkReference(organizationId: string, status?: string, hasIssuedVersion = false) {
   // Legacy issues had no immutable PDF snapshot. Keep those on the original renderer.
   return organizationId === STARK_PACKMATE_ID &&

@@ -54,7 +54,8 @@ export default async function QuickQuotePage() {
     ...(frame?.families ?? []).map((f:any) => String(f.id)),
   ]);
   const allowedManual=new Set(['flat-bottom-pouches','spout-pouches','shrink-sleeves','courier-bags']);
-  const manual = (manualFamilies ?? []).filter((f:any) => !covered.has(String(f.id)) && (f.slug==='labels'?f.is_quoteable&&orgId==='b97913cb-3b95-4247-8ced-ffdc0d392d2a':allowedManual.has(String(f.slug))));
+  const starkSalesQuote=orgId==='b97913cb-3b95-4247-8ced-ffdc0d392d2a';
+  const manual = (manualFamilies ?? []).filter((f:any) => !covered.has(String(f.id)) && (f.slug==='labels'?f.is_quoteable&&starkSalesQuote:allowedManual.has(String(f.slug))));
   return (
     <main className="mx-auto max-w-6xl px-3 pb-28 pt-4 sm:px-6">
       <header className="mb-5 flex flex-wrap items-start justify-between gap-3">
@@ -68,7 +69,7 @@ export default async function QuickQuotePage() {
         </div>
         <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-950">Internal pricing only</span>
       </header>
-      <QuickQuoteWorkbench sup={sup} frame={frame} manualFamilies={manual} />
+      <QuickQuoteWorkbench sup={sup} frame={frame} manualFamilies={manual} starkSalesQuote={starkSalesQuote} />
     </main>
   );
 }

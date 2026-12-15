@@ -33,6 +33,12 @@ export function PackagingOwnerReview({
     if (metric) query.set('biMetric', metric);
     return '/reports?' + query.toString() + '#source-records';
   }
+  const selectedPeriod = new URLSearchParams(reportQuery).get('biPeriod') ?? 'today';
+  const periods = [
+    { id:'today', label:'Today', query:'?biPeriod=today&biCompare=none#owner-review' },
+    { id:'yesterday', label:'Yesterday', query:focused ? '?biPeriod=yesterday' : '?biPeriod=yesterday&biCompare=none#owner-review' },
+    ...(focused ? [{ id:'last_week', label:'Last complete week', query:'?biPeriod=last_week' }] : []),
+  ];
   const figures: { label: string; value: PackagingKpiValue; href: string; previous?: PackagingKpiValue }[] = [
     { label: 'New inquiries', value: metrics.inquiries, href: reportLink('inquiries'), previous: comparison?.inquiriesStarted },
     ...(metrics.opportunities ? [{ label: 'New CRM opportunities', value: metrics.opportunities, href: reportLink('leads', 'opportunitiesCreated'), previous: comparison?.opportunitiesCreated }] : []),
@@ -84,9 +90,11 @@ export function PackagingOwnerReview({
         <p className="mt-1 text-small text-content-muted">See what changed, open the work that needs attention, and return here after acting.</p>
       </div>
       <nav aria-label="Daily review periods" className="flex flex-wrap gap-2">
-        <Link href={dailyPath + '?biPeriod=today&biCompare=none#owner-review'} prefetch={false} className={queueLink}>Today</Link>
-        <Link href={dailyPath + (focused ? '?biPeriod=yesterday' : '?biPeriod=yesterday&biCompare=none#owner-review')} prefetch={false} className={queueLink}>Yesterday</Link>
-        {focused ? <Link href={dailyPath + '?biPeriod=last_week'} prefetch={false} className={queueLink}>Last complete week</Link> : null}
+        {periods.map(period => <Link key={period.id} href={dailyPath + period.query} prefetch={false}
+          aria-current={selectedPeriod === period.id ? 'page' : undefined}
+          className={queueLink + (selectedPeriod === period.id ? ' border border-line bg-surface-2' : '')}>
+            {period.label}
+          </Link>)}
       </nav>
     </header>
     <div className="mt-3 grid gap-4 lg:grid-cols-[1fr_1.35fr]">

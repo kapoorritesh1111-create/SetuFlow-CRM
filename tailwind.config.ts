@@ -45,6 +45,7 @@ const config: Config = {
           800: 'var(--sf-navy-800)',
           900: 'var(--sf-navy-900)',
           950: 'var(--sf-navy-950)',
+          'marketing-nav': 'rgb(var(--sf-marketing-nav-rgb) / <alpha-value>)',
           // Back-compat aliases for existing brand-primary / brand-dark / brand-teal usage.
           primary: 'var(--sf-navy-700)',
           dark: 'var(--sf-navy-800)',
