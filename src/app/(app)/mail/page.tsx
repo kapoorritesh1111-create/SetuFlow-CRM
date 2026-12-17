@@ -1,3 +1,6 @@
+import Link from 'next/link';
+import { headers } from 'next/headers';
+import { canShowOwnerMeetings } from '@/lib/workspace/transcript/owner-session';
 import { requireOrganizationModule } from '@/lib/modules/require-organization-module';
 import { WorkspaceState } from '@/components/ui/workspace-state';
 import { SetuMailWorkspace } from '@/features/mail/components/setu-mail-workspace';
@@ -27,8 +30,11 @@ export default async function MailPage() {
   const userEmail = workspace.profile?.email ?? workspace.user.email ?? '';
   const organizationName = workspace.organization.name ?? 'Setu Flow';
 
+  const showMeetings = await canShowOwnerMeetings(headers().get('host'), workspace);
+
   return (
     <>
+      {showMeetings && <div className="border-b border-line px-4 py-2"><Link href="/mail/workspace/drive" className="text-sm font-medium text-brand-600">Drive · Meetings</Link></div>}
       <div className="md:hidden">
         <MobileSetuMailWorkspace userName={userName} userEmail={userEmail} organizationName={organizationName} />
       </div>

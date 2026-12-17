@@ -481,6 +481,12 @@ export async function PATCH(req: NextRequest) {
   const target = await resolveMutationTarget(ctx.supabase, organizationId, id, body.scope);
   if (!target) return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
 
+  // Only the meeting service may change an event coupled to a guest room.
+  // Editing ordinary Calendar metadata would leave the invite/room out of sync.
+  if (target.root?.meeting_metadata?.crm_guest_meeting_preview === true ||
+      target.existing?.meeting_metadata?.crm_guest_meeting_preview === true)
+    return NextResponse.json({ error: 'Manage this protected guest meeting from SETU Meet.' }, { status: 409 });
+
   if (target.kind === 'occurrence') {
     if (target.existing?.status === 'cancelled') return NextResponse.json({ error: 'Cancelled occurrences cannot be edited.' }, { status: 409 });
     if (body.meetingProvider !== undefined && body.meetingProvider !== target.root.meeting_provider) return NextResponse.json({ error: 'Change the meeting provider for the entire series, not one occurrence.' }, { status: 409 });
@@ -621,6 +627,12 @@ export async function DELETE(req: NextRequest) {
   const userId = ctx.workspace.user!.id;
   const target = await resolveMutationTarget(ctx.supabase, organizationId, id, requestedScope);
   if (!target) return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
+
+  // Only the meeting service may change an event coupled to a guest room.
+  // Editing ordinary Calendar metadata would leave the invite/room out of sync.
+  if (target.root?.meeting_metadata?.crm_guest_meeting_preview === true ||
+      target.existing?.meeting_metadata?.crm_guest_meeting_preview === true)
+    return NextResponse.json({ error: 'Manage this protected guest meeting from SETU Meet.' }, { status: 409 });
 
   if (target.kind === 'occurrence') {
     const nextSequence = Number(target.root.ics_sequence ?? 0) + 1;

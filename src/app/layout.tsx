@@ -5,7 +5,7 @@ import './s47-lead-guru-tuning.css';
 import './action-contrast-safety.css';
 import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
-import { Plus_Jakarta_Sans } from 'next/font/google';
+import localFont from 'next/font/local';
 import { ServiceWorkerRegistration } from '@/components/shell/ServiceWorkerRegistration';
 import { LeadsFilterStability } from '@/components/shell/LeadsFilterStability';
 import { OfflineStatusBanner } from '@/components/shell/OfflineStatusBanner';
@@ -13,9 +13,10 @@ import { ProductsUiPolish } from '@/components/shell/ProductsUiPolish';
 import { MarketingAttributionRecorder } from '@/components/marketing/marketing-attribution-recorder';
 import { THEME_INIT_SCRIPT } from '@/lib/theme';
 
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
+const jakarta = localFont({
+  src: './fonts/plus-jakarta/PlusJakartaSans-Variable.ttf',
+  weight: '200 800',
+  style: 'normal',
   variable: '--font-jakarta',
   display: 'swap',
 });

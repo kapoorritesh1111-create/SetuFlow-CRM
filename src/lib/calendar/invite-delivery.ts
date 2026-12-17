@@ -1,8 +1,9 @@
+import {calendarGuestEmailLinkWithShare} from './calendar-guest-email-link';
 import { buildIcs, type IcsAttendee, type IcsPartStat } from '@/lib/calendar/ics';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 
 export type InviteAction = 'request' | 'update' | 'cancel';
-export type InviteResult = { ok: boolean; sent: number; skipped: number; failed: number; partial: boolean; error?: string };
+export type InviteResult = { ok: boolean; sent: number; skipped: number; failed: number; partial: boolean; error?: string; outsideSubmissionAttempted?:boolean };
 
 const RESEND_API = 'https://api.resend.com/emails';
 const MAX_ATTENDEES = 100;
@@ -55,9 +56,9 @@ function formatWhen(event: any) {
   return `${date} · ${start} – ${end}`;
 }
 
-function invitationHtml(event: any, attendee: any, organizerName: string, origin: string, method: 'REQUEST' | 'CANCEL') {
+function invitationHtml(event: any, attendee: any, organizerName: string, origin: string, method: 'REQUEST' | 'CANCEL', guestOnly=false) {
   const responseBase = `${origin}/rsvp/${attendee.response_token}`;
-  const responses = method === 'REQUEST'
+  const responses = guestOnly ? '<p style="color:#475569">Open the link in your browser, check your camera and microphone, and wait for the host to admit you. No SETU account is needed.</p>' : method === 'REQUEST'
     ? `<div style="margin:22px 0 8px"><a href="${responseBase}?response=accepted" style="display:inline-block;margin-right:8px;padding:9px 13px;background:#0B2E4A;color:#fff;text-decoration:none;border-radius:7px;font-weight:700">Accept</a><a href="${responseBase}?response=tentative" style="display:inline-block;margin-right:8px;padding:9px 13px;background:#f1f5f9;color:#0f172a;text-decoration:none;border-radius:7px;font-weight:700">Tentative</a><a href="${responseBase}?response=declined" style="display:inline-block;padding:9px 13px;background:#f1f5f9;color:#0f172a;text-decoration:none;border-radius:7px;font-weight:700">Decline</a></div><p style="margin:6px 0;color:#64748b;font-size:12px">You can also respond from Outlook, Google Calendar or Apple Calendar using the attached calendar invitation.</p>`
     : '<p style="margin:16px 0;color:#b91c1c;font-weight:700">This meeting has been cancelled.</p>';
   const location = event.location ? `<p style="margin:6px 0;color:#475569"><strong>Location:</strong> ${escapeHtml(event.location)}</p>` : '';
@@ -68,10 +69,12 @@ function invitationHtml(event: any, attendee: any, organizerName: string, origin
   return `<div style="font-family:Arial,sans-serif;max-width:620px;color:#0f172a"><h2 style="margin-bottom:10px">${method === 'CANCEL' ? `Cancelled: ${title}` : title}</h2><p style="margin:6px 0;color:#475569">${escapeHtml(formatWhen(event))}</p>${location}${join}${responses}<p style="margin-top:22px;color:#64748b">Organized by ${escapeHtml(organizerName)}</p><p style="color:#94a3b8;font-size:12px">Setu Calendar · Calendar invitation attached.</p></div>`;
 }
 
-async function sendOne(apiKey: string, payload: Record<string, unknown>) {
+async function sendOne(apiKey: string, payload: Record<string, unknown>, idempotencyKey?:string) {
   const response = await fetch(RESEND_API, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json',
+      ...(idempotencyKey?{'Idempotency-Key':idempotencyKey}:{}) },
+    ...(idempotencyKey?{redirect:'error' as const,cache:'no-store' as const}:{}),
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(15000),
   });
@@ -126,13 +129,14 @@ async function resolveCalendarSender(admin: any, event: any, organizerName: stri
         .find((item: any) => item?.address);
       if (mailbox?.address) {
         const safeName = String(organizerName || 'Setu Calendar').replace(/[<>]/g, '').trim().slice(0, 120) || 'Setu Calendar';
-        return `${safeName} <${String(mailbox.address).trim().toLowerCase()}>`;
+        const address=String(mailbox.address).trim().toLowerCase();
+        return {from:`${safeName} <${address}>`,address,authorized:true};
       }
     }
   }
 
   const configured = String(process.env.RESEND_FROM_EMAIL || '').trim();
-  return configured || null;
+  return configured?{from:configured,address:null,authorized:false}:null;
 }
 
 async function meterInvitation(admin: any, event: any, attendee: any, sequence: number, method: string) {
@@ -164,8 +168,19 @@ export async function deliverCalendarInvitations(options: {
   origin: string;
   action?: InviteAction;
   force?: boolean;
+  // Server binding only. Never pass a client-supplied URL, origin or recipient
+  // flag. Existing Calendar sender and provider allowance checks still apply.
+  outsideMeet?: {
+    approvedGuestOrigin:string;
+    verifiedGuestPreviewShare:URL;
+    outsideAttendeeIds:ReadonlySet<string>;
+    clickTrackingDisabled:(senderAddress:string)=>Promise<boolean>;
+    perRecipientLink:(eventId:string,recipient:string)=>Promise<string|null>;
+  };
 }): Promise<InviteResult> {
   const { db, event, organizerEmail, organizerName, origin, force = false } = options;
+  if(event.meeting_metadata?.external_guest_manual_pilot===true)
+    return {ok:false,sent:0,skipped:0,failed:0,partial:false,error:'No Calendar email can be sent for this manual guest-link pilot.'};
   const action = options.action ?? 'request';
   const apiKey = String(process.env.RESEND_API_KEY || '').trim();
   if (!apiKey) return { ok: false, sent: 0, skipped: 0, failed: 0, partial: false, error: 'Calendar email delivery is not configured.' };
@@ -181,12 +196,21 @@ export async function deliverCalendarInvitations(options: {
     return { ok: false, sent: 0, skipped: 0, failed: attendees.length, partial: false, error: 'Create the Zoom meeting before sending invitations.' };
   }
 
+  const scoped=event.meeting_metadata?.external_guest_email_pilot===true;
+  // No generic invite/re-send/cancel path may email an ordinary Workspace
+  // link for this special event, or send to a different recipient set.
+  if(scoped!==Boolean(options.outsideMeet)||scoped&&(method!=='REQUEST'||action!=='request'||
+    attendees.length!==1||!options.outsideMeet?.outsideAttendeeIds.has(String(attendees[0].id)))){
+    return {ok:false,sent:0,skipped:0,failed:attendees.length,partial:false,error:'This protected meeting can only be sent through its Calendar guest invitation.'};
+  }
   const admin = createAdminSupabaseClient() as any;
-  const from = await resolveCalendarSender(admin, event, organizerName);
-  if (!from) {
+  const sender = await resolveCalendarSender(admin, event, organizerName);
+  if (!sender || scoped&&(!sender.authorized||!sender.address)) {
     return { ok: false, sent: 0, skipped: 0, failed: attendees.length, partial: false, error: 'No verified Setu sending mailbox is available for Calendar invitations.' };
   }
 
+  const from=scoped?`SETU Calendar <${sender.address}>`:sender.from;
+  const replyTo=scoped?sender.address!:organizerEmail;
   const icsAttendees: IcsAttendee[] = attendees.map((attendee: any) => ({
     email: String(attendee.email || '').trim().toLowerCase(),
     name: attendee.name || null,
@@ -195,7 +219,7 @@ export async function deliverCalendarInvitations(options: {
   }));
   const sequence = Number(event.ics_sequence ?? 0);
   const seriesId = event.recurrence_series_id || event.id;
-  const ics = buildIcs({
+  const calendarDefinition = {
     uid: seriesId,
     title: event.title,
     description: event.description,
@@ -204,7 +228,7 @@ export async function deliverCalendarInvitations(options: {
     endsAt: event.ends_at,
     timezone: event.timezone,
     isAllDay: Boolean(event.is_all_day),
-    organizerEmail,
+    organizerEmail:replyTo,
     organizerName,
     attendees: icsAttendees,
     meetingUrl: event.meeting_url,
@@ -212,13 +236,15 @@ export async function deliverCalendarInvitations(options: {
     showAs: event.show_as,
     recurrenceRule: event.recurrence_series_id ? null : event.recurrence_rule,
     recurrenceId: event.recurrence_series_id ? event.recurrence_original_start : null,
-  }, method);
+  };
+  const ics = buildIcs(calendarDefinition,method);
 
-  const pending = attendees.filter((attendee: any) => force || Number(attendee.last_invited_sequence ?? -1) !== sequence || attendee.last_invitation_method !== method);
+  const pending = attendees.filter((attendee: any) => (force&&!scoped) || Number(attendee.last_invited_sequence ?? -1) !== sequence || attendee.last_invitation_method !== method);
   const skipped = attendees.length - pending.length;
   const allowance = await providerAllowance(admin, event.organization_id, pending.length);
   if (!allowance.ok) return { ok: false, sent: 0, skipped, failed: pending.length, partial: false, error: allowance.error };
 
+  let outsideSubmissionAttempted=false;
   const results: Array<{ ok: boolean }> = [];
   for (let index = 0; index < pending.length; index += 8) {
     const batch = pending.slice(index, index + 8);
@@ -226,19 +252,35 @@ export async function deliverCalendarInvitations(options: {
       const email = String(attendee.email || '').trim().toLowerCase();
       if (!email || !attendee.response_token) return { ok: false };
       const subjectPrefix = method === 'CANCEL' ? 'Cancelled' : action === 'update' || sequence > 0 ? 'Updated invitation' : 'Invitation';
+      const outside=method==='REQUEST'&&options.outsideMeet?.outsideAttendeeIds.has(String(attendee.id))
+        ?options.outsideMeet:null;
       try {
-        await sendOne(apiKey, {
+        let mailEvent=event,mailIcs=ics;
+        if(outside){
+          if(!sender.address||!await outside.clickTrackingDisabled(sender.address))return {ok:false};
+          const raw=await outside.perRecipientLink(String(event.id),email);
+          const meetingUrl=calendarGuestEmailLinkWithShare(raw,outside.approvedGuestOrigin,String(event.id),outside.verifiedGuestPreviewShare);
+          if(!meetingUrl)return {ok:false};
+          mailEvent={...event,meeting_url:meetingUrl};
+          // Keep the bearer at the direct email action. A forwarded event
+          // attachment cannot carry this recipient's one-use join pass.
+          mailIcs=buildIcs({...calendarDefinition,meetingUrl:null,description:null,location:null,
+            attendees:icsAttendees.filter(a=>a.email===email)},method);
+        }
+        if(outside)outsideSubmissionAttempted=true;
+        const response = await sendOne(apiKey, {
           from,
           to: [email],
-          reply_to: organizerEmail,
+          reply_to: replyTo,
           subject: `${subjectPrefix}: ${event.title}`,
-          html: invitationHtml(event, attendee, organizerName, origin, method),
+          html: invitationHtml(mailEvent, attendee, organizerName, origin, method,Boolean(outside)),
           attachments: [{
             filename: method === 'CANCEL' ? 'cancelled-event.ics' : 'invite.ics',
-            content: Buffer.from(ics).toString('base64'),
+            content: Buffer.from(mailIcs).toString('base64'),
             content_type: `text/calendar; method=${method}; charset=UTF-8`,
           }],
-        });
+        },outside?`calendar-guest/${event.id}/${attendee.id}/${sequence}`:undefined);
+        if(outside&&(typeof response?.id!=='string'||!response.id.trim()))return {ok:false};
         await meterInvitation(admin, event, attendee, sequence, method);
         await db.from('calendar_attendees').update({
           last_invited_at: new Date().toISOString(),
@@ -250,7 +292,7 @@ export async function deliverCalendarInvitations(options: {
         console.warn('[setu-calendar:invite] delivery failed', {
           eventId: event.id,
           attendeeId: attendee.id,
-          error: error instanceof Error ? error.message : 'Unknown invitation delivery error',
+          error: outside?'Unable to deliver scoped guest invitation.':error instanceof Error ? error.message : 'Unknown invitation delivery error',
         });
         return { ok: false };
       }
@@ -266,6 +308,7 @@ export async function deliverCalendarInvitations(options: {
     skipped,
     failed,
     partial: sent > 0 && failed > 0,
+    ...(scoped?{outsideSubmissionAttempted}:{}),
     ...(sent === 0 && failed > 0 ? { error: 'Unable to send calendar invitations.' } : {}),
   };
 }

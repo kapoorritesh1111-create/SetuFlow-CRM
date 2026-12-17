@@ -1,3 +1,6 @@
+import { headers } from 'next/headers';
+import { canShowOwnerMeetings } from '@/lib/workspace/transcript/owner-session';
+import { CrmMeetScheduler } from '@/features/calendar/components/crm-meet-scheduler';
 import { redirect } from 'next/navigation';
 import { WorkspaceState } from '@/components/ui/workspace-state';
 import { CalendarBatchOneWorkspace } from '@/features/calendar/components/calendar-batch1-workspace';
@@ -23,7 +26,11 @@ export default async function CalendarPage({ searchParams }: { searchParams?: Re
     redirect(`/calendar?${next.toString()}`);
   }
   const userName = workspace.profile?.full_name ?? workspace.profile?.username ?? workspace.user.email ?? 'Setu Flow user';
+  const scheduleEnabled = process.env.SETU_WORKSPACE_EXTERNAL_GUEST_PILOT==='true' &&
+    process.env.SETU_WORKSPACE_EXTERNAL_GUEST_MAIL_ENABLED==='true' &&
+    await canShowOwnerMeetings(headers().get('host'),workspace);
   return <>
+    {scheduleEnabled && <CrmMeetScheduler />}
     <div className="md:hidden"><MobileCalendarWorkspace /></div>
     <div className="hidden h-full md:block"><CalendarBatchOneWorkspace userName={userName} /></div>
   </>;
