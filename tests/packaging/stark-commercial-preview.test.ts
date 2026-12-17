@@ -22,10 +22,12 @@ test('3SS and Center Seal pouches use the same reviewed commercial ladder in Sta
   assert.equal(bands[1].margin_per_frame, 74);
 });
 
-test('Center Seal roll reduces the first two waste bands, not the margin', () => {
-  const roll = applyStarkCommercialPreview(org, template('center_seal_roll'), bands, preview);
-  assert.deepEqual(roll.map(b=>b.wastage_pct), [20,15,10,8,7,6,5]);
-  assert.deepEqual(roll.map(b=>b.margin_per_frame), bands.map(b=>b.margin_per_frame));
+test('Center Seal roll uses the published schedule exactly in Preview and Production', () => {
+  const published = bands.map((band,i)=>({...band,wastage_pct: i<2?17-i:band.wastage_pct}));
+  const roll = applyStarkCommercialPreview(org, template('center_seal_roll'), published, preview, reviewed);
+  assert.equal(roll, published);
+  assert.equal(applyStarkCommercialPreview(org, template('center_seal_roll'), roll, preview), published);
+  assert.equal(applyStarkCommercialPreview(org, template('center_seal_roll'), published, {...preview,VERCEL_ENV:'production'}), published);
 });
 
 test('production, other tenants and other forms retain their existing published bands', () => {

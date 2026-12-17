@@ -42,7 +42,9 @@ export function applyStarkCommercialPreview(
   if (!isScopedStarkPricingPreview(orgId, env)) return bands;
   const supplyForm = reviewedForm(template);
   const isPouch = supplyForm === 'three_side_seal_pouch' || supplyForm === 'center_seal_pouch';
-  if (!isPouch && supplyForm !== 'center_seal_roll') return bands;
+  // Center Seal Roll now reads the corrected live schedule as-is. Reapplying
+  // a percentage-point reduction here would double-discount Preview.
+  if (!isPouch) return bands;
   const byBucket = new Map<number, number[]>();
   for (const band of bands) {
     const bucket = byBucket.get(band.pricing_bucket) ?? [];
@@ -53,13 +55,11 @@ export function applyStarkCommercialPreview(
     bucket.length === caps.length && [...bucket].sort((a, b) => a - b).every((cap, i) => cap === caps[i]),
   ).map(([key]) => key));
   const source = new Map(reviewedCenterSealPouch.map(row=>[row.run_length_max_m,row]));
-  if(isPouch && (reviewedCenterSealPouch.length !== caps.length || !caps.every(cap=>source.has(cap)))) {
+  if (reviewedCenterSealPouch.length !== caps.length || !caps.every(cap=>source.has(cap))) {
     throw new Error('The reviewed Center Seal pouch schedule is not available in this preview.');
   }
   return bands.map((band) => {
     if (!reviewedBuckets.has(band.pricing_bucket)) return band;
-    const i = caps.indexOf(band.run_length_max_m);
-    if (!isPouch) return i < 2 ? { ...band, wastage_pct: Math.max(0, band.wastage_pct - 5) } : band;
     const row = source.get(band.run_length_max_m)!;
     return { ...band, wastage_pct: row.wastage_pct, margin_per_frame: row.margin_per_frame };
   });
