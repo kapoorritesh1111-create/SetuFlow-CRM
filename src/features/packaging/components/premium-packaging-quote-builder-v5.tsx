@@ -238,7 +238,7 @@ export default function PremiumPackagingQuoteBuilderV5({
             return <div key={id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-100 bg-white p-3">
               <div><p className="text-sm font-black text-slate-900">{String(line.label??familyMeta(family).label)}</p>
                 <p className="text-xs font-semibold text-slate-600">{savedSizeLabel(line,family,supSizeById)} · {line.customerQuoteUnit==='kg'&&Number(line.finishedWeightKg)>0?`${Number(line.finishedWeightKg).toLocaleString()} kg · ${money(Number(line.displayUnitPrice),currency)}/kg`:`Qty ${Number(line.quantity??0).toLocaleString()} · ${money(Number(line.unitPrice??0),currency)}/pc`}</p></div>
-              {family!=='sup'&&family!=='labels'?<label className="text-xs font-bold text-slate-700">Customer quotation price
+              {String(line.supplyForm??'').endsWith('_roll')?<label className="text-xs font-bold text-slate-700">Customer quotation price
                 <select aria-label="Customer quotation price unit" disabled={pending} value={line.customerQuoteUnit??(String(line.supplyForm).endsWith('_roll')?'kg':'pcs')} onChange={e=>updateQuoteUnit(id,e.target.value as 'kg'|'pcs')} className="ml-2 rounded-lg border border-blue-200 bg-white p-2">
                   <option value="pcs">Per piece</option><option value="kg" disabled={!(Number(line.finishedWeightKg)>0)}>Per kg</option>
                 </select>
@@ -297,7 +297,7 @@ export default function PremiumPackagingQuoteBuilderV5({
               const isEditing=intent?.lineId===id;
               return <div key={id} className={'rounded-xl border p-3 '+(isEditing?'border-blue-500 bg-blue-50':'border-slate-200 bg-slate-50')}>
                 <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="text-xs font-black text-slate-900">{String(line.label??familyMeta(family).label)}</p><p className="text-xs font-semibold text-slate-600">{size}</p></div>{isEditing?<span className="rounded-full bg-blue-700 px-2 py-1 text-[10px] font-bold text-white">{intent?.mode==='duplicate'?'Duplicating':'Editing'}</span>:null}</div>
-                {family!=='sup'?<label className="mt-2 block text-xs font-bold text-slate-700">Customer quote basis
+                {String(line.supplyForm??'').endsWith('_roll')?<label className="mt-2 block text-xs font-bold text-slate-700">Customer quote basis
                   <select aria-label="Customer quotation price unit" disabled={pending} value={line.customerQuoteUnit??(String(line.supplyForm).endsWith('_roll')?'kg':'pcs')} onChange={e=>updateQuoteUnit(id,e.target.value as 'kg'|'pcs')} className="mt-1 w-full rounded-lg border border-blue-200 bg-white p-2">
                     <option value="pcs">Per piece</option><option value="kg" disabled={!(Number(line.finishedWeightKg)>0)}>Per kg</option>
                   </select>

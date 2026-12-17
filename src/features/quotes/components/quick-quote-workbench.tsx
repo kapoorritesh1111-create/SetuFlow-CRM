@@ -59,13 +59,13 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
   const chosen=all.find(f=>f.id===mode)??null;
   const frameTemplate=(frame?.templates??[]).find((t:any)=>String(t.id)===String(templateId))??null;
   const isFrameRoll=chosen?.kind==='frame'&&String(frameTemplate?.supply_form??'').endsWith('_roll');
-  // The frame engine expects finished dimensions for 3SS pouches, not laminate dimensions.
+  // The frame engine expects finished dimensions for pouches, not laminate dimensions.
   // Keep them separate so values entered for a roll cannot be reused as a finished pouch size.
-  const isThreeSideSealPouch=chosen?.kind==='frame'&&frameTemplate?.supply_form==='three_side_seal_pouch';
-  const width=isThreeSideSealPouch?finishedPouchWidth:defaultWidth;
-  const height=isThreeSideSealPouch?finishedPouchHeight:defaultHeight;
-  const setWidth=isThreeSideSealPouch?setFinishedPouchWidth:setDefaultWidth;
-  const setHeight=isThreeSideSealPouch?setFinishedPouchHeight:setDefaultHeight;
+  const isFramePouch=chosen?.kind==='frame'&&String(frameTemplate?.supply_form??'').endsWith('_pouch');
+  const width=isFramePouch?finishedPouchWidth:defaultWidth;
+  const height=isFramePouch?finishedPouchHeight:defaultHeight;
+  const setWidth=isFramePouch?setFinishedPouchWidth:setDefaultWidth;
+  const setHeight=isFramePouch?setFinishedPouchHeight:setDefaultHeight;
   const sizes=sup?.sizes??[];
   const size=sizes.find((s:any)=>String(s.id)===sizeId)??sizes[0];
   const constructions=chosen?.kind==='frame'?frameTemplate?.constructions??[]:(sup?.constructions??[]).filter((c:any)=>{
@@ -77,6 +77,7 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
   const frameKey=JSON.stringify([templateId,construction?.id,width,height,print,qty,quantityUnit,extras]);
   const rows=chosen?.kind==='frame'&&pricedFrameKey!==frameKey?[]:pricedRows;
   const minimumOrder=rows.some(r=>r.minimumOrder);
+  const requestedRow=rows.find((row,i)=>!row.minimumOrder&&(isFrameRoll?i===0:row.quantity===Number(qty)));
   // Mirror the canonical V5 Sales configurator: only conditional gusset routing
   // offers an actual choice. Required modes are resolved from size metadata.
   const askBottomPrint=chosen?.kind==='sup'
@@ -126,8 +127,8 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
     if(spotUvEnabled&&(!Number.isFinite(Number(spotUvAmount))||Number(spotUvAmount)<=0))return setError('Enter a valid approved Spot UV amount.');
     if(!Number.isFinite(Number(qty))||Number(qty)<=0)return setError('Enter a positive requested quantity.');
     if(quantityUnit==='pcs'&&!Number.isInteger(Number(qty)))return setError('PCS quantity must be a whole number.');
-    if(!(isFrameRoll&&quantityUnit==='kg')&&!quantities.includes(Number(qty)))return setError('Requested quantity is not permitted for this size.');
-    if(![width,height].every(value=>Number.isFinite(Number(value))&&Number(value)>0))return setError(isThreeSideSealPouch?'Enter the finished pouch width and height in millimetres.':'Dimensions must be greater than zero.');
+    if(chosen.kind!=='frame'&&!quantities.includes(Number(qty)))return setError('Requested quantity is not permitted for this size.');
+    if(![width,height].every(value=>Number.isFinite(Number(value))&&Number(value)>0))return setError(isFramePouch?'Enter the finished pouch width and height in millimetres.':'Dimensions must be greater than zero.');
     start(async()=>{
       const found:Result[]=[];
       let requestedPieces=Number(qty);
@@ -259,9 +260,9 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
         {chosen.kind==='sup'?<label className="text-sm font-medium">Size<select className={field} value={size?.id??''} onChange={e=>{setSizeId(e.target.value);setRows([]);setConstructionId('')}}>{sizes.map((s:any)=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>:null}
         {chosen.kind==='sup'?<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={custom} onChange={e=>{setCustom(e.target.checked);setRows([])}}/>Custom size</label>:null}
         {(chosen.kind!=='sup'||custom)?<>
-          <label className="text-sm">{isThreeSideSealPouch?'Finished pouch width (mm)':chosen.kind==='frame'?'Open web width (mm)':'Width (mm)'}<input className={field} inputMode="decimal" value={width} onChange={e=>setWidth(e.target.value)}/></label>
-          <label className="text-sm">{isThreeSideSealPouch?'Finished pouch height (mm)':chosen.kind==='frame'?'Repeat length (mm)':'Height (mm)'}<input className={field} inputMode="decimal" value={height} onChange={e=>setHeight(e.target.value)}/></label>
-          {isThreeSideSealPouch?<p className="sm:col-span-2 text-xs text-slate-600 dark:text-slate-300">Enter the dimensions of the finished pouch. Open laminate width and repeat length are calculated automatically.</p>:null}
+          <label className="text-sm">{isFramePouch?'Finished pouch width (mm)':chosen.kind==='frame'?'Open web width (mm)':'Width (mm)'}<input className={field} inputMode="decimal" value={width} onChange={e=>setWidth(e.target.value)}/></label>
+          <label className="text-sm">{isFramePouch?'Finished pouch height (mm)':chosen.kind==='frame'?'Repeat length (mm)':'Height (mm)'}<input className={field} inputMode="decimal" value={height} onChange={e=>setHeight(e.target.value)}/></label>
+          {isFramePouch?<p className="sm:col-span-2 text-xs text-slate-600 dark:text-slate-300">Enter the dimensions of the finished pouch. Open laminate width and repeat length are calculated automatically.</p>:null}
           {chosen.kind==='sup'?<label className="text-sm">Bottom gusset each (mm)<input className={field} inputMode="decimal" value={gusset} onChange={e=>setGusset(e.target.value)}/></label>:null}
         </>:null}
         {chosen.kind!=='manual'&&chosen.kind!=='label'?<>
@@ -289,20 +290,20 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies}:Props){
       <p className="mb-3 text-xs text-slate-600">{minimumOrder?'Only the priced minimum order is shown. Your requested quantity has not been added.':'Requested quantity and valid engine-calculated alternatives appear. Frame-family alternatives offer genuine savings.'}</p>
       <div className="grid gap-2 sm:hidden" aria-label="Mobile quantity price comparison">
         {rows.map(r=>{
-          const requested=rows.find(item=>!item.minimumOrder&&item.quantity===Number(qty));
-          const isRoll=chosen?.kind==='frame'&&String(frameTemplate?.supply_form??'').endsWith('_roll');
-          const displayPrice=isRoll&&r.perKg?r.perKg:r.unit;
-          const requestedPrice=isRoll&&requested?.perKg?requested.perKg:requested?.unit;
-          const saving=requestedPrice&&r.quantity>requested!.quantity&&requestedPrice>displayPrice
+          const requested=requestedRow;
+          const isRoll=isFrameRoll;
+          const displayPrice=isRoll?r.perKg:r.unit;
+          const requestedPrice=isRoll?requested?.perKg:requested?.unit;
+          const saving=displayPrice!=null&&requestedPrice&&r.quantity>requested!.quantity&&requestedPrice>displayPrice
             ?Math.round((1-displayPrice/requestedPrice)*1000)/10:null;
           return <button type="button" key={r.quantity} onClick={()=>setSelected(r.quantity)} aria-pressed={selected===r.quantity} className={'w-full rounded-2xl border p-3 text-left transition '+(selected===r.quantity?'border-blue-600 bg-blue-50 text-blue-950':'border-slate-200 bg-white text-slate-800')}>
-            <span className="flex items-center justify-between gap-2"><span className="text-sm font-bold">{r.quantity.toLocaleString('en-IN')} pcs{isRoll&&r.minimumOrder&&r.weight!=null?' · '+r.weight.toLocaleString('en-IN',{maximumFractionDigits:2})+' kg':''}{r.minimumOrder?' · Minimum order':r.quantity===Number(qty)?' · Requested':''}</span><span className="text-xs font-semibold">{selected===r.quantity?'✓ Selected':'Select'}</span></span>
-            <span className="mt-2 flex items-baseline justify-between gap-2"><span className="text-lg font-bold">{money(displayPrice,r.currency)} <span className="text-xs font-normal">{isRoll&&r.perKg?'/kg':'/unit'}</span></span>{saving!==null?<span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-bold text-emerald-800">{saving}% lower unit price</span>:null}</span>
-            <span className="mt-1 block text-xs">Total {money(r.total,r.currency)}{r.perKg&&!isRoll?' · '+money(r.perKg,r.currency)+'/kg':''}</span>
+            <span className="flex items-center justify-between gap-2"><span className="text-sm font-bold">{isRoll?<>{r.weight==null?'Weight unavailable':r.weight.toLocaleString('en-IN',{maximumFractionDigits:2})+' kg'} · Est. {r.quantity.toLocaleString('en-IN')} units</>:<>{r.quantity.toLocaleString('en-IN')} pcs</>}{r.minimumOrder?' · Minimum order':r.quantity===requested?.quantity?' · Requested':''}</span><span className="text-xs font-semibold">{selected===r.quantity?'✓ Selected':'Select'}</span></span>
+            <span className="mt-2 flex items-baseline justify-between gap-2"><span className="text-lg font-bold">{displayPrice==null?'Rate unavailable':<>{money(displayPrice,r.currency)} <span className="text-xs font-normal">{isRoll?'/kg':'/unit'}</span></>}</span>{saving!==null?<span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-bold text-emerald-800">{saving}% lower unit price</span>:null}</span>
+            <span className="mt-1 block text-xs">Total {money(r.total,r.currency)}{r.perKg&&!isRoll&&!isFramePouch?' · '+money(r.perKg,r.currency)+'/kg':''}</span>
           </button>;
         })}
       </div>
-      <div className="hidden overflow-x-auto sm:block"><table className="w-full min-w-[480px] text-sm"><thead><tr className="border-b text-left"><th className="p-2">Qty</th><th className="p-2">Unit price</th><th className="p-2">Total</th><th className="p-2">Per kg (if available)</th><th className="p-2">Pick</th></tr></thead><tbody>{rows.map(r=><tr key={r.quantity} className={'border-b '+(selected===r.quantity?'bg-blue-50 text-blue-900':'')}><td className="p-2 font-semibold">{r.quantity.toLocaleString('en-IN')}{r.minimumOrder?' · Minimum order':r.quantity===Number(qty)?' · Requested':''}{isFrameRoll&&r.minimumOrder&&r.weight!=null?<span className="block text-xs font-normal">{r.weight.toLocaleString('en-IN',{maximumFractionDigits:2})} kg finished roll</span>:null}</td><td className="p-2">{money(r.unit,r.currency)}</td><td className="p-2">{money(r.total,r.currency)}</td><td className="p-2">{r.perKg?money(r.perKg,r.currency):'—'}</td><td className="p-2"><input aria-label={'Select '+r.quantity} type="radio" checked={selected===r.quantity} onChange={()=>setSelected(r.quantity)}/></td></tr>)}</tbody></table></div>
+      <div className="hidden overflow-x-auto sm:block"><table className="w-full min-w-[480px] text-sm"><thead><tr className="border-b text-left"><th scope="col" className="p-2">{isFrameRoll?'Est. output (units)':'Quantity (pcs)'}</th>{isFrameRoll?<th scope="col" className="p-2">Finished weight (kg)</th>:null}<th scope="col" className="p-2">{isFrameRoll?'Rate per kg':'Unit price'}</th><th scope="col" className="p-2">Total</th><th className="p-2">Pick</th></tr></thead><tbody>{rows.map(r=><tr key={r.quantity} className={'border-b '+(selected===r.quantity?'bg-blue-50 text-blue-900':'')}><td className="p-2 font-semibold">{r.quantity.toLocaleString('en-IN')}{r.minimumOrder?' · Minimum order':r.quantity===requestedRow?.quantity?' · Requested':''}</td>{isFrameRoll?<td className="p-2">{r.weight==null?'—':r.weight.toLocaleString('en-IN',{maximumFractionDigits:2})}</td>:null}<td className="p-2">{isFrameRoll?(r.perKg?money(r.perKg,r.currency)+'/kg':'—'):money(r.unit,r.currency)}</td><td className="p-2">{money(r.total,r.currency)}</td><td className="p-2"><input aria-label={'Select '+r.quantity} type="radio" checked={selected===r.quantity} onChange={()=>setSelected(r.quantity)}/></td></tr>)}</tbody></table></div>
       <button disabled={pending||!rows.some(r=>r.quantity===selected)} onClick={addLine} className="mt-4 min-h-12 w-full rounded-xl bg-emerald-700 px-4 py-3 font-bold text-white disabled:opacity-50">Add Selected Price to Internal Basket</button>
     </section>:null}
     <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">

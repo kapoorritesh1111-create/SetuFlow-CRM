@@ -13,6 +13,7 @@ export function resolveCommercialBandV5(
   bands: CommercialBandV5[],
   bucket: PricingBucketV5,
   runLengthM: number,
+  isAtOrBelowCap: (capM: number) => boolean = (capM) => runLengthM <= capM,
 ): ResolvedCommercialBandV5 | null {
   if (!Number.isFinite(runLengthM) || runLengthM < 0) return null;
 
@@ -22,7 +23,7 @@ export function resolveCommercialBandV5(
 
   if (!bucketBands.length) return null;
 
-  const band = bucketBands.find((item) => runLengthM <= Number(item.run_length_max_m)) ?? bucketBands[bucketBands.length - 1];
+  const band = bucketBands.find((item) => isAtOrBelowCap(Number(item.run_length_max_m))) ?? bucketBands[bucketBands.length - 1];
 
   return {
     bucket_no: bucket,

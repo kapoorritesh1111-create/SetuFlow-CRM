@@ -16,6 +16,7 @@ export type FrameFamilyGeometryV5 = {
   along: number;
   units_per_frame: number;
   frame_web_area_m2: number;
+  occupied_web_width_mm: number;
   material_web_width_mm: number;
   material_run_mm_per_frame: number;
   apply_pouching: boolean;
@@ -38,9 +39,8 @@ function n(value: unknown): number {
  * - Center Seal Pouch accepts finished pouch width / height and calculates
  *   open laminate width = (2 * finished width) + 20 mm for the fin seal.
  * - Center Seal Roll and 3SS Roll retain the existing direct open-web inputs.
- * - The frame costing footprint remains the full machine web (740 x 1120) per frame.
- *   This is the migration basis only; owner review must confirm any family-specific
- *   trim/edge allowances before publication.
+ * - Frame dimensions determine fit. Stark’s approved material and metre-based process
+ *   run is the number of artwork repeats that fit, multiplied by the artwork repeat.
  */
 export function resolveFrameFamilyGeometryV5(
   supplyForm: FrameFamilySupplyFormV5,
@@ -48,6 +48,7 @@ export function resolveFrameFamilyGeometryV5(
   heightMm: number,
   machineWidthMm = 740,
   machineLengthMm = 1120,
+  useOccupiedRun = false,
 ): FrameFamilyGeometryV5 {
   const width = n(widthMm);
   const height = n(heightMm);
@@ -79,8 +80,9 @@ export function resolveFrameFamilyGeometryV5(
     along,
     units_per_frame: unitsPerFrame,
     frame_web_area_m2: (machineWidth * machineLength) / 1_000_000,
+    occupied_web_width_mm: across * openLaminateWidth,
     material_web_width_mm: machineWidth,
-    material_run_mm_per_frame: machineLength,
+    material_run_mm_per_frame: useOccupiedRun ? along * repeatLength : machineLength,
     apply_pouching: supplyForm === 'center_seal_pouch' || supplyForm === 'three_side_seal_pouch',
     geometry_source: 'stark_v4_workbook_rule',
   };

@@ -49,12 +49,12 @@ test('Published frame families stop identifying themselves as review-only after 
 test('Frame-family pricing enforces template-configured minimum production run',()=>{
   assert.match(core,/minimum_run_length_m/);
   assert.match(core,/Minimum production run is/);
-  assert.match(core,/runLengthM < minimumRunLengthM/);
+  assert.match(core,/compareCap\(minimumRunLengthM\) < 0/);
 });
 
 
 test('Frame-family pricing defaults minimum production run to 250m when template omits it',()=>{
   assert.match(core,/configuredMinimumRunLength == null\s*\? 250/);
   assert.match(core,/minimum_run_length_m/);
-  assert.match(core,/runLengthM < minimumRunLengthM/);
+  assert.match(core,/compareCap\(minimumRunLengthM\) < 0/);
 });

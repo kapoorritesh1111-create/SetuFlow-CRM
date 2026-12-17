@@ -2,6 +2,8 @@ import { resolveCommercialBandV5 } from './commercial-band-resolver';
 import { resolveConstructionV5 } from './construction-resolver';
 import { resolveFrameFamilyGeometryV5, type FrameFamilySupplyFormV5 } from './frame-family-geometry';
 import type { PricingBucketV5, PricingContextV5 } from './types';
+import { compareFrameRunLimit } from './frame-commercial-quantity';
+import { STARK_FRAME_PRICING_ORG_ID, starkFrameLayerWebMm } from './stark-frame-material-policy';
 
 function n(value: unknown): number {
   const parsed = typeof value === 'number' ? value : Number(value ?? 0);
@@ -55,6 +57,8 @@ export type FrameFamilyPricingReviewResultV5 = {
   commercial_bucket: PricingBucketV5 | null;
   wastage_pct: number | null;
   margin_per_frame: number | null;
+  // Internal-only; salesperson safeProjection does not return this detail.
+  material_breakdown: { name: string; stock_width_mm: number; run_mm_per_frame: number; grams_per_frame: number; amount_per_frame: number }[];
   cost_breakdown: {
     material_per_frame: number;
     adhesive_per_frame: number;
@@ -114,12 +118,15 @@ export function calculateFrameFamilyPriceReviewV5(
   if (!quantity) errors.push('Quantity is required.');
   if (!input.width_mm || !input.height_mm) errors.push('Width and height are required.');
 
+  const useStarkMaterialRules = context.constructions.some((row) =>
+    row.id === input.construction_id && row.organization_id === STARK_FRAME_PRICING_ORG_ID);
   const geometry = resolveFrameFamilyGeometryV5(
     input.supply_form,
     n(input.width_mm),
     n(input.height_mm),
     n(context.template.production_rules_json?.machine_width_mm ?? 740),
     n(context.template.production_rules_json?.machine_length_mm ?? 1120),
+    useStarkMaterialRules,
   );
   if (!geometry.units_per_frame) errors.push('Entered dimensions do not fit the Stark workbook production frame.');
 
@@ -140,17 +147,21 @@ export function calculateFrameFamilyPriceReviewV5(
   }
 
   const framesExact = geometry.units_per_frame > 0 ? quantity / geometry.units_per_frame : 0;
-  const runLengthM = framesExact * (geometry.material_run_mm_per_frame / 1000);
+  const runLengthM = geometry.units_per_frame
+    ? (quantity * geometry.material_run_mm_per_frame) / (1000 * geometry.units_per_frame) : 0;
+  const compareCap = (capM: number) =>
+    compareFrameRunLimit(quantity, geometry.units_per_frame, geometry.material_run_mm_per_frame, capM)
+      ?? (runLengthM === capM ? 0 : runLengthM < capM ? -1 : 1);
   const configuredMinimumRunLength = context.template.production_rules_json?.minimum_run_length_m;
   const minimumRunLengthM = configuredMinimumRunLength == null
     ? 250
     : n(configuredMinimumRunLength);
-  if (minimumRunLengthM > 0 && runLengthM > 0 && runLengthM < minimumRunLengthM) {
+  if (minimumRunLengthM > 0 && runLengthM > 0 && compareCap(minimumRunLengthM) < 0) {
     errors.push(`Minimum production run is ${minimumRunLengthM} m for this packaging form. Increase quantity until the calculated run length reaches the MOQ.`);
   }
   const band = resolvedBucket == null
     ? null
-    : resolveCommercialBandV5(context.bands, resolvedBucket, runLengthM);
+    : resolveCommercialBandV5(context.bands, resolvedBucket, runLengthM, (capM) => compareCap(capM) <= 0);
   if (resolvedBucket != null && !band) {
     errors.push(`No Pricing v5 commercial band is configured for bucket ${resolvedBucket}.`);
   }
@@ -160,6 +171,8 @@ export function calculateFrameFamilyPriceReviewV5(
 
   let materialPerFrame = 0;
   let materialGsm = 0;
+  let productionGramsPerFrame = 0;
+  const materialBreakdown: FrameFamilyPricingReviewResultV5['material_breakdown'] = [];
   const materialLayers: { name: string; gsm: number }[] = [];
   let adhesivePerFrame = 0;
   let adhesiveGsm = 0;
@@ -175,22 +188,39 @@ export function calculateFrameFamilyPriceReviewV5(
   const adhesive = construction ? requireMaster(context, 'MAT_ADHESIVE', errors) : null;
 
   if (construction && !errors.some((error) => error.includes('Construction layer'))) {
-    const frameAreaM2 = geometry.frame_web_area_m2;
+    const runMm = geometry.material_run_mm_per_frame;
+    const coatingAreaM2 = geometry.material_web_width_mm * runMm / 1_000_000;
     for (const layer of construction.layers) {
       const gsm = layer.master.gsm != null
         ? n(layer.master.gsm)
         : n(layer.master.micron) * n(layer.master.density);
-      const gramsPerFrame = gsm * frameAreaM2;
       materialGsm += gsm;
       materialLayers.push({ name: layer.master.name, gsm: round(gsm, 4) });
-      materialPerFrame += gramsPerFrame * n(layer.master.current_rate) / 1000;
+      const stockWidth = useStarkMaterialRules
+        ? starkFrameLayerWebMm(layer, geometry.occupied_web_width_mm, context.template.production_rules_json ?? {})
+        : geometry.material_web_width_mm;
+      if (!stockWidth) {
+        errors.push(`No approved ${layer.master.name} film stock width fits the occupied ${geometry.occupied_web_width_mm} mm web.`);
+        continue;
+      }
+      const gramsPerFrame = gsm * stockWidth * runMm / 1_000_000;
+      const amountPerFrame = gramsPerFrame * n(layer.master.current_rate) / 1000;
+      productionGramsPerFrame += gramsPerFrame;
+      materialPerFrame += amountPerFrame;
+      materialBreakdown.push({
+        name: layer.master.name, stock_width_mm: stockWidth, run_mm_per_frame: runMm,
+        grams_per_frame: round(gramsPerFrame), amount_per_frame: round(amountPerFrame),
+      });
     }
 
     if (adhesive?.current_rate != null) {
       const bonds = Math.max(0, construction.construction.layer_count - 1);
       const gsmPerBond = n(adhesive.metadata?.gsm_per_bond ?? adhesive.gsm);
       adhesiveGsm = bonds * gsmPerBond;
-      const grams = adhesiveGsm * frameAreaM2;
+      // Coating is not bought on film stock rolls. Preserve its configured machine
+      // width; only its artwork run changes with the occupied meterage.
+      const grams = adhesiveGsm * coatingAreaM2;
+      productionGramsPerFrame += grams;
       adhesivePerFrame = grams * n(adhesive.current_rate) / 1000;
     }
 
@@ -203,7 +233,8 @@ export function calculateFrameFamilyPriceReviewV5(
     if (lamination?.current_rate != null) {
       const schedule = context.template.production_rules_json?.lamination_rate_by_layer_count ?? {};
       const rate = n(schedule[String(construction.construction.layer_count)] ?? lamination.current_rate);
-      laminationPerFrame = rate * runMPerFrame;
+      laminationPerFrame = !useStarkMaterialRules || lamination.rate_basis === 'per_running_metre'
+        ? rate * runMPerFrame : lamination.rate_basis === 'per_unit' ? rate * geometry.units_per_frame : rate;
     }
     if (slitting?.current_rate != null) {
       slittingPerFrame = slitting.rate_basis === 'per_running_metre'
@@ -252,7 +283,7 @@ export function calculateFrameFamilyPriceReviewV5(
   const gstPct = n(context.template.quote_config_json?.gst_pct ?? 18);
   const gst = productTotal * gstPct / 100;
   // Owner workbook: finished-roll weight is based on the customer laminate footprint,
-  // not the full 740 x 1120 machine frame used for manufacturing cost.
+  // not the wider film stock purchased for manufacturing.
   // Ink is part of the shipped laminate GSM, but printing process cost stays separate.
   // All allowances are owner-configurable through the template's production rules.
   const printingInkGsm = n(context.template.production_rules_json?.printing_ink_gsm ?? 4);
@@ -262,8 +293,7 @@ export function calculateFrameFamilyPriceReviewV5(
   const finishedWeightKg = totalGsm > 0
     ? (totalGsm * finishedAreaM2PerUnit * quantity) / 1000
     : 0;
-  // Production material consumption still uses full machine frame area for costing.
-  const productionMaterialWeightKg = (materialGsm + adhesiveGsm) * geometry.frame_web_area_m2 * framesExact / 1000;
+  const productionMaterialWeightKg = productionGramsPerFrame * framesExact / 1000;
   const pricePerKg = finishedWeightKg > 0 ? productTotal / finishedWeightKg : 0;
 
   if (geometry.apply_pouching) {
@@ -287,6 +317,7 @@ export function calculateFrameFamilyPriceReviewV5(
     commercial_bucket: resolvedBucket,
     wastage_pct: band?.wastage_pct ?? null,
     margin_per_frame: band?.margin_per_frame ?? null,
+    material_breakdown: materialBreakdown,
     cost_breakdown: {
       material_per_frame: round(materialPerFrame),
       adhesive_per_frame: round(adhesivePerFrame),
