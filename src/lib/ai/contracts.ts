@@ -29,6 +29,8 @@ export enum AiTaskType {
    * be deterministic in shape and avoid long free‑form text.
    */
   Summarisation = 'summarisation',
+  /** Private meeting transcript drafts require evidence line numbers. */
+  MeetingTranscriptDraft = 'meeting_transcript_draft',
   /**
    * Draft generation for operator-review communications such as quote
    * cover notes, follow-up emails, introductions, and compliance

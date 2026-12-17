@@ -2,7 +2,7 @@ import { verifiedCrmGuestBinding } from '@/lib/workspace/meet-recovery/crm-guest
 import { randomUUID } from 'node:crypto';
 import { verifyPreview } from '@/lib/workspace/transcript/owner-route-runtime.mjs';
 import { guestPreviewShare } from './calendar-guest-email-link';
-import { deliverCalendarInvitations } from './invite-delivery';
+import { deliverCalendarInvitations, preflightScopedCalendarSender } from './invite-delivery';
 import { isValidTimeZone, localDateTimeToUtc } from './recurrence';
 import { scheduledGuestInvitations } from './scheduled-guest-invitation';
 
@@ -95,6 +95,18 @@ export function createCrmScheduledGuestMeeting({env,loadWorkspace,verifySession,
       const db=await loadCalendarDb();
       const grant=await db.from('org_module_grants').select('enabled').eq('organization_id',org).eq('module_key','setu_mail').maybeSingle();
       if(grant.error||grant.data?.enabled!==true||!active())return reply(404);
+      const organizerName=w.profile?.full_name??'SETU Calendar';
+      const verifySender = async (from:string) => {
+        if(!active()||!address.test(from)||from.split('@').at(-1)!==domain||!env.RESEND_API_KEY?.trim())return false;
+        try {
+          const r=await fetch('https://api.resend.com/domains/'+domainId,{method:'GET',
+            headers:{Authorization:'Bearer '+env.RESEND_API_KEY},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(4500)});
+          const d=r.ok?await r.json():null;
+          return active()&&d?.id===domainId&&d.name===domain&&d.status==='verified'&&d.capabilities?.sending==='enabled'&&d.click_tracking===false;
+        }catch{return false;}
+      };
+      const sender=await preflightScopedCalendarSender({organization_id:org,owner_user_id:actor},organizerName,verifySender);
+      if(!sender||!active())return reply(409,{error:'This protected meeting has no verified sending mailbox. No event or email was created.'});
       const joinPath='/meet-pilot/event/'+id;
       const eventFields={id,owner_user_id:actor,created_by:actor,organization_id:org,title,timezone:body.timezone,
         starts_at:starts.toISOString(),ends_at:ends.toISOString(),is_all_day:false,visibility:'private',show_as:'busy',
@@ -133,18 +145,10 @@ export function createCrmScheduledGuestMeeting({env,loadWorkspace,verifySession,
           redeemCurrent:async()=>false,
         },origin,clock);
         const delivery=await deliverCalendarInvitations({
-          db,event,organizerName:w.profile?.full_name??'SETU Calendar',organizerEmail:'',origin:url.origin,action:'request',
+          db,event,organizerName,organizerEmail:'',origin:url.origin,action:'request',
           outsideMeet:{
             approvedGuestOrigin:origin,verifiedGuestPreviewShare:share,outsideAttendeeIds:new Set([event.calendar_attendees[0].id]),
-            clickTrackingDisabled:async(from)=>{
-              if(!active()||!address.test(from)||from.split('@').at(-1)!==domain||!env.RESEND_API_KEY?.trim())return false;
-              try {
-                const r=await fetch('https://api.resend.com/domains/'+domainId,{method:'GET',
-                  headers:{Authorization:'Bearer '+env.RESEND_API_KEY},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(4500)});
-                const d=r.ok?await r.json():null;
-                return d?.id===domainId&&d.name===domain&&d.status==='verified'&&d.capabilities?.sending==='enabled'&&d.click_tracking===false;
-              }catch{return false;}
-            },
+            clickTrackingDisabled:async(from)=>from===sender&&await verifySender(from),
             perRecipientLink:async(eventId,email)=>{
               if(eventId!==id||email!==recipient||!active())return null;
               return (await nativeInvite.draft(id,{organizationId:org,userId:actor,activeMember:true,canSendMail:true},recipient))?.link??null;

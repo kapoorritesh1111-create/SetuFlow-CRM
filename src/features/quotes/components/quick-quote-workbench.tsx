@@ -336,7 +336,7 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies,starkSales
               <span className="text-xs font-semibold">{selected===r.quantity?'✓ Selected':'Select'}</span>
             </span>
             <span className="mt-2 flex items-baseline justify-between gap-2"><span className="text-lg font-bold">{displayPrice===null?'Rate not available':money(displayPrice,r.currency)} {displayPrice===null?null:<span className="text-xs font-normal">{isFrameRoll?'/kg':'/unit'}</span>}</span>{saving!==null?<span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-bold text-emerald-800">{saving}% lower {isFrameRoll?'per-kg':'unit'} price</span>:null}</span>
-            <span className="mt-1 block text-xs">Total {money(r.total,r.currency)}{r.perKg&&!isFrameRoll?' · '+money(r.perKg,r.currency)+'/kg':''}</span>
+            <span className="mt-1 block text-xs">Total {money(r.total,r.currency)}{r.perKg&&!isFrameRoll&&!isFramePouch?' · '+money(r.perKg,r.currency)+'/kg':''}</span>
           </button>;
         })}
       </div>
@@ -344,14 +344,14 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies,starkSales
         <table className="w-full min-w-[480px] text-sm">
           <thead><tr className="border-b text-left">
             {isFrameRoll?<><th scope="col" className="p-2">Total weight (kg)</th><th scope="col" className="p-2">Est. output (units)</th><th scope="col" className="p-2">Rate per kg</th></>:<><th scope="col" className="p-2">Quantity (pcs)</th><th scope="col" className="p-2">Unit price</th></>}
-            <th scope="col" className="p-2">Total</th>{!isFrameRoll?<th scope="col" className="p-2">Per kg (if available)</th>:null}<th scope="col" className="p-2">Pick</th>
+            <th scope="col" className="p-2">Total</th>{!isFrameRoll&&!isFramePouch?<th scope="col" className="p-2">Per kg (if available)</th>:null}<th scope="col" className="p-2">Pick</th>
           </tr></thead>
           <tbody>{rows.map(r=>{
             const roll=quickQuoteRollDisplay({weightKg:r.weight,ratePerKg:r.perKg});
             const label=offerLabel(r);
             return <tr key={r.quantity} className={'border-b '+(selected===r.quantity?'bg-blue-50 text-blue-900':'')}>
               {isFrameRoll?<><td className="p-2 font-semibold">{quickQuoteQuantityWeight(roll.weightKg)}{label?<span className="block text-xs font-normal">{label}</span>:null}</td><td className="p-2">{quickQuoteQuantityUnits(r.quantity)}</td><td className="p-2">{roll.ratePerKg===null?'Not available':money(roll.ratePerKg,r.currency)+'/kg'}</td></>:<><td className="p-2 font-semibold">{quickQuoteQuantityUnits(r.quantity)}{label?' · '+label:''}</td><td className="p-2">{money(r.unit,r.currency)}</td></>}
-              <td className="p-2">{money(r.total,r.currency)}</td>{!isFrameRoll?<td className="p-2">{r.perKg?money(r.perKg,r.currency):'—'}</td>:null}
+              <td className="p-2">{money(r.total,r.currency)}</td>{!isFrameRoll&&!isFramePouch?<td className="p-2">{r.perKg?money(r.perKg,r.currency):'—'}</td>:null}
               <td className="p-2"><input aria-label={isFrameRoll?`Select ${quickQuoteQuantityWeight(roll.weightKg)}, estimated ${quickQuoteQuantityUnits(r.quantity)} units`:`Select ${r.quantity} pieces`} type="radio" checked={selected===r.quantity} onChange={()=>setSelected(r.quantity)}/></td>
             </tr>;
           })}</tbody>

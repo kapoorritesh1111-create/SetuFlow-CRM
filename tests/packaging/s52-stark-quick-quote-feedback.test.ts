@@ -42,15 +42,15 @@ test('the real Quick Quote component labels Center Seal and 3SS pouch fields as 
   assert.match(ui,/starkSalesQuote&&chosen\.kind==='sup'\?starkSupConstructionLabel\(c\)/);
 });
 
-test('Akshay confirmed material footprint for the exact Center Seal fixture, not the universal freight or process run', () => {
+test('Center Seal geometry separates occupied artwork from the nominal machine fit frame', () => {
   const g=resolveFrameFamilyGeometryV5('center_seal_pouch',150,220);
   assert.deepEqual([g.open_laminate_width_mm,g.across,g.along,g.units_per_frame],[320,2,5,10]);
   const confirmedFilmRunMm=g.along*g.repeat_length_mm;
   assert.equal(confirmedFilmRunMm,1100);
   assert.equal(5000/g.units_per_frame * confirmedFilmRunMm/1000,550);
-  const confirmedWidths=[760,670,595];
-  assert.deepEqual(confirmedWidths.map(w=>w*confirmedFilmRunMm/1e6),[.836,.737,.6545]);
-  assert.equal(g.material_run_mm_per_frame,1120,'unconfirmed process/MOQ engine policy remains unchanged');
+  const exampleWidths=[760,670,595];
+  assert.deepEqual(exampleWidths.map(w=>w*confirmedFilmRunMm/1e6),[.836,.737,.6545]);
+  assert.equal(g.material_run_mm_per_frame,1120,'legacy geometry retains nominal meterage unless the occupied-run policy is enabled');
 });
 
 test('Akshay’s 30 kg 3SS roll example keeps 150 mm as open width and does not apply pouching', () => {

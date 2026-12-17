@@ -84,6 +84,7 @@ export default function PremiumPackagingQuoteBuilderV5({
   const [lastSavedLineId,setLastSavedLineId]=useState('');
   const [discountType,setDiscountType]=useState<'percent'|'amount'|'customer_price'>('customer_price');
   const [discountValue,setDiscountValue]=useState('');
+  const [customDiscount,setCustomDiscount]=useState(false);
   const [existingCustomerPrice,setExistingCustomerPrice]=useState('');
   const [discountReason,setDiscountReason]=useState('');
   const [lineNotice,setLineNotice]=useState('');
@@ -181,10 +182,24 @@ export default function PremiumPackagingQuoteBuilderV5({
   function beginAdjust(line:any){
     setAdjustingLineId(String(line.lineId));
     setDiscountType(line.discountType==='amount'?'amount':line.discountType==='percent'?'percent':'customer_price');
+    setCustomDiscount(line.discountType==='percent'&&![1,2,3,4,5].includes(Number(line.discountValue)));
     setDiscountValue(line.discountType==='none'?'':String(line.discountType==='amount'?priceOnQuote(line,Number(line.discountValue??0)):line.discountValue??''));
     setExistingCustomerPrice(String(Number(priceOnQuote(line,Number(line.unitPrice??0)).toFixed(2))));
     setDiscountReason(String(line.discountReason??''));
     setLineNotice('');setLineError('');
+  }
+  function discountInput(starkSup:boolean, className:string) {
+    const input=<input type="number" min="0" inputMode="decimal" value={discountType==='customer_price'?existingCustomerPrice:discountValue} onChange={e=>discountType==='customer_price'?setExistingCustomerPrice(e.target.value):setDiscountValue(e.target.value)} className={className}/>;
+    if(!starkSup||discountType!=='percent')return input;
+    return <>
+      <select className={className} aria-label="Stand-up pouch discount" value={customDiscount?'custom':discountValue} onChange={e=>{
+        setCustomDiscount(e.target.value==='custom');setDiscountValue(e.target.value==='custom'?'':e.target.value);
+      }}>
+        <option value="">Choose discount</option>{[1,2,3,4,5].map(p=><option value={p} key={p}>{p}%</option>)}
+        <option value="custom">Enter another percent for review</option>
+      </select>
+      {customDiscount?<div aria-label="Custom discount percent">{input}</div>:null}
+    </>;
   }
   function saveAdjustment(line:any){
     const basePrice=Number(line.baseUnitPrice??line.unitPrice??0);
@@ -193,6 +208,7 @@ export default function PremiumPackagingQuoteBuilderV5({
     const value=discountType==='customer_price'?pricePerPiece(line,requestedPrice):discountType==='amount'?pricePerPiece(line,Number(discountValue||0)):Number(discountValue||0);
     setLineError('');setLineNotice('');
     if(discountType==='customer_price'&&(!Number.isFinite(requestedPrice)||requestedPrice<=0)){setLineError('Customer price must be greater than zero.');return;}
+    if(discountType==='percent'&&!discountValue.trim()){setLineError('Choose or enter a discount percentage.');return;}
     if(!Number.isFinite(value)||value<0){setLineError('Invalid customer price or discount.');return;}
     if(!discountReason.trim()){setLineError('Enter a reason for this adjustment (for example, Approved customer price).');return;}
     startTransition(async()=>{
@@ -257,7 +273,7 @@ export default function PremiumPackagingQuoteBuilderV5({
             return <div key={id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-100 bg-white p-3">
               <div><p className="text-sm font-black text-slate-900">{String(line.label??familyMeta(family).label)}</p>
                 <p className="text-xs font-semibold text-slate-600">{savedSizeLabel(line,family,supSizeById)} · {savedQuantityLabel(line,currency)} · {line.customerQuoteUnit==='kg'&&Number(line.finishedWeightKg)>0?money(Number(line.displayUnitPrice),currency)+'/kg':money(Number(line.unitPrice??0),currency)+'/pc'}</p></div>
-              {family!=='sup'&&family!=='labels'?<label className="text-xs font-bold text-slate-700">Customer quotation price
+              {String(line.supplyForm??'').endsWith('_roll')?<label className="text-xs font-bold text-slate-700">Customer quotation price
                 <select aria-label="Customer quotation price unit" disabled={pending} value={line.customerQuoteUnit??(String(line.supplyForm).endsWith('_roll')?'kg':'pcs')} onChange={e=>updateQuoteUnit(id,e.target.value as 'kg'|'pcs')} className="ml-2 rounded-lg border border-blue-200 bg-white p-2">
                   <option value="pcs">Per piece</option><option value="kg" disabled={!(Number(line.finishedWeightKg)>0)}>Per kg</option>
                 </select>
@@ -316,7 +332,7 @@ export default function PremiumPackagingQuoteBuilderV5({
               const isEditing=intent?.lineId===id;
               return <div key={id} className={'rounded-xl border p-3 '+(isEditing?'border-blue-500 bg-blue-50':'border-slate-200 bg-slate-50')}>
                 <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="text-xs font-black text-slate-900">{String(line.label??familyMeta(family).label)}</p><p className="text-xs font-semibold text-slate-600">{size}</p></div>{isEditing?<span className="rounded-full bg-blue-700 px-2 py-1 text-[10px] font-bold text-white">{intent?.mode==='duplicate'?'Duplicating':'Editing'}</span>:null}</div>
-                {family!=='sup'?<label className="mt-2 block text-xs font-bold text-slate-700">Customer quote basis
+                {String(line.supplyForm??'').endsWith('_roll')?<label className="mt-2 block text-xs font-bold text-slate-700">Customer quote basis
                   <select aria-label="Customer quotation price unit" disabled={pending} value={line.customerQuoteUnit??(String(line.supplyForm).endsWith('_roll')?'kg':'pcs')} onChange={e=>updateQuoteUnit(id,e.target.value as 'kg'|'pcs')} className="mt-1 w-full rounded-lg border border-blue-200 bg-white p-2">
                     <option value="pcs">Per piece</option><option value="kg" disabled={!(Number(line.finishedWeightKg)>0)}>Per kg</option>
                   </select>
@@ -337,12 +353,12 @@ export default function PremiumPackagingQuoteBuilderV5({
                     </select>
                   </label>
                   <label className="block text-xs font-bold text-slate-700">{discountType==='customer_price'?`Customer price / ${quotePriceUnit(line)}`:discountType==='amount'?`Discount / ${quotePriceUnit(line)}`:'Discount (%)'}
-                    <input type="number" min="0" inputMode="decimal" value={discountType==='customer_price'?existingCustomerPrice:discountValue} onChange={e=>discountType==='customer_price'?setExistingCustomerPrice(e.target.value):setDiscountValue(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2"/>
+                    {discountInput(starkLabelQuoteable&&family==='sup','mt-1 w-full rounded-lg border border-slate-300 p-2')}
                   </label>
                   <label className="block text-xs font-bold text-slate-700">Reason / approval reference
                     <input required value={discountReason} onChange={e=>setDiscountReason(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2"/>
                   </label>
-                  <p className="text-[11px] text-amber-800">More than 15% below published pricing requires approval before sending.</p>
+                  <p className="text-[11px] text-amber-800">{starkLabelQuoteable&&family==='sup'?'More than 5% below approved pricing requires approval before sending.':'More than 15% below published pricing requires approval before sending.'}</p>
                   {lineError?<p role="alert" className="text-xs font-semibold text-red-700">{lineError}</p>:null}
                   <div className="flex flex-wrap gap-2">
                     <button type="button" disabled={pending} onClick={()=>saveAdjustment(line)} className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white">Save price</button>
@@ -387,9 +403,9 @@ export default function PremiumPackagingQuoteBuilderV5({
             </div>
             {adjustingLineId===lineId?<div className="mt-4 rounded-xl bg-slate-50 p-3">
               <label className="block text-xs font-bold text-slate-700">Customer price adjustment<select value={discountType} onChange={e=>setDiscountType(e.target.value as 'percent'|'amount'|'customer_price')} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3"><option value="percent">% discount</option><option value="amount">{currency} discount / {quotePriceUnit(line)}</option><option value="customer_price">Customer price / {quotePriceUnit(line)}</option></select></label>
-              <label className="mt-3 block text-xs font-bold text-slate-700">{discountType==='customer_price'?`Customer price / ${quotePriceUnit(line)}`:discountType==='amount'?`Discount / ${quotePriceUnit(line)}`:'Discount (%)'}<input type="number" inputMode="decimal" min="0" value={discountType==='customer_price'?existingCustomerPrice:discountValue} onChange={e=>discountType==='customer_price'?setExistingCustomerPrice(e.target.value):setDiscountValue(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3"/></label>
+              <label className="mt-3 block text-xs font-bold text-slate-700">{discountType==='customer_price'?`Customer price / ${quotePriceUnit(line)}`:discountType==='amount'?`Discount / ${quotePriceUnit(line)}`:'Discount (%)'}{discountInput(starkLabelQuoteable&&lineFamily==='sup','mt-1 w-full rounded-lg border border-slate-300 bg-white p-3')}</label>
               <label className="mt-3 block text-xs font-bold text-slate-700">Reason for discount / custom price (required)<input required value={discountReason} onChange={e=>setDiscountReason(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3"/></label>
-              <p className="mt-2 text-xs text-amber-700">More than 15% below approved pricing requires approval before send.</p>
+              <p className="mt-2 text-xs text-amber-700">{starkLabelQuoteable&&lineFamily==='sup'?'More than 5% below approved pricing requires approval before sending.':'More than 15% below approved pricing requires approval before send.'}</p>
               <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={pending} onClick={()=>saveAdjustment(line)} className="min-h-11 rounded-xl bg-blue-600 px-4 text-xs font-bold text-white disabled:opacity-50">Save adjustment</button><button type="button" disabled={pending} onClick={()=>clearAdjustment(line)} className="min-h-11 rounded-xl border border-slate-300 px-4 text-xs font-bold text-slate-700">Remove discount</button><button type="button" onClick={()=>setAdjustingLineId('')} className="min-h-11 px-3 text-xs font-bold text-slate-600">Cancel</button></div>
             </div>:<button type="button" onClick={()=>beginAdjust(line)} className="mt-3 min-h-11 rounded-xl border border-amber-200 bg-amber-50 px-4 text-xs font-bold text-amber-900">Adjust Price</button>}
           </div>;

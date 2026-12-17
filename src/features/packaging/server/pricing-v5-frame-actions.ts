@@ -10,17 +10,17 @@ import { calculateFrameFamilyPriceReviewV5, type FrameFamilyPricingInputV5 } fro
 import type { FrameFamilySupplyFormV5 } from '@/lib/packaging-pricing-v5/frame-family-geometry';
 import { customerVolumeSuggestions } from '@/lib/packaging-pricing-v5/volume-suggestions';
 
-function bandQuantities(context:any,result:any){
-  const ups=Number(result.geometry?.units_per_frame??0);
-  const metres=Number(result.geometry?.material_run_mm_per_frame??0)/1000;
-  if(!(ups>0&&metres>0)) return [];
-  const limits=[...new Set<number>((context.bands??[])
-    .filter((b:any)=>Number(b.pricing_bucket)===Number(result.commercial_bucket))
-    .map((b:any)=>Number(b.run_length_max_m))
-    .filter((v:number)=>Number.isFinite(v)&&v>=0))].sort((a,b)=>a-b);
-  // The final band already applies above its upper limit.
-  return limits.slice(0,-1).map(m=>Math.floor(m*ups/metres)+1)
-    .filter(q=>Number.isSafeInteger(q)&&q>0);
+import { frameBandOfferQuantities, minimumFrameQuantityForRun } from '@/lib/packaging-pricing-v5/frame-commercial-quantity';
+import { STARK_FRAME_PRICING_ORG_ID } from '@/lib/packaging-pricing-v5/stark-frame-material-policy';
+import type { PricingContextV5 } from '@/lib/packaging-pricing-v5/types';
+
+function useStarkPricing(context: PricingContextV5, constructionId: string) {
+  return context.constructions.some(c => c.id === constructionId && c.organization_id === STARK_FRAME_PRICING_ORG_ID);
+}
+
+function bandQuantities(context: PricingContextV5, result: ReturnType<typeof calculateFrameFamilyPriceReviewV5>) {
+  return frameBandOfferQuantities(context.bands, result.commercial_bucket, result.geometry.units_per_frame,
+    result.geometry.material_run_mm_per_frame, useStarkPricing(context, result.construction?.id ?? ''));
 }
 
 function improves(candidate:any,baseline:any,input:FrameFamilyPricingInputV5){
@@ -30,20 +30,20 @@ function improves(candidate:any,baseline:any,input:FrameFamilyPricingInputV5){
     candidate.selling_price.unit_price<baseline.selling_price.unit_price;
 }
 
-function roundCommercialQty(value:number){
+function roundCommercialQty(value:number, cleanThousands:boolean){
   const qty=Math.max(1,Math.ceil(Number(value)||0));
-  const step=qty<=10000?1000:qty<=50000?5000:10000;
+  const step=cleanThousands||qty<=10000?1000:qty<=50000?5000:10000;
   return Math.ceil(qty/step)*step;
 }
 
-function smartMoqRecommendation(context:any,result:any,input:FrameFamilyPricingInputV5){
-  const unitsPerFrame=Number(result.geometry?.units_per_frame??0);
-  const runPerFrameM=Number(result.geometry?.material_run_mm_per_frame??0)/1000;
+function smartMoqRecommendation(context:PricingContextV5,result:ReturnType<typeof calculateFrameFamilyPriceReviewV5>,input:FrameFamilyPricingInputV5){
+  const { units_per_frame: unitsPerFrame, material_run_mm_per_frame: runMm } = result.geometry;
   const minimumRunM=Number(context.template.production_rules_json?.minimum_run_length_m??250);
-  if(!unitsPerFrame||!runPerFrameM||minimumRunM<=0) return null;
+  if(!unitsPerFrame||!runMm||minimumRunM<=0) return null;
 
-  const exactMinimumQty=Math.ceil((minimumRunM*unitsPerFrame)/runPerFrameM);
-  const recommendedMinimumQty=roundCommercialQty(exactMinimumQty);
+  const exactMinimumQty=minimumFrameQuantityForRun(minimumRunM,unitsPerFrame,runMm);
+  if(!exactMinimumQty) return null;
+  const recommendedMinimumQty=roundCommercialQty(exactMinimumQty,useStarkPricing(context,input.construction_id));
   const minimum=calculateFrameFamilyPriceReviewV5(context,{...input,quantity:recommendedMinimumQty});
   const options:any[]=[];
   let best=minimum;

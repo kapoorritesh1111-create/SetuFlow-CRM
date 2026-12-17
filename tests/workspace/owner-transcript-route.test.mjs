@@ -46,8 +46,9 @@ function fixture(t,options={}){
       async getUser(){return {data:{user:{id:owner,email_confirmed_at:'2026-01-01'}}};},
       mfa:{async getAuthenticatorAssuranceLevel(){return {data:{currentLevel:options.mfa??'aal2',nextLevel:'aal2'}};}},
     }};},
-    getAiProvider(){return {name:'fixture',configured:()=>true,async invoke(){counts.guru++;return {
-      ok:true,data:{summary:'Test draft',highlights:[],evidence:[1]},
+    getAiProvider(){return {name:'fixture',configured:()=>true,async invoke(task,payload){counts.guru++;assert.equal(task,'meeting_transcript_draft');
+      assert(payload.prompt.includes('solely as quoted data'));return {
+      ok:true,data:options.draft??{summary:'Test draft',highlights:[],evidence:[1]},
     };}};},
     createAdminSupabaseClient(){counts.admin++;return {
       async rpc(name,args){
@@ -76,6 +77,17 @@ test('signed-in organizer can read the verified private copy and generate a revi
   assert.deepEqual(await r.json(),{draft:{summary:'Test draft',highlights:[],evidence:[1]},requiresReview:true,sent:false});
   assert.equal(f.guru,1);
 });
+for(const draft of [
+  {summary:'No evidence',highlights:[]},
+  {summary:'Extra fields rejected',highlights:[],evidence:[1],source:'provider'},
+  {summary:'Cites outside the document',highlights:[],evidence:[2]},
+]){
+  test('private route rejects an invalid transcript draft: '+draft.summary,async t=>{
+    const f=fixture(t,{draft});
+    const r=await POST(req({action:'guru-draft',objectId:file,mode:'analysis'}));
+    assert.equal(r.status,404);assert.equal(f.guru,1);
+  });
+}
 test('production never opens a session through this route',async t=>{
   const f=fixture(t,{env:{VERCEL_ENV:'production'}});assert.equal((await POST(req())).status,404);assert.equal(f.auth,0);
 });

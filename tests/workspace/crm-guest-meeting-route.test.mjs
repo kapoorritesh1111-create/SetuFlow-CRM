@@ -21,7 +21,7 @@ const bundle=await build({entryPoints:['src/app/api/workspace/calendar/meet/rout
  }}]});
 const {POST}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 function fixture(t, options={}){
-  const state={event:null,attendee:null,order:[],email:null,reservation:null,requests:0};
+  const state={event:null,attendee:null,order:[],email:null,reservation:null,requests:0,domainChecks:0,mailboxChecks:0};
   const prior=globalThis.fetch;
   const settings={VERCEL:'1',VERCEL_ENV:'preview',VERCEL_TARGET_ENV:'preview',VERCEL_PROJECT_ID:'prj_j3kkTnBcjXKyLLEw9IEMXBfVzfFG',
     VERCEL_GIT_COMMIT_REF:'feature/s52-packaging-business-intelligence',VERCEL_GIT_COMMIT_SHA:'a'.repeat(40),
@@ -60,8 +60,11 @@ function fixture(t, options={}){
           return {};
         }
         if(table==='mail_mailbox_access')return {data:options.noMailbox?[]:[{mailbox_id:'fixture'}]};
-        if(table==='mail_mailboxes')return {data:[{id:'fixture',address:'owner@setuflowcrm.com'}]};
-        if(table==='mail_entitlements')return {data:{status:'active',monthly_message_limit:100}};
+        if(table==='mail_mailboxes'){
+          state.mailboxChecks++;
+          return {data:[{id:'fixture',address:options.switchSender&&state.mailboxChecks>1?'wrong@setuflowcrm.com':'owner@setuflowcrm.com'}]};
+        }
+        if(table==='mail_entitlements')return {data:{status:'active',monthly_message_limit:options.noAllowance?0:100}};
         if(table==='mail_usage_monthly_rollups')return {data:{resend_inbound_messages:0,resend_outbound_messages:0}};
         if(table==='mail_usage_events')return {};
         throw Error('Unexpected '+table);
@@ -87,9 +90,13 @@ function fixture(t, options={}){
       assert(state.event&&state.attendee);
       state.order.push('reserve-proof');state.reservation=b.input;return Response.json(true);
     }
-    if(String(url).endsWith('/domains/'+domainId))return options.denyDomain?new Response(null,{status:403}):Response.json({
-      id:domainId,name:'setuflowcrm.com',status:'verified',capabilities:{sending:'enabled'},click_tracking:!!options.tracking,
-    });
+    if(String(url).endsWith('/domains/'+domainId)){
+      state.domainChecks++;
+      return options.denyDomain?new Response(null,{status:403}):Response.json({
+        id:domainId,name:'setuflowcrm.com',status:'verified',capabilities:{sending:'enabled'},
+        click_tracking:!!options.tracking||!!options.trackingAfterPreflight&&state.domainChecks>1,
+      });
+    }
     assert.equal(String(url),'https://api.resend.com/emails');
     state.order.push('submit');
     state.email=JSON.parse(request.body);
@@ -110,6 +117,8 @@ test('native invite is submitted only after event, single attendee and one-use p
  assert.deepEqual(output,{event:{id,meeting_url:'/meet-pilot/event/'+id,starts_at:new Date(start).toISOString(),ends_at:new Date(end).toISOString()},invitation:{status:'accepted'}});
  assert.deepEqual(s.order,['persist-event','persist-attendee','reserve-proof','submit']);
  assert.deepEqual(s.email.to,[recipient]);
+ assert.equal(s.domainChecks,2);
+ assert.equal(s.mailboxChecks,2);
  const proof=s.email.html.match(/#invite=([A-Za-z0-9_-]{43})/)[1];
  assert.equal(createHash('sha256').update(proof).digest('hex'),s.reservation.ticketHash);
  const calendar=Buffer.from(s.email.attachments[0].content,'base64').toString();
@@ -122,10 +131,16 @@ test('ambiguous provider response does not reserve or submit again',async t=>{
  assert.equal((await (await POST(req())).json()).invitation.status,'not_confirmed');assert.equal(s.order.filter(x=>x==='reserve-proof').length,1);
  assert.equal(s.order.filter(x=>x==='submit').length,1);
 });
-for(const options of [{denyDomain:true},{tracking:true},{noMailbox:true}]){
- test('no authorized sender or tracking evidence means no ticket: '+Object.keys(options)[0],async t=>{
+for(const options of [{denyDomain:true},{tracking:true},{noMailbox:true},{noAllowance:true}]){
+ test('sender preflight fails with zero event, attendee, proof or send writes: '+Object.keys(options)[0],async t=>{
+   const s=fixture(t,options);assert.equal((await POST(req())).status,409);
+   assert.deepEqual(s.order,[]);assert.equal(s.event,null);assert.equal(s.reservation,null);
+ });
+}
+for(const options of [{switchSender:true},{trackingAfterPreflight:true}]){
+ test('rechecks selected sender and tracking before ticket or submission: '+Object.keys(options)[0],async t=>{
    const s=fixture(t,options);assert.equal((await (await POST(req())).json()).invitation.status,'not_sent');
-   assert.deepEqual(s.order,['persist-event','persist-attendee']);
+   assert.deepEqual(s.order,['persist-event','persist-attendee']);assert.equal(s.reservation,null);
  });
 }
 test('unbound protected guest gateway means no Calendar write',async t=>{

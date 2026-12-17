@@ -69,9 +69,9 @@ function createTranscriptGuru({ drive, getProvider, providerApproved }) {
       'Return JSON only: {"summary":"...","highlights":["..."],"evidence":[1,2]}. Cite only supplied line numbers; do not invent names, decisions, commitments or dates.',
       JSON.stringify(lines)
     ].join("\n");
-    const result2 = await provider.invoke("summarisation", { prompt });
+    const result2 = await provider.invoke("meeting_transcript_draft", { prompt });
     const d = result2?.ok && result2.data;
-    if (!d || !field(d.summary, 2e3) || !Array.isArray(d.highlights) || d.highlights.length > 12 || d.highlights.some((x) => !field(x, 500)) || !Array.isArray(d.evidence) || d.evidence.length < 1 || d.evidence.length > 20 || !d.evidence.every((n) => Number.isInteger(n) && n >= 1 && n <= lines.length)) return null;
+    if (!shape2(d, ["summary", "highlights", "evidence"]) || !field(d.summary, 2e3) || !Array.isArray(d.highlights) || d.highlights.length > 12 || d.highlights.some((x) => !field(x, 500)) || !Array.isArray(d.evidence) || d.evidence.length < 1 || d.evidence.length > 20 || !d.evidence.every((n) => Number.isInteger(n) && n >= 1 && n <= lines.length)) return null;
     const latest = await drive.reopen(actor, objectId);
     if (latest?.body.sha256 !== saved.body.sha256) return null;
     return { draft: { summary: d.summary, highlights: d.highlights, evidence: [...new Set(d.evidence)] }, requiresReview: true, sent: false };

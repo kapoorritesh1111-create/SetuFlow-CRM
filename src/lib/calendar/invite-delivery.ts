@@ -88,18 +88,21 @@ function monthStart() {
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`;
 }
 
-async function providerAllowance(admin: any, organizationId: string, pending: number) {
-  if (!admin || pending <= 0) return { ok: true };
-  const [{ data: entitlement }, { data: usage }] = await Promise.all([
+async function providerAllowance(admin: any, organizationId: string, pending: number, required = false): Promise<{ ok: boolean; error?: string }> {
+  const unavailable = { ok: false, error: 'Setu Communications monthly email allowance is unavailable.' };
+  if (pending <= 0) return { ok: true };
+  if (!admin) return required ? unavailable : { ok: true };
+  const [{ data: entitlement, error: entitlementError }, { data: usage, error: usageError }] = await Promise.all([
     admin.from('mail_entitlements').select('status,monthly_message_limit,current_period_messages').eq('organization_id', organizationId).maybeSingle(),
     admin.from('mail_usage_monthly_rollups').select('resend_inbound_messages,resend_outbound_messages').eq('organization_id', organizationId).eq('period_start', monthStart()).maybeSingle(),
   ]);
-  if (!entitlement || entitlement.status !== 'active') return { ok: true };
+  if (!entitlement || entitlement.status !== 'active' || required && (entitlementError || usageError)) return required ? unavailable : { ok: true };
   const limit = Number(entitlement.monthly_message_limit ?? 0);
   if (!limit) return { ok: false, error: 'Setu Communications monthly email allowance is unavailable.' };
   const used = usage
     ? Number(usage.resend_inbound_messages ?? 0) + Number(usage.resend_outbound_messages ?? 0)
     : Number(entitlement.current_period_messages ?? 0);
+  if (required && (!Number.isSafeInteger(limit) || !Number.isSafeInteger(used) || used < 0)) return unavailable;
   return used + pending <= limit
     ? { ok: true }
     : { ok: false, error: 'Calendar invitations would exceed the organization’s monthly Setu Communications email allowance.' };
@@ -137,6 +140,18 @@ async function resolveCalendarSender(admin: any, event: any, organizerName: stri
 
   const configured = String(process.env.RESEND_FROM_EMAIL || '').trim();
   return configured?{from:configured,address:null,authorized:false}:null;
+}
+
+// Read-only: confirm the same mailbox selection and allowance as the actual
+// sender. A fallback/from address is never enough for an outside guest pilot.
+export async function preflightScopedCalendarSender(scope:{organization_id:string;owner_user_id:string},
+    organizerName:string, verifySender:(address:string)=>Promise<boolean>) {
+  const admin = createAdminSupabaseClient() as any;
+  if (!admin) return null;
+  const sender = await resolveCalendarSender(admin, scope, organizerName);
+  if (!sender?.authorized || !sender.address || !await verifySender(sender.address)) return null;
+  const allowance = await providerAllowance(admin, scope.organization_id, 1, true);
+  return allowance.ok ? sender.address : null;
 }
 
 async function meterInvitation(admin: any, event: any, attendee: any, sequence: number, method: string) {
@@ -241,7 +256,7 @@ export async function deliverCalendarInvitations(options: {
 
   const pending = attendees.filter((attendee: any) => (force&&!scoped) || Number(attendee.last_invited_sequence ?? -1) !== sequence || attendee.last_invitation_method !== method);
   const skipped = attendees.length - pending.length;
-  const allowance = await providerAllowance(admin, event.organization_id, pending.length);
+  const allowance = await providerAllowance(admin, event.organization_id, pending.length, scoped);
   if (!allowance.ok) return { ok: false, sent: 0, skipped, failed: pending.length, partial: false, error: allowance.error };
 
   let outsideSubmissionAttempted=false;

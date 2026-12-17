@@ -1,3 +1,4 @@
+import { applyStarkCommercialPreview, applyStarkFoilPreview, isScopedStarkPricingPreview } from './stark-commercial-preview';
 import { createServiceRoleClient } from '@/lib/supabase/service-role';
 import type {
   ChargeMasterRateV5,
@@ -10,6 +11,8 @@ import type {
   SizeProfileV5,
 } from './types';
 
+const normalizeBand = (item:any)=>({ ...item, pricing_bucket:Number(item.pricing_bucket), run_length_max_m:Number(item.run_length_max_m), wastage_pct:Number(item.wastage_pct), margin_per_frame:Number(item.margin_per_frame), sort_order:Number(item.sort_order) }) as CommercialBandV5;
+
 export async function loadPricingContextV5(
   organizationId: string,
   templateId: string,
@@ -19,7 +22,7 @@ export async function loadPricingContextV5(
   if (!db) throw new Error('Pricing v5 repository service is unavailable.');
 
   let templateQuery = db.from('packaging_pricing_templates')
-    .select('id,family_id,name,currency,calculation_version,calculation_engine_key,status,production_rules_json,quote_config_json,is_active')
+    .select('id,family_id,slug,name,currency,calculation_version,calculation_engine_key,status,production_rules_json,quote_config_json,is_active')
     .eq('organization_id', organizationId)
     .eq('id', templateId)
     .eq('calculation_version', 5)
@@ -68,12 +71,36 @@ export async function loadPricingContextV5(
   const costRateById = new Map((costRates.data ?? []).map((item:any)=>[String(item.cost_master_item_id), item]));
   const chargeRateById = new Map((chargeRates.data ?? []).map((item:any)=>[String(item.charge_master_item_id), item.current_rate]));
 
+  const previewEnv = { VERCEL_ENV: process.env.VERCEL_ENV, VERCEL_GIT_COMMIT_REF: process.env.VERCEL_GIT_COMMIT_REF };
+  const reviewedFrame = template.calculation_engine_key === 'frame_formula_v5' ? template : {};
+  let reviewedCenterSealPouch: CommercialBandV5[] = [];
+  if(isScopedStarkPricingPreview(organizationId, previewEnv) && template.status==='published' &&
+      ['stark-center-seal-pouch-v5-review','stark-3ss-pouch-v5-review'].includes(template.slug)) {
+    const {data:source,error:sourceError}=await db.from('packaging_pricing_templates')
+      .select('id').eq('organization_id',organizationId).eq('status','published')
+      .eq('calculation_version',5).eq('calculation_engine_key','frame_formula_v5')
+      .eq('slug','stark-center-seal-pouch-v5-review').maybeSingle();
+    if(sourceError||!source?.id) throw new Error('The Center Seal pouch template could not be verified.');
+    const {data:drafts,error:draftError}=await db.from('packaging_pricing_templates')
+      .select('id,production_rules_json').eq('organization_id',organizationId).eq('status','draft')
+      .eq('calculation_version',5).eq('calculation_engine_key','frame_formula_v5')
+      .eq('supersedes_template_id',source.id).limit(2);
+    if(draftError||drafts?.length!==1) throw new Error('The reviewed Center Seal pouch draft could not be verified.');
+    const bucket=Number(drafts[0].production_rules_json?.default_commercial_bucket);
+    if(!Number.isSafeInteger(bucket)||bucket<=0) throw new Error('The reviewed pouch schedule has no commercial group.');
+    const {data:rows,error:rowsError}=await db.from('packaging_pricing_commercial_bands_v5')
+      .select('id,pricing_bucket,run_length_max_m,wastage_pct,margin_per_frame,sort_order')
+      .eq('organization_id',organizationId).eq('template_id',drafts[0].id).eq('pricing_bucket',bucket)
+      .order('run_length_max_m');
+    if(rowsError) throw new Error('The reviewed Center Seal pouch schedule could not be read.');
+    reviewedCenterSealPouch=(rows??[]).map(normalizeBand);
+  }
   return {
     template: template as PricingTemplateV5,
     sizeProfiles: (sizes.data ?? []).map((item:any)=>({ ...item, width_mm:Number(item.width_mm), height_mm:Number(item.height_mm), bottom_gusset_each_mm:Number(item.bottom_gusset_each_mm), pricing_bucket:Number(item.pricing_bucket) })) as SizeProfileV5[],
     constructions: (constructions.data ?? []).map((item:any)=>({ ...item, layer_count:Number(item.layer_count) })) as ConstructionV5[],
     constructionLayers: (layers.data ?? []).filter((item:any)=>constructionIds.has(item.construction_id)).map((item:any)=>({ ...item, layer_position:Number(item.layer_position) })) as ConstructionLayerV5[],
-    masters: (masters.data ?? []).map((item:any)=>{
+    masters: applyStarkFoilPreview(organizationId, reviewedFrame, (masters.data ?? []).map((item:any)=>{
       const override:any = costRateById.get(String(item.id)) ?? null;
       return {
         ...item,
@@ -85,13 +112,13 @@ export async function loadPricingContextV5(
         density: override?.density_override != null ? Number(override.density_override) : (item.density==null?null:Number(item.density)),
         metadata: { ...(item.metadata ?? {}), ...(override?.metadata ?? {}) },
       };
-    }) as CostMasterRateV5[],
+    }) as CostMasterRateV5[], previewEnv),
     charges: (charges.data ?? []).filter((item:any)=>familyChargeIds.has(String(item.id))).map((item:any)=>({
       ...item,
       current_rate: chargeRateById.has(String(item.id))
         ? (chargeRateById.get(String(item.id))==null?null:Number(chargeRateById.get(String(item.id))))
         : null,
     })) as ChargeMasterRateV5[],
-    bands: (bands.data ?? []).map((item:any)=>({ ...item, pricing_bucket:Number(item.pricing_bucket), run_length_max_m:Number(item.run_length_max_m), wastage_pct:Number(item.wastage_pct), margin_per_frame:Number(item.margin_per_frame), sort_order:Number(item.sort_order) })) as CommercialBandV5[],
+    bands: applyStarkCommercialPreview(organizationId, reviewedFrame, (bands.data ?? []).map(normalizeBand), previewEnv, reviewedCenterSealPouch),
   };
 }

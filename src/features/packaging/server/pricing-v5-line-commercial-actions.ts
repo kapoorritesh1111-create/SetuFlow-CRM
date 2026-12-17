@@ -74,6 +74,13 @@ export async function adjustPackagingPricingV5QuoteLine(params:{
         .select('approval_threshold_percent').eq('organization_id',STARK_ORG).maybeSingle();
       if(policyError)throw new Error('Discount policy could not be loaded: '+policyError.message);
       if(policy?.approval_threshold_percent!=null)approvalThreshold=Number(policy.approval_threshold_percent);
+      const {data:line,error:lineError}=await service.from('quote_line_items')
+        .select('input_snapshot_json').eq('quote_id',quote.id).eq('id',params.lineId)
+        .eq('line_type','packaging').eq('calculation_version',5).maybeSingle();
+      if(lineError||!line) throw new Error('This pricing line could not be verified for the discount policy.');
+      if(line.input_snapshot_json?.calculation_engine_key==='sup_formula_v5'){
+        approvalThreshold=Math.min(approvalThreshold,5);
+      }
     }
     const {data,error}=await service.rpc('app_adjust_packaging_v5_quote_line_tx',{
       p_organization_id:workspace.organization!.id,

@@ -27,7 +27,7 @@ function fixture({role=true,workspaceOrg=org,minimum='275',templates=1,fail=fals
   maybeSingle(){assert.equal(table,'packaging_service_families');assert.deepEqual(filters,{organization_id:org,id:'family',is_active:true,is_quoteable:true});return {data:quoteable?{id:'family'}:null};},
   then(ok,bad){assert.equal(table,'packaging_service_families');assert.deepEqual(filters,{organization_id:org,is_active:true});return Promise.resolve({data:[{slug:'spout-pouches',name:'Spout Pouches'},{slug:'labels',name:'Labels',is_quoteable:true},{slug:'courier-bags',name:'Courier Bags'}]}).then(ok,bad);},
  };}};
- const modules={'@/lib/packaging-pricing-v5/frame-family-geometry':loadTs('../../src/lib/packaging-pricing-v5/frame-family-geometry.ts',__filename),'./stark-commercial-intent':intent,'./learning-access.server':{GURU_STARK_ORG:org},'@/lib/workspace/auth':{getWorkspaceAccess:async()=>({organization:{id:workspaceOrg},user:{id:'sales'},membership:{is_active:true},currentRoles:['sales']})},'@/lib/workspace/permissions':{hasWorkspaceCapability:()=>role},'@/lib/packaging-pricing-v5/sales-options':{isPackagingPricingV5EnabledForOrg:async o=>{assert.equal(o,org);return enabled;},listSalesPackagingPricingV5Options:async()=>({families:[],templates:[]})},'@/lib/packaging-pricing-v5/frame-sales-options':{listSalesPackagingFramePricingV5Options:async o=>{assert.equal(o,org);calls.push('full-frame-pricing-context');return {templates:Array.from({length:templates},()=>({id:'one',supply_form:form,supply_label:form.endsWith('_roll')?'Roll':'Pouch',constructions:[{name:'Published film',internal_cost:92511}]}))};}}};
+ const modules={'@/lib/packaging-pricing-v5/frame-commercial-quantity':loadTs('../../src/lib/packaging-pricing-v5/frame-commercial-quantity.ts',__filename),'@/lib/packaging-pricing-v5/frame-family-geometry':loadTs('../../src/lib/packaging-pricing-v5/frame-family-geometry.ts',__filename),'./stark-commercial-intent':intent,'./learning-access.server':{GURU_STARK_ORG:org},'@/lib/workspace/auth':{getWorkspaceAccess:async()=>({organization:{id:workspaceOrg},user:{id:'sales'},membership:{is_active:true},currentRoles:['sales']})},'@/lib/workspace/permissions':{hasWorkspaceCapability:()=>role},'@/lib/packaging-pricing-v5/sales-options':{isPackagingPricingV5EnabledForOrg:async o=>{assert.equal(o,org);return enabled;},listSalesPackagingPricingV5Options:async()=>({families:[],templates:[]})},'@/lib/packaging-pricing-v5/frame-sales-options':{listSalesPackagingFramePricingV5Options:async o=>{assert.equal(o,org);calls.push('full-frame-pricing-context');return {templates:Array.from({length:templates},()=>({id:'one',supply_form:form,supply_label:form.endsWith('_roll')?'Roll':'Pouch',constructions:[{name:'Published film',internal_cost:92511}]}))};}}};
  const exports={};vm.runInThisContext('(function(require,exports){'+program+'})')(key=>{assert.ok(modules[key],key);return modules[key];},exports);
  return {calls,ask:q=>exports.getStarkCommercialAnswer({organizationId:org,userId:'sales',service:db},q)};
 }
@@ -123,4 +123,10 @@ test('Center Seal and Three Side Seal hold separate published options for each f
      assert.match(out.answer,form==='roll' ? /pricing is per kg/ : /pieces for a 120 × 150 mm/);
    }
  }
+});
+
+test('Guru minimum uses the same occupied meterage and inclusive cap as Quick Quote', async () => {
+ const out = await fixture({form:'three_side_seal_pouch',minimum:250}).ask('What is the MOQ for Three Side Seal pouch 100 × 150 mm?');
+ assert.match(out.answer,/5,000 pieces for a 100 × 150 mm/);
+ assert.match(out.answer,/250 m production run/);
 });

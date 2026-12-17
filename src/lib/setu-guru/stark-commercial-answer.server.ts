@@ -1,5 +1,6 @@
 import { GURU_STARK_ORG, type GuruLearningAccess } from './learning-access.server';
 import { resolveFrameFamilyGeometryV5 } from '@/lib/packaging-pricing-v5/frame-family-geometry';
+import { minimumFrameQuantityForRun } from '@/lib/packaging-pricing-v5/frame-commercial-quantity';
 import { readStarkCommercialIntent } from './stark-commercial-intent';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { hasWorkspaceCapability } from '@/lib/workspace/permissions';
@@ -174,7 +175,7 @@ export async function getStarkCommercialAnswer(access: GuruLearningAccess, quest
       if (roll) {
         const inputs = finishedSize ? null : dimensions;
         const validFrame = Number.isFinite(width) && width > 0 && Number.isFinite(length) && length > 0;
-        const geometry = inputs && validFrame ? resolveFrameFamilyGeometryV5(form, inputs.widthMm, inputs.heightMm, width, length) : null;
+        const geometry = inputs && validFrame ? resolveFrameFamilyGeometryV5(form, inputs.widthMm, inputs.heightMm, width, length, true) : null;
         const size = inputs
           ? `Reading ${inputs.widthMm} × ${inputs.heightMm} mm as open web width × repeat length.`
           : finishedSize ? 'Roll form needs open web width × repeat length, not finished pouch dimensions.' : '';
@@ -187,17 +188,12 @@ export async function getStarkCommercialAnswer(access: GuruLearningAccess, quest
       if (moq && pouch && dimensions && n > 0) {
         if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(length) || length <= 0) return result(unavailable);
         const { widthMm, heightMm } = dimensions;
-        const geometry = resolveFrameFamilyGeometryV5(form, widthMm, heightMm, width, length);
+        const geometry = resolveFrameFamilyGeometryV5(form, widthMm, heightMm, width, length, true);
         const sizeText = `${widthMm} × ${heightMm} mm`;
         if (!geometry.units_per_frame || !geometry.material_run_mm_per_frame) return result(`A ${sizeText} ${familyLabel} pouch does not fit the published production frame in that orientation. Please confirm the finished width and height in mm.`);
-        // Invert the exact existing Frame V5 run-length calculation; leave all
-        // pricing, band and construction validation to the normal calculator.
-        const metresPerFrame = geometry.material_run_mm_per_frame / 1000;
-        let pieces = Math.ceil((n * geometry.units_per_frame) / metresPerFrame);
-        if (!Number.isSafeInteger(pieces) || pieces < 1) return result(unavailable);
-        const runFor = (count: number) => (count / geometry.units_per_frame) * metresPerFrame;
-        if (runFor(pieces) < n) pieces += 1;
-        else if (pieces > 1 && runFor(pieces - 1) >= n) pieces -= 1;
+        // Match the live Quick Quote calculation, including exact metre caps.
+        const pieces = minimumFrameQuantityForRun(n, geometry.units_per_frame, geometry.material_run_mm_per_frame);
+        if (!pieces) return result(unavailable);
         return result(`${pieces.toLocaleString('en-IN')} pieces for a ${sizeText} ${familyLabel} pouch (a ${n.toLocaleString('en-IN')} m production run). Check construction, print, and final quantity in Quick Quote.`);
       }
       return result([`${familyLabel} pouches are priced per piece; enter finished width and height.`, run, quantity, zipper, constructionInfo, 'Use Quick Quote to confirm the order quantity or price.'].filter(Boolean).join(' '));
