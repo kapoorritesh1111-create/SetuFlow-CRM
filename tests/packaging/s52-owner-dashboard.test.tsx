@@ -5,7 +5,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { canOpenStarkOwnerBrief } from '../../src/features/packaging-intelligence/owner-brief';
 import { resolveOwnerDashboardQuery } from '../../src/features/packaging-intelligence/owner-dashboard-query';
-import { OwnerOverview, OwnerInbound, OwnerPeople, OwnerProducts, OwnerRatings } from '../../src/features/packaging-intelligence/components/packaging-owner-dashboard-view';
+import { OwnerApprovalMix, OwnerOverview, OwnerTrend, OwnerQueues, OwnerInbound, OwnerPeople, OwnerProducts, OwnerRatings } from '../../src/features/packaging-intelligence/components/packaging-owner-dashboard-view';
 import { PackagingOwnerDashboardPeriod } from '../../src/features/packaging-intelligence/components/packaging-owner-dashboard-period';
 import { resolvePackagingVisibility } from '../../src/lib/reporting/packaging-record-scope';
 import { summarizePackagingCurrentRoleActivity } from '../../src/lib/reporting/packaging-scorecard';
@@ -166,4 +166,23 @@ test('staff role activity uses current membership, does not infer historical rol
     { role: 'Role not verified', counts: { inquiryQualified: 0, quoteCreated: 1, firstWin: null } },
     { role: 'Sales', counts: { inquiryQualified: 1, quoteCreated: 3, firstWin: null } },
   ]);
+});
+
+test('trend does not connect across missing days, distinguishes zero from unknown, and includes accessible values', () => {
+  const html = renderToStaticMarkup(<OwnerTrend label="Inquiries" comparison={false} trend={{metric:'inquiriesStarted',points:[
+    {label:'Monday',current:1,comparison:null},{label:'Tuesday',current:null,comparison:null},{label:'Wednesday',current:0,comparison:null},
+  ]}} />);
+  assert.ok(/d=" M42,29 M592,157"/.test(html));
+  assert.match(html, /Tuesday<\/th><td>Unavailable<\/td>/);
+  assert.match(html, /Wednesday<\/th><td>0<\/td>/);
+  assert.doesNotMatch(html, /Comparison period/);
+});
+
+test('unassigned inbox has a link without a fabricated total; quote follow-up does not masquerade as a buyer count', async () => {
+  const html = renderToStaticMarkup(await OwnerQueues({report:report as never,counts:Promise.resolve(null)}));
+  assert.match(html,/href="\/leads\/inbound\?inbox=unassigned"/);
+  assert.match(html,/Unassigned inbound<\/span><span[^>]+>Open inbox/);
+  assert.doesNotMatch(html,/waiting on buyer/i);
+  const unavailable = renderToStaticMarkup(await OwnerApprovalMix({ratingRows:Promise.resolve(null),ratingsHref:'/dashboard?ownerView=ratings'}));
+  assert.match(unavailable,/Signed approval evidence unavailable/);
 });

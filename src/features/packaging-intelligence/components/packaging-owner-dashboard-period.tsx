@@ -19,8 +19,9 @@ const comparisons: [PackagingComparison, string][] = [
 const field = 'min-h-11 w-full min-w-0 rounded-ctl border border-line bg-surface px-2.5 text-sm text-content-primary';
 const label = 'grid min-w-0 gap-1 text-xs font-semibold text-content-secondary';
 
-export function PackagingOwnerDashboardPeriod({ action, view, preset, comparison, start, end, priorStart, priorEnd, selectedPeople }: {
+export function PackagingOwnerDashboardPeriod({ action, view, preset, comparison, start, end, priorStart, priorEnd, selectedPeople, trendMetric }: {
   action: OwnerDashboardPath;
+  trendMetric?: string;
   view: OwnerDashboardView;
   preset: PackagingDatePreset;
   comparison: PackagingComparison;
@@ -34,6 +35,7 @@ export function PackagingOwnerDashboardPeriod({ action, view, preset, comparison
   const [compare, setCompare] = useState(comparison);
   return <form method="get" action={action} aria-label="Dashboard dates" className="space-y-2">
     <input type="hidden" name="ownerView" value={view} />
+    {trendMetric && <input type="hidden" name="ownerTrend" value={trendMetric} />}
     {selectedPeople.map(person => <input key={person} type="hidden" name="ownerPerson" value={person} />)}
     <div className="grid grid-cols-2 items-end gap-2 sm:flex sm:flex-wrap">
       <label className={label}>Report period

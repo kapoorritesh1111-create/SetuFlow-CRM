@@ -892,7 +892,7 @@ async function loadCustomerInteractions(scope: Scope, period: PackagingKpiWindow
   return summarizeCustomerInteractions(scope.organizationId, buckets, incoming, outgoing, calls);
 }
 
-export async function loadPackagingReport(query?: PackagingReportSearch, purpose: 'view' | 'export' = 'view', detail: 'commercial' | 'pipeline' | 'operations' | 'evidence' | 'dashboard' | 'mobile-dashboard' | 'owner-people' | null = null, includeInteractions = false) {
+export async function loadPackagingReport(query?: PackagingReportSearch, purpose: 'view' | 'export' = 'view', detail: 'commercial' | 'pipeline' | 'operations' | 'evidence' | 'dashboard' | 'mobile-dashboard' | 'owner-overview' | 'owner-people' | null = null, includeInteractions = false) {
   const scope = await authorizedScope();
   if (!scope || (purpose === 'export' && !scope.allowExports)) return null;
   const config = packagingReportingConfig(scope.organizationId);
@@ -911,7 +911,7 @@ export async function loadPackagingReport(query?: PackagingReportSearch, purpose
   const startedFromSends = detail === 'evidence' && query?.biEvidence === 'quoteSends';
   const sendEvidenceAllowed = startedFromSends && supportsPackagingDetailFilters('commercial', filters);
   const liteCommercial = detail === 'mobile-dashboard' || sendEvidenceAllowed;
-  const ownerDashboard = detail === 'dashboard' || detail === 'mobile-dashboard';
+  const ownerDashboard = detail === 'dashboard' || detail === 'mobile-dashboard' || detail === 'owner-overview';
   const appliedDetailFilters = showCombined ? {} : filters.filters;
   const metricRequest = Array.isArray(query?.biMetric) ? query?.biMetric[0] : query?.biMetric;
   const metric = PACKAGING_KPI_KEYS.find(key => key === metricRequest) ?? 'inquiriesStarted';
@@ -925,7 +925,7 @@ export async function loadPackagingReport(query?: PackagingReportSearch, purpose
     showCombined && purpose === 'view' ? available(() => loadScopedPackagingMeetings(scope, request.current, now, config.timeZone as string)) : null,
     corporate && ((showCombined && ownerDashboard)
       || (detail === 'commercial' && !detailOmittedByFilters) || sendEvidenceAllowed)
-      ? available(() => loadPackagingCommercialReport(scope, request.current, now, appliedDetailFilters, liteCommercial, detail === 'mobile-dashboard' ? request.comparison : null)) : null,
+      ? available(() => loadPackagingCommercialReport(scope, request.current, now, appliedDetailFilters, liteCommercial, detail === 'mobile-dashboard' || detail === 'owner-overview' ? request.comparison : null)) : null,
     corporate && ((showCombined && detail === 'dashboard') || (detail === 'pipeline' && !detailOmittedByFilters))
       ? available(() => loadPackagingPipelineReport(scope, request.current, now, appliedDetailFilters)) : null,
     showCombined && purpose === 'view' ? Promise.all([followup('lead_follow_ups'), followup('inbound_follow_ups')]) : null,

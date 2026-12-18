@@ -34,7 +34,7 @@ async function main() {
       stdin: { resolveDir: root, loader: 'tsx', contents: `
         import { createRoot } from 'react-dom/client';
         import { PackagingOwnerDashboardPeriod } from '@/features/packaging-intelligence/components/packaging-owner-dashboard-period';
-        import { OwnerOverview, OwnerInbound, OwnerPeople, OwnerProducts } from '@/features/packaging-intelligence/components/packaging-owner-dashboard-view';
+        import { OwnerDashboardHeading, OwnerCockpit, OwnerInbound, OwnerPeople, OwnerProducts } from '@/features/packaging-intelligence/components/packaging-owner-dashboard-view';
         import { OWNER_DASHBOARD_VIEWS, resolveOwnerDashboardQuery } from '@/features/packaging-intelligence/owner-dashboard-query';
         import { parsePackagingReportRequest } from '@/lib/reporting/packaging-request';
         import { canViewStarkSalesRatings, STARK_SALES_RATINGS_ORG_ID } from '@/lib/reporting/stark-sales-ratings';
@@ -45,9 +45,11 @@ async function main() {
         const hasRatings = canViewStarkSalesRatings(STARK_SALES_RATINGS_ORG_ID, ['owner'], true, isSupport);
         const {view, dateParams, requestedPeople} = resolveOwnerDashboardQuery(query, hasRatings);
         const dateQuery = dateParams.toString();
+        const trendMetric = ['inboundQualified','salesWon'].includes(query.ownerTrend) ? query.ownerTrend : 'inquiriesStarted';
         const report = { request: parsePackagingReportRequest(Object.fromEntries(dateParams), {timeZone:'Asia/Kolkata'}, new Date('2026-12-18T14:00:00Z')), summary: {
           current: { inquiriesStarted: {status:'available',count:238}, inboundQualified:{status:'available',count:42}, inboundSalesWon:{status:'available',count:4}, salesWon:{status:'available',count:9} },
           comparison: dateParams.get('biCompare') === 'none' ? null : { inquiriesStarted:{status:'available',count:211}, inboundQualified:{status:'available',count:38}, salesWon:{status:'available',count:7} },
+          trend: {metric:trendMetric,points:[{label:'Monday',current:17,comparison:0},{label:'Tuesday',current:null,comparison:2},{label:'Wednesday',current:12,comparison:8}]},
           providers: [{ label: 'Interakt', count: 191 }, { label: 'IndiaMART', count: 47 }],
           scorecard: { rows: ['Sales Rep A','Sales Rep B','Sales Rep C'].map((label, i) => ({label,userId:'person-' + i,counts:{inquiryQualified:2,quoteCreated:12 - i,firstWin:1}})),
             unattributed:{inquiryQualified:0,quoteCreated:0,firstWin:0} },
@@ -57,21 +59,17 @@ async function main() {
         const current = report.request.current;
         const selected = report.summary.scorecard.rows.filter(row => requestedPeople.includes(row.userId)).map(row => row.userId);
         createRoot(document.querySelector('main')).render(<div className="mx-auto max-w-6xl min-w-0 space-y-4 pb-6" aria-label="Owner dashboard">
-          <header className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-content-muted">Stark Packmate{isSupport ? ' · Support view' : ''} · Sample data</p>
-            <h1 className="text-2xl font-bold text-content-primary md:text-3xl">Business performance</h1>
-          </header>
-          <nav aria-label="Owner dashboard views" className="flex flex-wrap gap-2 border-b border-line pb-2">
+          <OwnerDashboardHeading organization="Stark Packmate" support={isSupport} sample />
+          <nav aria-label="Owner dashboard views" className="flex flex-wrap gap-1 rounded-2xl border border-line bg-surface p-1.5">
             {OWNER_DASHBOARD_VIEWS.filter(([id]) => id !== 'ratings' || hasRatings).map(([id,label]) => <a key={id} href={path + '?' + dateQuery + '&ownerView=' + id}
-              aria-current={id===view?'page':undefined} className={'inline-flex min-h-11 items-center rounded-lg px-2.5 text-sm font-semibold ' + (view === id ? 'bg-brand-900 text-white' : 'text-content-secondary hover:bg-surface-2')}>{label}</a>)}
+              aria-current={id===view?'page':undefined} className={'inline-flex min-h-11 items-center rounded-lg px-2.5 text-sm font-semibold ' + (view === id ? 'bg-brand-900 text-white shadow-sm' : 'text-content-secondary hover:bg-surface-2')}>{label}</a>)}
           </nav>
-          <PackagingOwnerDashboardPeriod action={path} view={view} preset={report.request.preset} comparison={report.request.comparisonKey}
+          <PackagingOwnerDashboardPeriod action={path} view={view} trendMetric={trendMetric} preset={report.request.preset} comparison={report.request.comparisonKey}
             start={dateParams.get('biStart') ?? current.startDate} end={dateParams.get('biEnd') ?? current.endDate} priorStart={dateParams.get('biPriorStart')} priorEnd={dateParams.get('biPriorEnd')} selectedPeople={selected} />
           <p className="text-xs text-content-muted">{current.label} · Asia/Kolkata</p>
-          {view === 'overview' && <>
-            <OwnerOverview report={report as never} dateQuery={dateQuery} />
-            <details className="rounded-panel border border-line bg-surface px-4"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-content-primary">Work needing attention</summary><p className="pb-2">Current work queues</p></details>
-          </>}
+          {view === 'overview' && <OwnerCockpit report={report as never} path={path} dateQuery={dateQuery}
+            trendMetric={trendMetric} queue={<a href="/leads/inbound?inbox=unassigned">Unassigned inbound</a>}
+            approvals={hasRatings ? <p>Signed approval example</p> : null} />}
           {view === 'inbound' && <OwnerInbound report={report as never} dateQuery={dateQuery} />}
           {view === 'people' && <OwnerPeople path={path} report={report as never} dateQuery={dateQuery} selected={selected} staleSelection={requestedPeople.length !== selected.length} />}
           {view === 'products' && <OwnerProducts report={report as never} dateQuery={dateQuery} />}
@@ -103,7 +101,21 @@ async function main() {
       await page.goto(origin + route);
       await expect(page.getByRole('heading', {name:'Company at a glance'})).toBeVisible();
       assert.equal(await page.getByRole('link',{name:'Sales ratings',exact:true}).count(), actor === 'owner' ? 1 : 0);
-      assert.equal(await page.locator('details').getAttribute('open'), null);
+      await expect(page.getByRole('heading',{name:'Needs attention'})).toBeVisible();
+      await expect(page.getByRole('heading',{name:'How we’re winning'})).toHaveCount(actor === 'owner' ? 1 : 0);
+      await page.getByLabel('Trend metric').selectOption('salesWon');
+      await page.getByRole('button',{name:'Show trend'}).click();
+      assert.equal(new URL(page.url()).searchParams.get('ownerTrend'), 'salesWon');
+      await expect(page.getByRole('img',{name:/First sales wins by period/})).toBeVisible();
+      await page.getByText('View trend values',{exact:true}).click();
+      await expect(page.getByRole('cell',{name:'Unavailable'})).toBeVisible();
+      if ((process.env.OWNER_INBOUND_SCREENSHOT && name === 'Desktop owner')
+        || (process.env.OWNER_INBOUND_MOBILE_SCREENSHOT && name === 'iPhone owner')) {
+        await page.getByRole('link',{name:'Inbound & sources',exact:true}).click();
+        await expect(page.getByRole('heading',{name:'Inbound results'})).toBeVisible();
+        await page.screenshot({path: name === 'Desktop owner' ? process.env.OWNER_INBOUND_SCREENSHOT : process.env.OWNER_INBOUND_MOBILE_SCREENSHOT, fullPage:true});
+        await page.getByRole('link',{name:'Overview',exact:true}).click();
+      }
       await page.getByLabel('Report period').selectOption('custom');
       await page.getByLabel('From',{exact:true}).fill('2026-12-02');
       await page.getByLabel('To',{exact:true}).fill('2026-12-16');
@@ -130,7 +142,9 @@ async function main() {
       await expect(page.getByRole('rowheader',{name:'Sales Rep C'})).toBeVisible();
       await page.getByRole('link',{name:'Inbound & sources',exact:true}).click();
       await expect(page.getByText('Interakt',{exact:true})).toBeVisible();
-      assert.equal(new URL(page.url()).searchParams.get('biEnd'), '2026-12-16');
+      await expect(page.getByRole('heading',{name:'Inbound results'})).toBeVisible();
+      await expect(page.getByText('80.3% of source records',{exact:true})).toBeVisible();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.getByRole('link',{name:'Service families',exact:true}).click();
       const details = await page.getByRole('link',{name:'Three-side seal',exact:true}).getAttribute('href');
       assert.match(details,/biProductFamily=family-one/);
