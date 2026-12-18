@@ -1,3 +1,4 @@
+import { getWorkspaceRoleDisplayName, normalizeWorkspaceRoles } from '@/lib/workspace/roles';
 import type { PackagingIdentity } from './packaging-attribution';
 
 /** S52-PBI-008/013: report recorded actor/assignee evidence, never a productivity score. */
@@ -231,4 +232,41 @@ export function summarizePackagingScorecard({ organizationId, period, population
     internalSupportActiveUsers: activeSources.length ? supportRows.filter(row => row.observedActive).length : null,
     loginCounts: { status: 'unavailable', reason: 'not_recorded' } as const,
   };
+}
+
+/** Current membership grouping, not a claim about what role a person had on the activity date. */
+export const PACKAGING_OWNER_ACTIVITY_METRICS = ['inquiryQualified', 'quoteCreated', 'firstWin'] as const;
+export type PackagingCurrentRoleMember = { userId: string; roles: readonly string[] };
+export function summarizePackagingCurrentRoleActivity(
+  scorecard: ReturnType<typeof summarizePackagingScorecard>,
+  members: readonly PackagingCurrentRoleMember[],
+) {
+  const keys = PACKAGING_OWNER_ACTIVITY_METRICS;
+  const memberships = new Map<string, Set<string>>();
+  for (const member of members) {
+    const roles = memberships.get(member.userId) ?? new Set<string>();
+    normalizeWorkspaceRoles(member.roles).forEach(role => roles.add(role));
+    memberships.set(member.userId, roles);
+  }
+  type RoleCounts = Record<(typeof keys)[number], number | null>;
+  const byRole = new Map<string, RoleCounts>();
+  const roleKey = (roles: Set<string>) => [...roles].sort().map(getWorkspaceRoleDisplayName).join(' + ');
+  function createRole(label: string) {
+    const counts = byRole.get(label) ?? Object.fromEntries(keys.map(metric => [metric, scorecard.totals[metric] === null ? null : 0])) as RoleCounts;
+    byRole.set(label, counts);
+    return counts;
+  }
+  for (const roles of memberships.values()) if (roles.size) createRole(roleKey(roles));
+  for (const row of scorecard.rows) {
+    const roles = memberships.get(row.userId);
+    const group = createRole(roles?.size ? roleKey(roles) : 'Role not verified');
+    for (const metric of keys) {
+      const current = group[metric], amount = row.counts[metric];
+      group[metric] = amount === null || current === null ? null : current + amount;
+    }
+  }
+  if (keys.some(metric => Boolean(scorecard.unattributed[metric]))) byRole.set('Actor not identified', Object.fromEntries(
+    keys.map(metric => [metric, scorecard.unattributed[metric]]),
+  ) as RoleCounts);
+  return [...byRole].map(([role, counts]) => ({ role, counts })).sort((left, right) => left.role.localeCompare(right.role));
 }

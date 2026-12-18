@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { build } = require('esbuild');
+const postcss = require('postcss');
+const tailwind = require('tailwindcss');
 const { chromium, devices, expect } = require('@playwright/test');
 
 const orgLesson = '9e0e0e75-49dd-4d53-9d26-5c589ecf74d1';
@@ -22,20 +24,29 @@ async function run() {
   const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH;
   let browser;
   try {
+    const tokens = fs.readFileSync(path.join(pathToFixture, 'src/app/design-tokens.css'), 'utf8');
+    const globalCss = fs.readFileSync(path.join(pathToFixture, 'src/app/globals.css'), 'utf8').replace("@import './design-tokens.css';", tokens);
+    const { css } = await postcss([tailwind({config: path.join(pathToFixture, 'tailwind.config.ts')})])
+      .process(globalCss, {from: path.join(pathToFixture, 'src/app/globals.css')});
     const fixture = await build({
-      absWorkingDir: pathToFixture, bundle: true, jsx: 'automatic', write: false, format: 'iife',
+      absWorkingDir: pathToFixture, bundle: true, jsx: 'automatic', write: false, format: 'iife', outdir: temp,
       define: { 'process.env.NODE_ENV': '"production"' },
       stdin: { resolveDir: pathToFixture, loader: 'tsx', contents: `
         import React from 'react';
         import { createRoot } from 'react-dom/client';
         import { SetuGuruWidget } from './src/features/setu-guru/setu-guru-widget';
+        import { CrmChatFab } from './src/components/chat/crm-chat-fab-safe';
         import MobileGuruPage from './src/app/(mobile)/mobile/guru/page';
         import { SetuGuruPageClient } from './src/app/(app)/setu-guru/setu-guru-page-client';
         const root = createRoot(document.getElementById('app'));
         const {small, entry, actor} = window as any;
-        if (small) root.render(<MobileGuruPage />);
-        else root.render(<>{entry === 'direct' && <SetuGuruPageClient />}<SetuGuruWidget pathname={entry === 'direct' ? '/setu-guru' : entry === 'template' ? '/admin/packaging-templates' : '/quotes'} routeTitle="Workspace" roleLabel={actor.startsWith('owner') ? 'Owner' : 'Sales'} organizationName="Stark Packmate" /></>);` },
+        const chat = <CrmChatFab organizationId="demo-org" currentUserId="demo-sales" currentUserName="Sales user" standalone />;
+        if (small) root.render(<><MobileGuruPage />{chat}</>);
+        else root.render(<>{chat}{entry === 'direct' && <SetuGuruPageClient />}<SetuGuruWidget pathname={entry === 'direct' ? '/setu-guru' : entry === 'template' ? '/admin/packaging-templates' : entry === 'dashboard' ? '/dashboard' : '/quotes'} routeTitle="Workspace" roleLabel={actor.startsWith('owner') ? 'Owner' : 'Sales'} organizationName="Stark Packmate" /></>);` },
       plugins: [{ name: 'next-client-context-fixture', setup(p) {
+        p.onResolve({ filter: /^@\/lib\/supabase\/client$/ }, () => ({path: 'supabase-browser', namespace: 'fixture'}));
+        p.onLoad({ filter: /^supabase-browser$/, namespace: 'fixture' }, () => ({contents:
+          'const channel={on(){return this;},subscribe(){return this;}}; export function createBrowserClient(){return {channel(){return channel;},removeChannel(){}};}' }));
         p.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: 'next-navigation', namespace: 'fixture' }));
         p.onResolve({ filter: /^next\/(image|link)$/ }, (args) => ({ path: args.path, namespace: 'fixture' }));
         p.onLoad({ filter: /^next\/link$/, namespace: 'fixture' }, () => ({
@@ -62,6 +73,7 @@ async function run() {
         window.entry = entry;
         window.actor = actor;
         window.apiCalls = [];
+        window.cases = [{caseId,href:`/setu-guru?chat=open&conversation_id=${conId}`, question:'How should we check the artwork proof?', answer:'Akshay says to compare dye lines to the approved dieline.',status:'answered'}];
         if (actor === 'teacher') Object.defineProperty(navigator, 'mediaDevices', { configurable:true, value:{
           getUserMedia: async () => {
             const context = new AudioContext();
@@ -111,8 +123,31 @@ async function run() {
             if (/won leads this week/i.test(payload.question)) return ok({answer:'2 first recorded sales wins.',mode:'lead_count',actionHref:'/reports?biPeriod=this_week'});
             return ok({answer:'Existing live workspace response.'});
           }
-          if (url.endsWith('/learning/expert') && method === 'POST') return ok({href:`/dashboard?chat=open&conversation_id=${conId}`, caseId, conversationId:conId});
-          if (url.endsWith('/learning/expert')) return ok({cases:[{caseId,href:`/setu-guru?chat=open&conversation_id=${conId}`, question:'How should we check the artwork proof?', answer:'Akshay says to compare dye lines to the approved dieline.',status:'answered'}]});
+          if (url.endsWith('/learning/expert') && method === 'POST') {
+            if (window.failNextExpertSend) {
+              window.failNextExpertSend = false;
+              return new Response(JSON.stringify({error:'Temporarily unavailable.'}), {status:503});
+            }
+            const conversationId = crypto.randomUUID();
+            const entry = {caseId: crypto.randomUUID(), href:`/dashboard?chat=open&conversation_id=${conversationId}`, question:payload.question, status:'asked'};
+            window.cases.unshift(entry);
+            return ok({...entry, conversationId});
+          }
+          if (url.endsWith('/learning/expert')) return ok({cases:window.cases});
+          if (url.startsWith('/api/chat/conversations?')) return ok({conversations:window.cases.map((entry) => ({
+            id:new URL(entry.href, 'https://example.invalid').searchParams.get('conversation_id'),
+            title:'Guru question · Akshay', entity_type:'guru_expert', conversation_type:'entity_thread',
+          }))});
+          if (url.startsWith('/api/chat/messages?')) {
+            const id = new URL(url, 'https://example.invalid').searchParams.get('conversation_id');
+            const source = window.cases.find((entry) => new URL(entry.href, 'https://example.invalid').searchParams.get('conversation_id') === id);
+            if (!source) return new Response(null, {status:403});
+            return ok({conversation_id:id, guru_expert:true, conversation_type:'dm', messages:[{
+              id:source.caseId, content:source.question, sender_name:'Sales user', sender_id:'demo-sales',
+              created_at:'2026-12-18T12:00:00.000Z', message_type:'user',
+            }]});
+          }
+          if (url.startsWith('/api/chat/')) return ok({});
           if (url.endsWith('/learning/voice')) return ok({transcript:'Compare ink references against the approved artwork proof.'});
           if (url.endsWith('/learning/expert/reply')) return ok({href:`/setu-guru?chat=open&conversation_id=${conId}`,messageId:caseId});
           if (url.endsWith('manage=1')) return ok({knowledge:activeKnowledge,activity:[{topic:'packaging',outcome:'approved_answer',count:2}],workflow:[{event_type:'generated',count:5}]});
@@ -121,7 +156,8 @@ async function run() {
           throw Error('Unmocked route: '+url);
         };
       }, { small, actor, entry, orgLesson, caseId, conId });
-      await page.addScriptTag({ content: fixture.outputFiles[0].text });
+      await page.addStyleTag({content: css + (fixture.outputFiles.find((file) => file.path.endsWith('.css'))?.text ?? '')});
+      await page.addScriptTag({ content: fixture.outputFiles.find((file) => file.path.endsWith('.js')).text });
       if (!small && entry !== 'direct') await page.getByRole('button', { name: 'Toggle Setu Guru' }).click();
       assert.deepEqual(errors,[]);
       return { page, context, network, errors, requests: () => page.evaluate(() => window.apiCalls) };
@@ -231,7 +267,7 @@ async function run() {
       await surface.context.close();
       console.log('PASS '+which+' first owner question waits for capability hydration and uses the correct guide.');
     }
-    const desktop = await mount({ viewport:{width:1440,height:900} }, 'sales', false);
+    const desktop = await mount({ viewport:{width:1440,height:900} }, 'owner-not-designated', false, 'dashboard');
     const d = desktop.page;
     await expect(d.getByRole('button',{name:'Ask @Akshay'})).toBeVisible();
     await expect(d.getByRole('button',{name:'Teach Guru'})).toHaveCount(0);
@@ -248,7 +284,22 @@ async function run() {
     await expect(draft).toHaveValue('Could you explain how to align the pouch artwork?');
     assert.equal((await desktop.requests()).filter((r) => r.url.endsWith('/expert') && r.method==='POST').length, 0);
     await d.getByRole('button',{name:'Send private DM'}).click();
-    await expect(d.getByRole('link',{name:'Open Setu Chat'})).toHaveAttribute('href', `/setu-guru?chat=open&conversation_id=${conId}`);
+    const history = d.getByRole('region',{name:'Private question history'});
+    await expect(history.getByText('Could you explain how to align the pouch artwork?')).toBeVisible();
+    await expect(history.getByText('How should we check the artwork proof?')).toBeVisible();
+    const originalURL = d.url();
+    const newQuestion = history.getByRole('article').filter({hasText:'Could you explain how to align the pouch artwork?'});
+    await newQuestion.getByRole('button',{name:'Open Setu Chat'}).click();
+    const chat = d.getByRole('dialog',{name:'Chat conversations'});
+    await expect(chat.getByText('Could you explain how to align the pouch artwork?')).toBeVisible();
+    await expect(d.getByRole('textbox',{name:'Your question for Akshay'})).toHaveCount(0);
+    assert.equal(d.url(), originalURL, 'Open Chat must not navigate the current workspace');
+    assert.equal(desktop.context.pages().length, 1, 'Open Chat must not create a background page');
+    assert.equal((await desktop.requests()).filter((r) => r.url.startsWith('/api/chat/messages?')).length, 1);
+    await chat.getByRole('button',{name:'Close chat'}).click();
+    await d.getByRole('button',{name:'Toggle Setu Guru'}).click();
+    await d.getByRole('button',{name:'Ask @Akshay'}).click();
+    await expect(history.getByText('Could you explain how to align the pouch artwork?')).toBeVisible();
     const sent = (await desktop.requests()).find((r) => r.url.endsWith('/expert') && r.method==='POST');
     assert.match(sent.payload.requestId, /^[0-9a-f-]{36}$/i);
     assert.deepEqual(Object.keys(sent.payload).sort(), ['question','requestId']);
@@ -345,7 +396,7 @@ async function run() {
       console.log(`PASS ${device} emulation: private answer review, voice consent, publication, versions, retire, concise answers and governed HSN path.`);
     }
 
-    for (const [label, profile, mobile] of [['Desktop',{viewport:{width:1260,height:820}},false],['iPhone 13',devices['iPhone 13'],true],['Pixel 7',devices['Pixel 7'],true]]) {
+    for (const [label, profile, mobile] of [['Desktop, short window',{viewport:{width:1260,height:520}},false],['iPhone 13',devices['iPhone 13'],true],['Pixel 7',devices['Pixel 7'],true]]) {
       const surface=await mount(profile,'sales',mobile);
       const p=surface.page;
       await p.getByRole('textbox',{name:'Ask Setu Guru'}).fill('How do I check the artwork proof?');
@@ -354,13 +405,49 @@ async function run() {
       await p.getByRole('button',{name:'Ask @Akshay'}).click();
       const question=p.getByRole('textbox',{name:'Your question for Akshay'});
       await expect(question).toHaveValue('How do I check the artwork proof?');
+      const send = p.getByRole('button',{name:'Send private DM'});
+      await expect(p.getByRole('textbox',{name:'Ask Setu Guru'})).toHaveCount(0);
+      await expect(send).toBeInViewport();
+      const layout = await send.evaluate((button) => {
+        const a = button.getBoundingClientRect();
+        const b = button.form.querySelector('textarea').getBoundingClientRect();
+        return {sideBySide:a.left >= b.right, visible:document.elementFromPoint(a.left+a.width/2,a.top+a.height/2) === button};
+      });
+      assert.deepEqual(layout, {sideBySide:true,visible:true});
+      await p.getByText('Options & privacy',{exact:true}).click();
       await p.getByRole('button',{name:'Add the last reviewed Guru answer to this draft'}).click();
       await expect(question).toHaveValue(/Prior Guru answer for context:\nConfirm the proof/);
       assert.equal((await surface.requests()).filter((r)=>r.url.endsWith('/expert')&&r.method==='POST').length,0);
       if(mobile) await p.getByRole('checkbox',{name:'Include a link to this workspace page'}).check();
-      await p.getByRole('button',{name:'Send private DM'}).click();
+      await p.evaluate(() => { window.failNextExpertSend = true; });
+      await send.click();
+      await expect(p.getByRole('alert')).toHaveText('Temporarily unavailable.');
+      const failed = (await surface.requests()).find((r)=>r.url.endsWith('/expert')&&r.method==='POST');
+      await expect(question).toHaveValue(/Prior Guru answer for context/);
+      await expect(send).toBeInViewport();
+      await send.click();
       await expect(p.getByText(/Sent privately to Akshay/)).toBeVisible();
-      const sent=(await surface.requests()).find((r)=>r.url.endsWith('/expert')&&r.method==='POST');
+      const sent=(await surface.requests()).filter((r)=>r.url.endsWith('/expert')&&r.method==='POST').at(-1);
+      assert.equal(sent.payload.requestId, failed.payload.requestId, 'Retry uses the same idempotency ID');
+      const history = p.getByRole('region',{name:'Private question history'});
+      await expect(history.getByText(/Prior Guru answer for context/)).toBeVisible();
+      await expect(history.getByText('How should we check the artwork proof?')).toBeVisible();
+      await p.evaluate(() => {
+        window.cases[0].status = 'answered';
+        window.cases[0].answer = 'Reply attached to the new question.';
+      });
+      await p.getByRole('button',{name:'Refresh replies'}).click();
+      await expect(history.getByText('Reply attached to the new question.')).toBeVisible();
+      if (mobile) {
+        const before = p.url();
+        await history.getByRole('article').filter({hasText:'Reply attached to the new question.'}).getByRole('button',{name:'Open Setu Chat'}).click();
+        const chat = p.getByRole('dialog',{name:'Chat conversations'});
+        await expect(chat.getByText(/Prior Guru answer for context/)).toBeVisible();
+        assert.equal(p.url(), before);
+        assert.equal(surface.context.pages().length, 1);
+        await chat.getByRole('button',{name:'Close chat'}).click();
+        await expect(history.getByText('Reply attached to the new question.')).toBeVisible();
+      }
       assert.match(sent.payload.question,/How do I check the artwork proof\?\n\nPrior Guru answer for context:/);
       assert.equal(sent.payload.contextPath,mobile?'/mobile/guru':undefined);
       assert.deepEqual(surface.errors,[]);

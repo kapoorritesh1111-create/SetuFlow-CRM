@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import styles from "./crm-chat-fab.module.css";
 import { publishChatUnread, clearChatUnread } from "@/components/notifications/chat-unread-state";
 import { ChatThread } from "@/components/chat/chat-thread";
+import { OPEN_CHAT_CONVERSATION } from "@/lib/chat/open-conversation";
 
 interface CrmChatFabProps {
   organizationId: string;
@@ -46,9 +47,12 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
   const [deepLinkedConversationId, setDeepLinkedConversationId] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const closeChat = useCallback(() => {
-    setOpen(false); setView("chat"); setExpanded(false); setMobileShowList(true);
-    requestAnimationFrame(() => launcherRef.current?.focus({ preventScroll: true }));
+    setOpen(false); setView("chat"); setExpanded(false); setMobileShowList(true); setDeepLinkedConversationId(null);
+    const origin = returnFocusRef.current;
+    returnFocusRef.current = null;
+    requestAnimationFrame(() => (origin?.isConnected ? origin : launcherRef.current)?.focus({ preventScroll: true }));
   }, []);
 
   useEffect(() => {
@@ -152,24 +156,39 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
   }, [isMobile, open]);
 
   useEffect(() => {
-    const openFromUrl = () => {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get("chat") !== "open") return;
+    function openConversation(conversationId: string) {
       setOpen(true);
-      const conversationId = params.get("conversation_id");
-      if (!conversationId) { setMobileShowList(true); return; }
-      // The existing conversations endpoint still decides which threads this
-      // signed-in user can open; do not load a message thread from the URL alone.
+      // Resolve only a conversation visible to this signed-in user.
       setView("chat");
       setDmTarget(null);
       setActiveConvId(null);
       setDeepLinkedConversationId(conversationId);
       setMobileShowList(false);
+    }
+    const openFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("chat") !== "open") return;
+      const conversationId = params.get("conversation_id");
+      if (conversationId) openConversation(conversationId);
+      else { setOpen(true); setMobileShowList(true); }
+    };
+    const openInPlace = (event: Event) => {
+      const conversationId = (event as CustomEvent<{ conversationId?: unknown }>).detail?.conversationId;
+      if (!organizationId || !currentUserId || typeof conversationId !== "string" ||
+          !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(conversationId)) return;
+      event.preventDefault();
+      returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      openConversation(conversationId);
+      requestAnimationFrame(() => panelRef.current?.focus({ preventScroll: true }));
     };
     openFromUrl();
     window.addEventListener("popstate", openFromUrl);
-    return () => window.removeEventListener("popstate", openFromUrl);
-  }, []);
+    window.addEventListener(OPEN_CHAT_CONVERSATION, openInPlace);
+    return () => {
+      window.removeEventListener("popstate", openFromUrl);
+      window.removeEventListener(OPEN_CHAT_CONVERSATION, openInPlace);
+    };
+  }, [organizationId, currentUserId]);
 
   // Prefs polling
   useEffect(() => {
@@ -239,7 +258,7 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
       {totalUnread > 0 && <span className={styles.unreadBadge} aria-hidden="true">{totalUnread > 99 ? "99+" : totalUnread}</span>}
     </button>}
     {open && <div onClick={closeChat} style={{ position: "fixed", inset: 0, zIndex: 9989 }} />}
-    {open && <div ref={panelRef} className="crm-chat-panel" role="dialog" aria-label="Chat conversations" style={isMobile ? { position: "fixed", top: "env(safe-area-inset-top, 0px)", right: 0, bottom: 0, left: 0, width: "100%", height: "auto", maxWidth: "100%", maxHeight: "none", borderRadius: 0, overflow: "hidden", background: "#fff", zIndex: 9990, display: "flex", flexDirection: "column" } : { position: "fixed", bottom: 16, left: 56, width: expanded ? "min(900px,calc(100vw - 72px))" : "min(420px,calc(100vw - 72px))", height: expanded ? "calc(100vh - 32px)" : "min(580px,calc(100vh - 100px))", maxWidth: "calc(100vw - 72px)", maxHeight: "calc(100vh - 32px)", borderRadius: expanded ? 12 : 20, overflow: "hidden", background: "#fff", border: "1px solid #dbe7ea", boxShadow: "0 20px 60px rgba(15,39,68,.2)", zIndex: 9990, display: "flex", transition: "width 200ms ease, height 200ms ease" }}>
+    {open && <div ref={panelRef} className="crm-chat-panel" role="dialog" aria-label="Chat conversations" tabIndex={-1} style={isMobile ? { position: "fixed", top: "env(safe-area-inset-top, 0px)", right: 0, bottom: 0, left: 0, width: "100%", height: "auto", maxWidth: "100%", maxHeight: "none", borderRadius: 0, overflow: "hidden", background: "#fff", zIndex: 9990, display: "flex", flexDirection: "column" } : { position: "fixed", bottom: 16, left: 56, width: expanded ? "min(900px,calc(100vw - 72px))" : "min(420px,calc(100vw - 72px))", height: expanded ? "calc(100vh - 32px)" : "min(580px,calc(100vh - 100px))", maxWidth: "calc(100vw - 72px)", maxHeight: "calc(100vh - 32px)", borderRadius: expanded ? 12 : 20, overflow: "hidden", background: "#fff", border: "1px solid #dbe7ea", boxShadow: "0 20px 60px rgba(15,39,68,.2)", zIndex: 9990, display: "flex", transition: "width 200ms ease, height 200ms ease" }}>
 
       {/* SIDEBAR (expanded mode — all views including DM — or the mobile list pane) */}
       {showSidebar && <div style={{ width: isMobile ? "100%" : 220, minHeight: 0, borderRight: isMobile ? "none" : "1px solid #e2e8f0", display: "flex", flexDirection: "column", flexShrink: 0 }}>

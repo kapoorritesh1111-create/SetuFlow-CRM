@@ -1,3 +1,4 @@
+import React from 'react';
 import type { summarizeStarkSalesRatings } from '@/lib/reporting/stark-sales-ratings';
 
 const number = new Intl.NumberFormat('en-IN');

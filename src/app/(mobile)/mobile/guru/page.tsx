@@ -111,6 +111,7 @@ export default function MobileGuruPage() {
     }
   }
 
+  const [expertMode, setExpertMode] = useState(false);
   const quickPrompts = [
     'What should I work on today?',
     'Which leads are overdue?',
@@ -119,7 +120,7 @@ export default function MobileGuruPage() {
   ];
 
   return (
-    <div className="flex flex-col min-h-[calc(100dvh-160px)]">
+    <div data-mobile-guru className="flex flex-col min-h-[calc(100dvh-160px)]">
       <div className="mb-2 flex justify-end">
         <button type="button" onClick={closeGuru} aria-label="Close Setu Guru" className="inline-flex min-h-11 items-center gap-2 rounded-ctl border border-line bg-surface-1 px-3 text-sm font-semibold text-content-primary">
           <span aria-hidden="true">×</span> Close
@@ -134,11 +135,12 @@ export default function MobileGuruPage() {
         </div>
       </section>
 
-      <GuruLearningTools capabilities={pilot} route={route} requestedAsk={requestedAsk}
+      <GuruLearningTools capabilities={pilot} route={route} requestedAsk={requestedAsk} onAskModeChange={setExpertMode}
         lastQuestion={[...messages].reverse().find((message) => message.role === 'user')?.content}
         lastReviewedAnswer={messages.slice(messages.map((message) => message.role).lastIndexOf('user') + 1)
           .find((message) => message.citation && !('source' in message.citation))?.content} />
 
+      {!expertMode && <>
       {pilot.enabled && !pilot.canTeach ? <p className="mb-3 text-xs text-content-muted">This account can ask Guru questions. Teach Guru is available to approved knowledge publishers.</p> : null}
 
       {/* Quick prompts */}
@@ -190,6 +192,7 @@ export default function MobileGuruPage() {
           →
         </button>
       </div>
+      </>}
     </div>
   );
 }

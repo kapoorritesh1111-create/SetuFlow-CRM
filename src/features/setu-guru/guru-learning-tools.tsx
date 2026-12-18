@@ -1,5 +1,6 @@
 'use client';
 
+import { requestChatConversation } from '@/lib/chat/open-conversation';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   getGuruExpertHref, guruLearningJson, guruLearningRequest, readGuruExpertCases, readGuruLearningSummary,
@@ -169,18 +170,22 @@ function GuruTeachingPractice({ id }: { id: string }) {
   );
 }
 
-export function GuruLearningTools({ capabilities, route, lastQuestion, lastReviewedAnswer, requestedAsk }: {
+export function GuruLearningTools({ capabilities, route, lastQuestion, lastReviewedAnswer, requestedAsk, fitAskPanel = false, onAskModeChange, onOpenChat }: {
   capabilities: GuruLearningCapabilities & { accessError?: boolean; retryAccess?: () => void };
   route: string;
   lastQuestion?: string;
   lastReviewedAnswer?: string;
   requestedAsk?: AskDraft | null;
+  fitAskPanel?: boolean;
+  onAskModeChange?: (active: boolean) => void;
+  onOpenChat?: () => void;
 }) {
   const { enabled, canTeach, canPracticeTeaching, expertAvailable, canReviewExpert } = capabilities;
   const canOpenCases = expertAvailable || canReviewExpert;
   const canShareContext = safeContextRoutes.has(route);
   const id = useId();
   const askRef = useRef<HTMLTextAreaElement | null>(null);
+  const askOptionsRef = useRef<HTMLDetailsElement | null>(null);
   const requestId = useRef<{ key: string; id: string } | null>(null);
   const requestPending = useRef(false);
   const replyRequestId = useRef<{key: string; id: string} | null>(null);
@@ -201,37 +206,57 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
   const [audioConsent, setAudioConsent] = useState(false);
   const [cases, setCases] = useState<GuruExpertCase[]>([]);
   const [status, setStatus] = useState<Status | null>(null);
-  const [busy, setBusy] = useState<false | 'ask' | 'voice' | 'publish' | 'cases' | 'manage' | 'retire' | 'reply'>(false);
-  const [sentHref, setSentHref] = useState<string | null>(null);
+  const [busy, setBusy] = useState<false | 'ask' | 'voice' | 'publish' | 'manage' | 'retire' | 'reply'>(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const voice = useLocalVoiceNote(enabled && panel === 'teach', setStatus);
+  const askActive = enabled && expertAvailable && !capabilities.accessError && panel === 'ask';
+  const historyActive = askActive || panel === 'cases';
+
+  useEffect(() => { onAskModeChange?.(askActive); }, [askActive, onAskModeChange]);
 
   useEffect(() => {
     if (!enabled || !expertAvailable || !requestedAsk || requestPending.current || previousAsk.current === requestedAsk.version) return;
     previousAsk.current = requestedAsk.version;
     setQuestion(requestedAsk.question.slice(0, maxExpertQuestion));
     setStatus(null);
-    setSentHref(null);
     setPanel('ask');
     const frame = requestAnimationFrame(() => { askRef.current?.focus(); askRef.current?.scrollIntoView({ block: 'nearest' }); });
     return () => cancelAnimationFrame(frame);
   }, [enabled, expertAvailable, requestedAsk]);
 
   useEffect(() => {
-    if (!enabled || !canOpenCases || panel !== 'cases') return;
+    if (!enabled || !canOpenCases || !historyActive) return;
     const controller = new AbortController();
-    setBusy('cases');
-    setStatus(null);
-    void guruLearningRequest('/expert', { signal: controller.signal }).then((data) => {
-      if (!controller.signal.aborted) setCases(readGuruExpertCases(data));
-    }).catch((error: unknown) => {
-      if (!controller.signal.aborted) {
-        setCases([]);
-        setStatus({ text: messageOf(error, 'Could not load your private questions.'), error: true });
+    let inFlight = false;
+    async function loadHistory(initial = false) {
+      if (inFlight) return;
+      inFlight = true;
+      if (initial) setHistoryLoading(true);
+      try {
+        const data = await guruLearningRequest('/expert', { signal: controller.signal });
+        if (data.available === false && data.isExpert !== true) {
+          if (!controller.signal.aborted) setCases([]);
+          throw new Error('Private questions are unavailable for this account.');
+        }
+        if (!controller.signal.aborted) {
+          setCases(readGuruExpertCases(data));
+          setHistoryError(null);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) setHistoryError(messageOf(error, 'Could not load your private questions.'));
+      } finally {
+        inFlight = false;
+        if (!controller.signal.aborted) setHistoryLoading(false);
       }
-    }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
-    return () => { controller.abort(); };
-  }, [enabled, canOpenCases, panel, refresh]);
+    }
+    void loadHistory(true);
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadHistory();
+    }, 15000);
+    return () => { controller.abort(); window.clearInterval(poll); };
+  }, [enabled, canOpenCases, historyActive, refresh]);
 
   useEffect(() => {
     if (!enabled || !canTeach || panel !== 'manage') return;
@@ -259,7 +284,8 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
     setLessonQuestion('');
     setLessonAnswer('');
     setCases([]);
-    setSentHref(null);
+    setHistoryError(null);
+    setHistoryLoading(false);
     setIncludeRoute(false);
     setLessonSource('text');
     setSourceCaseId(null);
@@ -283,9 +309,8 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
   function setMode(next: Panel) {
     const active = panel !== next;
     setStatus(null);
-    setSentHref(null);
     setShownReply(null);
-    if (busy === 'cases' || busy === 'manage') setBusy(false);
+    if (busy === 'manage') setBusy(false);
     setRetireId(null);
     if (active && next === 'ask' && !question.trim()) setQuestion(lastQuestion?.slice(0, maxExpertQuestion) ?? '');
     if (panel === 'teach' && (next !== 'teach' || !active)) {
@@ -298,10 +323,17 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
     if (active && next === 'ask') requestAnimationFrame(() => askRef.current?.focus());
   }
 
+  function openChat(href: string) {
+    const link = getGuruExpertHref(href);
+    const conversationId = link && new URLSearchParams(link.split('?')[1]).get('conversation_id');
+    if (conversationId && requestChatConversation(conversationId)) { onOpenChat?.(); return; }
+    setStatus({ text: 'Setu Chat is unavailable here. Your private questions are still listed here.', error: true });
+  }
+
   async function sendExpert(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = question.trim();
-    if (!expertAvailable || requestPending.current || sentHref || text.length < 5) return;
+    if (!expertAvailable || requestPending.current || text.length < 5) return;
     requestPending.current = true;
     setBusy('ask');
     setStatus(null);
@@ -312,12 +344,14 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
       const pending = previous?.key === key ? previous : { key, id: window.crypto.randomUUID() };
       requestId.current = pending;
       const data = await guruLearningRequest('/expert', guruLearningJson({ requestId: pending.id, question: text, contextPath }));
-      const href = getGuruExpertHref(data.href);
-      if (!href) throw new Error('Could not verify the DM link. Check Private questions before sending again.');
-      setSentHref(href);
-      setStatus({ text: 'Sent privately to Akshay. His reply will appear in Setu Chat and here under Private questions.' });
+      const [sent] = readGuruExpertCases({ cases: [{ caseId: data.caseId, href: data.href, question: text, status: 'asked' }] });
+      if (!sent) throw new Error('Could not verify the DM link. Check Private questions before sending again.');
+      setCases((current) => [sent, ...current.filter((entry) => entry.caseId !== sent.caseId)].slice(0, 30));
+      setRefresh((value) => value + 1);
+      setStatus({ text: 'Sent privately to Akshay. His reply will appear in this history.' });
       setQuestion('');
       setIncludeRoute(false);
+      if (askOptionsRef.current) askOptionsRef.current.open = false;
       requestId.current = null;
     } catch (error) {
       setStatus({ text: messageOf(error, 'Could not send this question. Please try again.'), error: true });
@@ -463,10 +497,10 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
     } finally { setBusy(false); requestPending.current = false; }
   }
 
-  const locked = Boolean(busy && busy !== 'cases' && busy !== 'manage') || voice.recording || voice.openingMicrophone;
+  const locked = Boolean(busy && busy !== 'manage') || voice.recording || voice.openingMicrophone;
   return (
-    <section aria-label="Stark Packmate Guru learning" className="my-3 min-w-0 rounded-panel border border-line bg-surface-1 p-3 text-content-primary">
-      <div className="flex flex-wrap items-center gap-2">
+    <section aria-label="Stark Packmate Guru learning" className={`my-3 min-w-0 rounded-panel border border-line bg-surface-1 p-3 text-content-primary ${askActive && fitAskPanel ? "flex min-h-0 flex-1 flex-col" : ""}`}>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         {expertAvailable && <button type="button" className={buttonClass} aria-expanded={panel === 'ask'} aria-controls={`${id}-ask`} disabled={locked} onClick={() => setMode('ask')}>Ask @Akshay</button>}
         {canOpenCases && <button type="button" className={buttonClass} aria-expanded={panel === 'cases'} aria-controls={`${id}-cases`} disabled={locked} onClick={() => setMode('cases')}>Private questions</button>}
         {canTeach && <button type="button" className={buttonClass} aria-expanded={panel === 'manage'} aria-controls={`${id}-manage`} disabled={locked} onClick={() => setMode('manage')}>Guru knowledge</button>}
@@ -474,42 +508,63 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
         {canTeach && <button type="button" className={buttonClass} aria-expanded={panel === 'teach'} aria-controls={`${id}-teach`} disabled={locked} onClick={() => setMode('teach')}>Teach Guru</button>}
       </div>
 
-      {panel === 'ask' && expertAvailable && (
-        <form id={`${id}-ask`} onSubmit={sendExpert} className="mt-3 space-y-3 border-t border-line pt-3">
-          <label className="block text-sm font-semibold" htmlFor={`${id}-ask-question`}>Your question for Akshay</label>
-          <textarea ref={askRef} dir="auto" id={`${id}-ask-question`} className={fieldClass} value={question} rows={3} maxLength={maxExpertQuestion} required onChange={(event) => { setQuestion(event.target.value); setSentHref(null); }} />
-          <p className="text-xs text-content-muted">This opens a private Setu Chat DM. Only what you enter here is sent; Guru does not publish the chat.</p>
-          {lastReviewedAnswer && question.trim() && !question.includes(priorAnswerHeading) && question.trim().length + priorAnswerHeading.length < maxExpertQuestion && (
-            <button type="button" className={buttonClass} disabled={locked} onClick={() => {
-              const draft = question.trim() + priorAnswerHeading + lastReviewedAnswer;
-              setQuestion(draft.slice(0, maxExpertQuestion));
-              setSentHref(null);
-            }}>Add the last reviewed Guru answer to this draft</button>
-          )}
-          {canShareContext && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={includeRoute} onChange={(event) => setIncludeRoute(event.target.checked)} /> Include a link to this workspace page</label>}
-          <div className="flex flex-wrap gap-2">
-            <button type="submit" className={primaryClass} disabled={locked || Boolean(sentHref) || question.trim().length < 5}>{busy === 'ask' ? 'Sending…' : 'Send private DM'}</button>
-            {sentHref && <a className={buttonClass} href={sentHref}>Open Setu Chat</a>}
+      {askActive && (
+        <div id={`${id}-ask`} className="mt-3 flex min-h-0 flex-1 flex-col border-t border-line pt-3">
+          <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Your conversation with Akshay</h3>
+            <button type="button" className={buttonClass} disabled={historyLoading} onClick={() => setRefresh((value) => value + 1)}>Refresh replies</button>
           </div>
-        </form>
+          <div role="region" aria-label="Private question history" tabIndex={0} className={`min-h-0 space-y-2 overflow-y-auto overscroll-contain ${fitAskPanel ? 'flex-1' : 'max-h-56'}`}>
+            {historyError && <p role="status" className="text-sm text-danger-fg">{historyError}</p>}
+            {historyLoading && !cases.length && <p role="status" className="text-sm text-content-muted">Loading private questions…</p>}
+            {!historyLoading && !cases.length && !historyError && <p className="text-sm text-content-muted">Your private questions and Akshay’s replies will appear here.</p>}
+            {cases.map((entry) => (
+              <article key={entry.caseId} className="break-words rounded-ctl border border-line p-3 text-sm">
+                <p className="whitespace-pre-wrap font-semibold">{entry.question}</p>
+                <p className="mt-1 text-xs text-content-muted">{entry.status === 'answered' ? 'Akshay replied' : 'Waiting for Akshay’s reply'}</p>
+                {entry.answer && <p className="mt-2 whitespace-pre-wrap">{entry.answer}</p>}
+                <button type="button" className={`mt-2 ${buttonClass}`} disabled={locked} onClick={() => openChat(entry.href)}>Open Setu Chat</button>
+              </article>
+            ))}
+          </div>
+          <form onSubmit={sendExpert} className="mt-3 shrink-0 space-y-2 border-t border-line bg-surface-1 pt-2">
+            <label className="block text-sm font-semibold" htmlFor={`${id}-ask-question`}>Your question for Akshay</label>
+            <div className="flex min-w-0 items-end gap-2">
+              <textarea ref={askRef} dir="auto" id={`${id}-ask-question`} className={`max-h-24 resize-none ${fieldClass}`} value={question} rows={2} maxLength={maxExpertQuestion} required readOnly={busy === 'ask'} onChange={(event) => setQuestion(event.target.value)} />
+              <button type="submit" className={`shrink-0 ${primaryClass}`} aria-label="Send private DM" disabled={locked || question.trim().length < 5}>{busy === 'ask' ? 'Sending…' : 'Send'}</button>
+            </div>
+            <details ref={askOptionsRef} className="text-xs text-content-muted">
+              <summary className="cursor-pointer">Options &amp; privacy</summary>
+              <p className="mt-1">Only what you enter here is sent. Guru does not publish this chat.</p>
+              {lastReviewedAnswer && question.trim() && !question.includes(priorAnswerHeading) && question.trim().length + priorAnswerHeading.length < maxExpertQuestion && (
+                <button type="button" className={`mt-2 ${buttonClass}`} disabled={locked} onClick={() => {
+                  const draft = question.trim() + priorAnswerHeading + lastReviewedAnswer;
+                  setQuestion(draft.slice(0, maxExpertQuestion));
+                }}>Add the last reviewed Guru answer to this draft</button>
+              )}
+              {canShareContext && <label className="mt-2 flex items-start gap-2"><input type="checkbox" className="mt-1" checked={includeRoute} disabled={locked} onChange={(event) => setIncludeRoute(event.target.checked)} /> Include a link to this workspace page</label>}
+            </details>
+          </form>
+        </div>
       )}
 
       {panel === 'cases' && canOpenCases && (
         <div id={`${id}-cases`} className="mt-3 space-y-3 border-t border-line pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold">Private questions</h3>
-            <button type="button" className={buttonClass} disabled={busy === 'cases'} onClick={() => setRefresh((value) => value + 1)}>Refresh replies</button>
+            <button type="button" className={buttonClass} disabled={historyLoading} onClick={() => setRefresh((value) => value + 1)}>Refresh replies</button>
           </div>
           <p className="text-xs text-content-muted">In Setu Chat, reply directly to the original question so Guru can match the answer.</p>
-          {busy === 'cases' && <p role="status" className="text-sm text-content-muted">Loading private questions…</p>}
-          {busy !== 'cases' && !cases.length && !status?.error && <p className="text-sm text-content-muted">No private questions yet.</p>}
+          {historyLoading && <p role="status" className="text-sm text-content-muted">Loading private questions…</p>}
+          {!historyLoading && !cases.length && !historyError && <p className="text-sm text-content-muted">No private questions yet.</p>}
+          {historyError && <p role="status" className="text-sm text-danger-fg">{historyError}</p>}
           {cases.map((entry) => (
             <article key={entry.caseId} className="break-words rounded-ctl border border-line p-3 text-sm">
               <p className="font-semibold">{entry.question}</p>
               <p className="mt-1 text-xs text-content-muted">{entry.status === 'answered' ? 'Akshay replied' : 'Waiting for Akshay’s reply'}</p>
               {entry.answer && <p className="mt-2 whitespace-pre-wrap">{entry.answer}</p>}
               <div className="mt-2 flex flex-wrap gap-2">
-                <a className={buttonClass} href={entry.href}>Open Setu Chat</a>
+                <button type="button" className={buttonClass} onClick={() => openChat(entry.href)}>Open Setu Chat</button>
                 {canTeach && canReviewExpert && <button type="button" className={buttonClass} onClick={() => beginReply(entry)}>Reply by text or voice</button>}
                 {canTeach && entry.answer && <button type="button" className={buttonClass} onClick={() => prepareExpertLesson(entry)}>Use as Guru answer</button>}
               </div>
@@ -581,7 +636,7 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
             </div>
           )}
           {shownReply && <div className="flex flex-wrap gap-2 rounded-ctl border border-info-border bg-info-bg p-2">
-            <a className={buttonClass} href={shownReply.href}>Open Setu Chat</a>
+            <button type="button" className={buttonClass} onClick={() => openChat(shownReply.href)}>Open Setu Chat</button>
             <button type="button" className={buttonClass} onClick={() => prepareExpertLesson({...shownReply.entry, answer: shownReply.answer})}>Draft a reusable answer</button>
           </div>}
           {activeReply ? <p className="break-words rounded-ctl border border-line p-3 text-sm"><strong>Original question:</strong> {activeReply.question}</p> : <label className="block space-y-1 text-sm font-semibold">
@@ -604,7 +659,7 @@ export function GuruLearningTools({ capabilities, route, lastQuestion, lastRevie
         </form>
       )}
 
-      {status && <p role={status.error ? 'alert' : 'status'} className={`mt-3 break-words rounded-ctl px-3 py-2 text-sm ${status.error ? 'bg-danger-bg text-danger-fg' : 'bg-info-bg text-info-fg'}`}>{status.text}</p>}
+      {status && <p role={status.error ? 'alert' : 'status'} className={`mt-3 shrink-0 break-words rounded-ctl px-3 py-2 text-sm ${status.error ? 'bg-danger-bg text-danger-fg' : 'bg-info-bg text-info-fg'}`}>{status.text}</p>}
     </section>
   );
 }

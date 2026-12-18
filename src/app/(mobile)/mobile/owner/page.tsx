@@ -1,4 +1,6 @@
-import { canOpenStarkOwnerBrief, OWNER_BRIEF_HREF } from '@/features/packaging-intelligence/owner-brief';
+import { PACKAGING_REPORT_FILTER_KEYS } from '@/lib/reporting/packaging-filters';
+import { renderPackagingOwnerDashboard } from '@/features/packaging-intelligence/components/packaging-owner-dashboard';
+import { canOpenStarkOwnerBrief } from '@/features/packaging-intelligence/owner-brief';
 import Link from 'next/link';
 import { renderPackagingReportEntry } from '@/features/packaging-intelligence/components/packaging-report-entry';
 import { requireAdminWorkspace } from '@/lib/workspace/auth';
@@ -29,6 +31,10 @@ export default async function MobileOwnerPage({ searchParams }: { searchParams?:
   const workspace = await requireAdminWorkspace();
   if (!workspace.organization || !workspace.membership) return null;
   const organization = workspace.organization;
+  if (workspace.user && !PACKAGING_REPORT_FILTER_KEYS.some(key => searchParams?.[key] !== undefined) && canOpenStarkOwnerBrief(organization.id, workspace.canAccessAdmin)) {
+    const ownerDashboard = await renderPackagingOwnerDashboard(workspace, searchParams, '/mobile/owner');
+    if (ownerDashboard) return ownerDashboard;
+  }
   const supabase = await createClient();
   const [leadsResult, unassignedResult, quotesResult, teamResult, packaging] = await Promise.all([
     supabase.from('leads').select('id', { count: 'exact', head: true }).eq('organization_id', organization.id),
@@ -49,7 +55,6 @@ export default async function MobileOwnerPage({ searchParams }: { searchParams?:
         <p className="mt-2 text-sm leading-5 text-content-muted">{organization.name} · Live organization data, not sample metrics.</p>
       </header>
 
-      {packaging && canOpenStarkOwnerBrief(organization.id, workspace.canAccessAdmin) ? <Link href={OWNER_BRIEF_HREF} prefetch={false} className="inline-flex min-h-11 items-center rounded-lg bg-brand-900 px-4 text-sm font-semibold text-white">Open owner brief →</Link> : null}
       {packaging}
 
       <section aria-label="Live workspace overview" className="space-y-3">

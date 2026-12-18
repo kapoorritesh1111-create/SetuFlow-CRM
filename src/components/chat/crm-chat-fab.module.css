@@ -1,7 +1,8 @@
-/* The customer conversation has its own composer. Leave staff chat on the
-   inbox and everywhere else, without covering the mobile reply controls. */
+/* Customer and Guru expert conversations have their own composers. Do not
+   cover their mobile reply controls with the general Chat launcher. */
 @media (max-width: 767px) {
-  body:has([data-inbound-pane="chat"]) .launcher {
+  body:has([data-inbound-pane="chat"]) .launcher,
+  body:has([data-mobile-guru]) .launcher {
     visibility: hidden;
   }
 }

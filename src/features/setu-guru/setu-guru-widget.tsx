@@ -249,7 +249,8 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
   const [guruOnline, setGuruOnline] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+  const [expertMode, setExpertMode] = useState(false);
+  const closeDrawer = useCallback(() => { setDrawerOpen(false); setExpertMode(false); setRequestedAsk(null); }, []);
   const routeHelp = useMemo(() => getRouteHelpSummary(pathname), [pathname]);
   const quickPrompts = useMemo(() => {
     const topics = getSetuGuruRouteTopics(pathname);
@@ -464,7 +465,7 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
 
   const launcher = (
     <div className="hidden md:block">
-      <SetuGuruFab label="Toggle Setu Guru" online={guruOnline} onClick={() => setDrawerOpen((current) => !current)} className="fixed bottom-6 right-6 z-[610]" />
+      <SetuGuruFab label="Toggle Setu Guru" online={guruOnline} onClick={() => drawerOpen ? closeDrawer() : setDrawerOpen(true)} className="fixed bottom-6 right-6 z-[610]" />
     </div>
   );
 
@@ -488,12 +489,12 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
               <button type="button" onClick={closeDrawer} className="rounded-full border border-line px-3 py-2 text-xs font-medium text-content-secondary transition hover:bg-surface-2">Hide</button>
             </div>
           </header>
-          <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-            <div className="rounded-panel border border-line bg-surface-1 p-4 shadow-card">
+          <div ref={scrollRef} className={`min-h-0 flex-1 overscroll-contain px-4 ${expertMode ? "flex flex-col overflow-hidden py-1" : "overflow-y-auto py-4"}`}>
+            {!expertMode && <div className="rounded-panel border border-line bg-surface-1 p-4 shadow-card">
               <p className="text-xs font-semibold uppercase tracking-[0.12em] text-content-secondary">Quick starts</p>
               <p className="mt-1 text-xs leading-5 text-content-secondary">{routeHelp.summary}</p>
               <div className="mt-3 grid grid-cols-2 gap-2">{quickPrompts.map((topic) => <button key={topic.id} type="button" onClick={() => askTopic(topic)} className="rounded-ctl border border-line bg-surface-2 px-3 py-3 text-left text-xs font-medium text-content-primary transition hover:bg-surface-3">{topic.title}</button>)}</div>
-            </div>
+            </div>}
             {drawerOpen && <GuruLearningTools
               key={organizationName ?? ''}
               capabilities={pilot}
@@ -502,8 +503,11 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
               lastReviewedAnswer={messages.slice(messages.map((message) => message.role).lastIndexOf('user') + 1)
                 .find((message) => message.knowledgeCitation && !('source' in message.knowledgeCitation))?.content}
               requestedAsk={requestedAsk}
+              fitAskPanel
+              onAskModeChange={setExpertMode}
+              onOpenChat={closeDrawer}
             />}
-            <div className="mt-4 space-y-3 pb-2">
+            {!expertMode && <div className="mt-4 space-y-3 pb-2">
               {messages.map((message) => (
                 <div key={message.id} className={cn('flex', message.role === 'user' ? 'justify-end' : 'justify-start')}>
                   <div className={cn('max-w-[88%]', message.role === 'assistant' ? 'pr-8' : 'pl-8')}>
@@ -518,14 +522,14 @@ export function SetuGuruWidget({ pathname, routeTitle, organizationName, roleLab
                   </div>
                 </div>
               ))}
-            </div>
+            </div>}
           </div>
-          <footer className="shrink-0 border-t border-line bg-surface-1 px-4 pb-4 pt-3">
+          {!expertMode && <footer className="shrink-0 border-t border-line bg-surface-1 px-4 pb-4 pt-3">
             <div className="mb-3 flex items-center justify-between gap-2"><div className="flex gap-2"><button type="button" onClick={() => saveFeedback('helpful')} className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">Helpful</button><button type="button" onClick={() => saveFeedback('missing')} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">Missing detail</button></div><span className="text-[11px] text-content-secondary">{feedbackSaved ? 'Saved' : 'Live org search ready'}</span></div>
             <form onSubmit={handleAsk} className="flex items-end gap-2 rounded-panel border border-line bg-surface-1 p-2"><textarea aria-label="Ask Setu Guru" ref={inputRef} value={inputValue} onChange={(event) => setInputValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={1} placeholder={isPackagingPricingRoute(pathname) ? 'Ask how material, add-ons, MOQ or the pouch price is calculated…' : 'Ask about this page, products, pricing defaults, buyers, HSN codes…'} className={`max-h-28 resize-none ${guruComposerFieldClass}`} /><button type="submit" disabled={isThinking || waitingForPilot} className={guruSendButtonClass} aria-label="Send message"><FaIcon icon={isThinking ? 'circle-o-notch' : 'send'} className={isThinking ? 'animate-spin' : undefined} /></button></form>
             {waitingForPilot && <p role="status" className="mt-2 text-xs text-content-muted">Checking access to workspace guidance…</p>}
             <p className="mt-2 px-1 text-center text-[11px] text-content-secondary">Setu Guru checks page context, the help registry, and live organization data. Humans approve prices, compliance, sends, and write-backs.</p>
-          </footer>
+          </footer>}
         </div>
       </RightDrawer>
     </>

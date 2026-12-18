@@ -399,7 +399,7 @@ function ChatThreadSession({ entityType, entityId, conversationId, organizationI
             onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(e as unknown as FormEvent); } }}
             placeholder="Message... type @ to mention"
             rows={1}
-            style={{ flex: 1, border: "1px solid #dbe7ea", borderRadius: 16, padding: "10px 13px", outline: "none", fontSize: 13, fontFamily: "inherit", resize: "none", lineHeight: 1.4, maxHeight: 120, overflowY: "auto" }}
+            style={{ flex: 1, minWidth: 0, border: "1px solid #dbe7ea", borderRadius: 16, padding: "10px 13px", outline: "none", fontSize: 13, fontFamily: "inherit", resize: "none", lineHeight: 1.4, maxHeight: 120, overflowY: "auto" }}
           />
 
           {/* send button */}
