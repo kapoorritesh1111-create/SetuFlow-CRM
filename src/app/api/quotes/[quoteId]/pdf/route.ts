@@ -1,3 +1,4 @@
+import { isStarkProofServiceLine, STARK_PROOF_ESTIMATE } from '@/lib/quotes/stark-proof-estimate';
 import { packagingQuantityDisplay } from '@/features/quotes/logic/packaging-quantity-display';
 import { resolveStarkPackagingIdentity, resolveVerifiedStarkPackagingHsn } from '@/lib/quotes/stark-item-identity';
 import { allocateStarkItemCodes, readStarkHsnReviews } from '@/lib/quotes/stark-hsn-reviews.server';
@@ -6,7 +7,7 @@ import { isStarkQuoteIssuanceToken, readLatestStarkQuotePdf, readStarkQuotePdf }
 import { illustratedStarkCreator } from '@/lib/quotes/stark-brand-assets';
 import { renderStarkReferencePdf, type StarkReferencePdfData } from '@/lib/quotes/stark-packmate-reference-pdf';
 import { starkAmountInWords, starkFreightNote, summarizeStarkQuote, useStarkReference } from '@/lib/quotes/stark-reference-data';
-import { quoteLineGst } from '@/lib/quotes/stark-label-gst';
+import { quoteLineGst, STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import QRCode from 'qrcode';
 import { parsePdfImage } from '@/lib/pdf/organization-logo';
 import {resolveFrameQuotePresentation} from '@/lib/packaging-pricing-v5/customer-quote-unit';
@@ -691,6 +692,7 @@ async function buildStarkReferenceData(input: {
     ? strings(creatorProfile?.full_name, card?.data?.business_email ?? creatorProfile?.email, card?.data?.primary_phone) : [];
   const quoteMeta = asObject(quote.industry_metadata);
   const leadMeta = asObject(leadRow?.industry_metadata);
+  const proofEstimate = organizationId === STARK_PACKMATE_ID && quoteMeta.estimate_kind === STARK_PROOF_ESTIMATE;
   const billing = addressLines(quoteMeta.billing_address ?? leadMeta.billing_address);
   const shipping = addressLines(quoteMeta.shipping_address ?? leadMeta.shipping_address);
   const storedTerms = commercialValue(input.currentCustomerMessage, 'Payment terms');
@@ -706,6 +708,7 @@ async function buildStarkReferenceData(input: {
     timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(amountDate) + ' IST';
   return {
+    proofEstimate, internalDraft: proofEstimate,
     quoteNo: String(quote.quote_number ?? quote.id.slice(0, 8)),
     quoteDate: dateText(quoteVersion?.created_at ?? quote.created_at),
     createdAt, validUntil: dateText(quoteVersion?.valid_until ?? quote.valid_until),
@@ -721,12 +724,12 @@ async function buildStarkReferenceData(input: {
       product: row.product, size: row.size, details: [...(row.estimatedOutputLabel ? [row.estimatedOutputLabel] : []), ...(row.referenceDetails ?? [])],
       itemCode: row.itemCode, hsn: row.hsn,
       quantity: row.qty.toLocaleString(currency === 'INR' ? 'en-IN' : 'en-GB', { maximumFractionDigits: 6 }) +
-        (['pcs','kg'].includes(row.basis) ? ' ' + row.basis : ''),
-      rate: formatMoney(row.casePrice, true) + (['pcs','kg'].includes(row.basis) ? '/' + row.basis : ''),
+        (['pcs','kg','pc','job','sheet','block','shipment'].includes(row.basis) ? ' ' + row.basis : ''),
+      rate: formatMoney(row.casePrice, true) + (['pcs','kg','pc','job','sheet','block','shipment'].includes(row.basis) ? '/' + row.basis : ''),
       total: formatMoney(row.total),
     })),
     alternatives: input.volumeSuggestions,
-    bankDetails: bankMatchesCurrency ? strings(bank.account_name && 'A/c Name: ' + bank.account_name,
+    bankDetails: !proofEstimate && bankMatchesCurrency ? strings(bank.account_name && 'A/c Name: ' + bank.account_name,
       bank.account_number && 'A/c No: ' + bank.account_number, bank.bank_name && 'Bank Name: ' + bank.bank_name,
       bank.branch && 'Branch: ' + bank.branch, bank.ifsc && 'IFSC: ' + bank.ifsc,
       bank.swift_code && 'SWIFT: ' + bank.swift_code, bank.iban && 'IBAN: ' + bank.iban,
@@ -738,7 +741,15 @@ async function buildStarkReferenceData(input: {
       { label: 'Net Total', value: formatMoney(totals.net), emphasis: true },
     ],
     amountInWords: starkAmountInWords(totals.net, currency),
-    commercialNote: strings(strings(storedTerms && 'Payment terms: ' + storedTerms,
+    commercialNote: proofEstimate ? strings(
+      'Job: ' + String(quoteMeta.estimate_job || 'Proofing / mock-up'),
+      'Physical samples: ' + String(quoteMeta.estimate_design_options) + ' options × ' + String(quoteMeta.estimate_samples_per_option) + ' each.',
+      storedTerms && 'Payment terms: ' + storedTerms,
+      input.leadTime && 'Lead time: ' + input.leadTime,
+      input.deliveryTerms && 'Delivery: ' + input.deliveryTerms,
+      commercialValue(input.currentCustomerMessage, 'PO / special notes') &&
+        'PO / special notes: ' + commercialValue(input.currentCustomerMessage, 'PO / special notes'),
+    ).join(' | ') : strings(strings(storedTerms && 'Payment terms: ' + storedTerms,
       commercialValue(input.currentCustomerMessage,'Lead time') && 'Lead time: ' + input.leadTime,
       input.deliveryTerms, STARK_PACKMATE_POLICY[2].points[0]).join(' | '), input.freightNote).join('\n'),
     footer: typeof settings.footer === 'string' ? settings.footer : '',
@@ -796,6 +807,9 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
   const { data: quote, error } = frozenRender ? {data:frozenRender.source.quote,error:null} : await db.from('quotes').select('id, organization_id, quote_number, status, lead_id, created_by, current_version_id, sent_version_id, accepted_version_id, currency, display_currency, updated_at, created_at, valid_until, pricing_basis, destination_port, market_id, country_id, freight_profile_id, approval_required, approved_at, notes_customer, industry_metadata').eq('organization_id', resolvedOrganizationId).eq('id', quoteId).maybeSingle();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   if (!quote?.id) return NextResponse.json({ error: 'Quote not found.' }, { status: 404 });
+  const proofEstimate = resolvedOrganizationId === STARK_PACKMATE_ID && quote.industry_metadata?.estimate_kind === STARK_PROOF_ESTIMATE;
+  if (proofEstimate && (token || frozenRender)) return NextResponse.json({error:'Proofing estimates are private drafts.'},{status:403});
+
 
   if (!token && !frozenRender && issuanceId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(issuanceId)) {
     const admin = createAdminSupabaseClient();
@@ -919,6 +933,14 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
   if (frozenRender && !hsnRegistryAvailable) return NextResponse.json({error:'Unable to verify packaging HSN. Please try again.',code:'HSN_REGISTRY_UNAVAILABLE'},{status:503});
 
   const rows: PdfRow[] = lines.map((line, lineIndex) => {
+    if (proofEstimate && isStarkProofServiceLine(line)) {
+      const snapshot = line.input_snapshot_json;
+      const qty = num(line.quantity);
+      const price = num(line.unit_price);
+      return { sku: '', product: text(snapshot.product_name, 'Proofing service'), itemCode: '', hsn: '',
+        referenceDetails: [text(snapshot.service_details,'')].filter(Boolean), qty,
+        basis: text(snapshot.service_unit), casePrice: price, total: qty * price };
+    }
     if (line.line_type === 'packaging') {
       const qty = num(line.quantity, 1);
       const view=resolveFrameQuotePresentation(line);
@@ -1103,7 +1125,7 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
     bytes = buildPdf(legacyData);
   }
 
-  if(!token && !frozenRender){
+  if(!token && !frozenRender && !proofEstimate){
     await db.from('documents').upsert({
       organization_id: resolvedOrganizationId,
       related_entity: 'quote',

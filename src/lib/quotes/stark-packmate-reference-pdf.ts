@@ -36,6 +36,7 @@ export type StarkReferencePdfData = {
   commercialNote?: string;
   footer?: string;
   internalDraft?: boolean;
+  proofEstimate?: boolean;
   logoImage?: PdfImage | null;
   creatorImage?: PdfImage | null;
   creatorAvatarIsIllustration?: boolean;
@@ -270,7 +271,7 @@ function reviewHref(raw?: string) {
   } catch { return null; }
 }
 
-function encodeDocument(pages: Canvas[], images: Partial<Record<ImageName, PdfImage>>, quoteNo: string) {
+function encodeDocument(pages: Canvas[], images: Partial<Record<ImageName, PdfImage>>, quoteNo: string, documentTitle = 'Quotation') {
   const objects: Buffer[] = [];
   function add(body: string | Buffer) { objects.push(typeof body === 'string' ? Buffer.from(body, 'ascii') : body); return objects.length; }
   function stream(data: string | Buffer, entries = '') {
@@ -284,7 +285,7 @@ function encodeDocument(pages: Canvas[], images: Partial<Record<ImageName, PdfIm
 
   const tree = add('');
   const catalog = add(`<< /Type /Catalog /Pages ${tree} 0 R >>`);
-  const info = add(`<< /Title <${actualText('Quotation ' + quoteNo)}> >>`);
+  const info = add(`<< /Title <${actualText(documentTitle + ' ' + quoteNo)}> >>`);
   const regular = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
   const bold = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   // A small vector glyph keeps INR printed as ₹ without a platform font
@@ -332,14 +333,14 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   const logoAsset = data.logoImage ?? bundledStarkQuoteLogo();
   if (logoAsset) images.Logo = logoAsset;
   if (data.creatorImage && !data.creatorAvatarIsIllustration) images.Creator = data.creatorImage;
-  const approvalUrl = reviewHref(data.reviewUrl);
+  const approvalUrl = data.proofEstimate ? null : reviewHref(data.reviewUrl);
   if (approvalUrl && data.onlineQuoteQrImage) images.OnlineQuoteQR = data.onlineQuoteQrImage;
 
   function addPage(quote = true) {
     page = new Canvas();
     pages.push(page);
     page.rect(24, 16, W - 48, H - 31, undefined, RULE);
-    if (quote && data.internalDraft) {
+    if (quote && (data.internalDraft || data.proofEstimate)) {
       page.rect(0, 0, W, 12, RED);
       print(page, W/2, 9, 'INTERNAL DRAFT - NOT FOR CUSTOMER SHARING', S(7, true, WHITE), 'center');
     } else {
@@ -347,8 +348,9 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     }
   }
 
+  const documentTitle = data.proofEstimate ? 'Proofing & Mock-up Estimate' : 'Quotation';
   function title(y: number) {
-    print(page, L, y + 20.4, 'Quotation', S(25, true, NAVY));
+    print(page, L, y + 20.4, documentTitle, S(data.proofEstimate ? 22 : 25, true, NAVY));
     page.rect(L, y + 27, 69, 1.1, BRAND_GOLD_RULE);
     print(page, L, y + 40, BRAND_MOTTO, S(9, false, BRAND_GOLD));
   }
@@ -378,8 +380,8 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   function continuation(kind: 'items' | 'details' | 'summary' | 'options') {
     addPage();
     logo(16, 165, 42);
-    const top = meta(29, 'Quotation ID:', data.quoteNo);
-    meta(top, 'Quotation Date:', data.quoteDate);
+    const top = meta(29, data.proofEstimate ? 'Estimate ID:' : 'Quotation ID:', data.quoteNo);
+    meta(top, data.proofEstimate ? 'Estimate Date:' : 'Quotation Date:', data.quoteDate);
     title(continuationTitleTop);
     y = continuationBodyTop;
     if (kind === 'items') jobHeading('Job Details (continued):');
@@ -400,8 +402,8 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
 
   addPage();
   logo(14, 220, 76);
-  let metaTop = meta(29, 'Quotation Date:', data.quoteDate);
-  metaTop = meta(metaTop, 'Quotation ID:', data.quoteNo);
+  let metaTop = meta(29, data.proofEstimate ? 'Estimate Date:' : 'Quotation Date:', data.quoteDate);
+  metaTop = meta(metaTop, data.proofEstimate ? 'Estimate ID:' : 'Quotation ID:', data.quoteNo);
   metaTop = meta(metaTop, 'Created Date & Time:', data.createdAt);
   if (data.validUntil) metaTop = meta(metaTop, 'Valid Until:', data.validUntil);
 
@@ -657,8 +659,8 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
 
   // The approved policy teaser and computer-generated notice belong in the
   // footer, not on a nearly empty extra page.
-  print(page, L, 795, POLICY_FOOTER, S(7.4, true, NAVY));
-  print(page, R, 795, 'This is a computer-generated quotation.', S(7.4, true, BODY_TEXT), 'right');
+  print(page, L, 795, data.proofEstimate ? 'Stark Packmate | Proofing services estimate' : POLICY_FOOTER, S(7.4, true, NAVY));
+  print(page, R, 795, data.proofEstimate ? 'Internal estimate draft.' : 'This is a computer-generated quotation.', S(7.4, true, BODY_TEXT), 'right');
 
   // Policy is assembled from the approved module, without copying reference
   // business terms. Two continuous editorial columns and an approval-only
@@ -689,6 +691,13 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   }
   // If only the final quantity options spilled, use the balance of that
   // continuation for the start of the policy instead of leaving it blank.
+  if (data.proofEstimate) {
+    for (const [i, canvas] of pages.entries()) {
+      canvas.rule(L, 802, R, 802);
+      print(canvas, R, 817, `Page ${i + 1} of ${pages.length}`, S(7.45, false, MUTED), 'right');
+    }
+    return encodeDocument(pages, images, data.quoteNo, documentTitle);
+  }
   if (hasOptionContinuation && y + 250 < POLICY_BOTTOM) {
     const top = y + 15;
     page.rule(L, top, R, top);

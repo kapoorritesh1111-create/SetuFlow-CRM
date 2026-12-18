@@ -1,4 +1,7 @@
-import { quoteLineGst } from '@/lib/quotes/stark-label-gst';
+import { STARK_PROOF_ESTIMATE, STARK_PROOF_ESTIMATE_ROLES, isStarkProofEstimatePreview } from '@/lib/quotes/stark-proof-estimate';
+import { hasCanonicalWorkspaceRole } from '@/lib/workspace/roles';
+import StarkProofEstimateSummary from '@/features/packaging/components/stark-proof-estimate-summary';
+import { quoteLineGst, STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { summarizeStarkQuotePreview, useStarkReference } from '@/lib/quotes/stark-reference-data';
 import Link from 'next/link';
 import { Suspense } from 'react';
@@ -7,6 +10,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { hasSupabaseEnv } from '@/lib/env';
 import { getLeadProfileData } from '@/lib/queries/leads';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
+import { canShareStarkCustomerQuote } from '@/lib/workspace/permissions';
 import WorkflowToast from '@/features/leads/canonical/WorkflowToast';
 import CanonicalQuoteBuilderApprovalQueueV2 from '@/features/quotes/canonical/CanonicalQuoteBuilderApprovalQueueV2';
 import PricingV4SalesConfigurator from '@/features/packaging/components/pricing-v4-sales-configurator';
@@ -95,6 +99,14 @@ export default async function QuotePage({
   const feedback = quoteFeedback(searchParams);
   const sortedQuotes = [...data.quotes].sort((a: any, b: any) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')));
   const activeQuote = (quoteId ? sortedQuotes.find((quote: any) => quote.id === quoteId) : null) ?? sortedQuotes[0] ?? null;
+
+  if (workspace.organization.id === STARK_PACKMATE_ID &&
+      (activeQuote as { industry_metadata?: Record<string, unknown> } | null)?.industry_metadata?.estimate_kind === STARK_PROOF_ESTIMATE) {
+    const version = data.quoteVersions?.find(row => row.id === activeQuote.current_version_id);
+    return <StarkProofEstimateSummary quote={activeQuote} version={version} leadId={params.leadId}
+      canAdjust={isStarkProofEstimatePreview() && String(activeQuote.status).toLowerCase() === 'draft'
+        && hasCanonicalWorkspaceRole(workspace.currentRoles, STARK_PROOF_ESTIMATE_ROLES)}/>;
+  }
 
   // Pricing v5 is additive and has precedence only when its own flag is enabled,
   // a published/rated v5 model is available, and the quote is editable. If any
@@ -187,7 +199,7 @@ export default async function QuotePage({
   const activeQuoteLineCount = commercialQuoteLines.length;
   const activeRequestedQuantity = commercialQuoteLines.reduce((sum:number,line:any)=>sum+Math.max(0,Number(line.quantity??0)),0);
   const workflowStep = Math.min(4,Math.max(1,Number(readParam(searchParams?.step).trim() || '1') || 1));
-  const manualPricingFamilies = (packaging?.families ?? []).filter((family:any)=>family.is_quoteable===true && !family.pricing_engine_type && family.slug==='spout-pouches');
+  const manualPricingFamilies = (packaging?.families ?? []).filter((family:any)=>family.is_quoteable===true && !family.pricing_engine_type && (workspace.organization?.id===STARK_PACKMATE_ID || family.slug==='spout-pouches'));
   const manualPackagingLines = activeQuote ? (activeQuote.lineItems as any[]).filter((line:any)=>line.line_type==='packaging' && manualPricingFamilies.some((family:any)=>family.id===line.packaging_family_id) && line.input_snapshot_json?.source==='manual_packaging_price') : [];
   const showStarkDesignHandoff = String((workspace.organization as any)?.slug ?? '').toLowerCase() === 'starkpackmate';
 
@@ -281,6 +293,7 @@ export default async function QuotePage({
                 leadId={params.leadId}
                 currency={quoteCurrency}
                 families={manualPricingFamilies}
+                canAdjustPrice={canShareStarkCustomerQuote(workspace.organization?.id, workspace.currentRoles)}
                 lines={manualPackagingLines}
               />
             ) : null}

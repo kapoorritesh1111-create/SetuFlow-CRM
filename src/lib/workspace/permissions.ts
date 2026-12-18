@@ -1,3 +1,4 @@
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import type { WorkspaceRole } from '@/lib/workspace/roles';
 import { normalizeWorkspaceRoles } from '@/lib/workspace/roles';
 
@@ -55,4 +56,10 @@ export function getWorkspaceCapabilityLabel(capability: WorkspaceCapability) {
 export function getReadOnlyWorkspaceMessage(currentRoles: string[] | undefined, capability: WorkspaceCapability) {
   if (hasWorkspaceCapability(currentRoles, capability)) return null;
   return `Your current role can view this workspace but cannot ${getWorkspaceCapabilityLabel(capability)}.`;
+}
+
+/** Customer quotation packages are separate from generic finalization and order handoff. */
+export function canShareStarkCustomerQuote(organizationId: string | undefined, roles: string[] | undefined) {
+  return organizationId === STARK_PACKMATE_ID
+    && (hasWorkspaceCapability(roles, 'quote.send') || normalizeWorkspaceRoles(roles).includes('field_sales'));
 }

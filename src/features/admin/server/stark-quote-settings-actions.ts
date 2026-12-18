@@ -5,6 +5,7 @@ import { writeAuditLog } from '@/lib/auditLog';
 import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { requireAdminWorkspace } from '@/lib/workspace/auth';
+import { isVerifiedPlatformSupport } from '@/lib/workspace/platform-support';
 
 type BankKey = 'bank_name' | 'account_name' | 'account_number' | 'branch' | 'ifsc' |
   'swift_code' | 'iban' | 'sort_code' | 'currency';
@@ -27,13 +28,24 @@ type SettingsTable = {
   insert(row: Row & { organization_id: string; updated_by: string }): { select(columns: string): SelectResult };
 };
 
-function supportedContext(context: Awaited<ReturnType<typeof requireAdminWorkspace>>) {
+async function supportedContext(context: Awaited<ReturnType<typeof requireAdminWorkspace>>) {
   // The underlying membership query selects every column; generated types lack this newer flag.
   const member = context.membership as (NonNullable<typeof context.membership> & { is_internal_support?: boolean }) | null;
-  return !context.missingEnv && context.organization?.id === STARK_PACKMATE_ID &&
-    member?.organization_id === STARK_PACKMATE_ID && member.is_active &&
-    member.is_internal_support === false && member.user_id === context.user?.id &&
-    context.currentRoles.some((role) => role === 'owner' || role === 'admin');
+  if (context.missingEnv || !context.canAccessAdmin || !context.user ||
+      context.organization?.id !== STARK_PACKMATE_ID || member?.organization_id !== STARK_PACKMATE_ID ||
+      member.is_active !== true || member.user_id !== context.user.id) return false;
+
+  if (member.is_internal_support === false) {
+    return context.currentRoles.some((role) => role === 'owner' || role === 'admin');
+  }
+  if (member.is_internal_support !== true) return false;
+  // This is a verified platform account in Stark's active support membership,
+  // not a staff profile named Support or an admin in another organization.
+  try {
+    return (await isVerifiedPlatformSupport(context.user.id)) === true;
+  } catch {
+    return false;
+  }
 }
 
 function settingsTable(): SettingsTable | null {
@@ -45,7 +57,7 @@ function settingsTable(): SettingsTable | null {
 
 export async function getStarkQuoteSettings(): Promise<{ config: StarkQuoteSettings | null; revision: string } | null> {
   const context = await requireAdminWorkspace();
-  if (!supportedContext(context)) return null;
+  if (!(await supportedContext(context))) return null;
   const table = settingsTable();
   if (!table) return null;
   const { data, error } = await table.select('config,updated_at').eq('organization_id', STARK_PACKMATE_ID).maybeSingle();
@@ -102,7 +114,7 @@ function parseConfig(form: FormData): StarkQuoteSettings {
 
 export async function saveStarkQuoteSettings(_previous: Result, form: FormData): Promise<Result> {
   const context = await requireAdminWorkspace();
-  if (!supportedContext(context) || !context.user) return { status: 'error', message: 'Stark owner or admin access required.' };
+  if (!(await supportedContext(context)) || !context.user) return { status: 'error', message: 'Stark owner, admin, or verified support access required.' };
   const table = settingsTable();
   if (!table) return { status: 'error', message: 'Quotation settings are unavailable.' };
   let config: StarkQuoteSettings;

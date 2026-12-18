@@ -1,11 +1,19 @@
 import Link from 'next/link';
+import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
 import { PackagingOwnerDailyReview } from '@/features/packaging-intelligence/components/packaging-owner-actions';
-import { loadPackagingReport } from '@/lib/reporting/packaging-kpi-source';
+import { StarkSalesRatings } from '@/features/packaging-intelligence/components/stark-sales-ratings';
+import { canViewStarkSalesRatings } from '@/lib/reporting/stark-sales-ratings';
+import type { PackagingKpiWindow } from '@/lib/reporting/packaging-kpis';
+import { loadPackagingReport, loadStarkOwnerSalesRatings } from '@/lib/reporting/packaging-kpi-source';
 import { requireAdminWorkspace } from '@/lib/workspace/auth';
 import { canOpenStarkOwnerBrief, ownerBriefPeriod } from '@/features/packaging-intelligence/owner-brief';
 
 export const dynamic = 'force-dynamic';
+
+async function SalesRatingsForPeriod({ period }: { period: PackagingKpiWindow }) {
+  return <StarkSalesRatings rows={await loadStarkOwnerSalesRatings(period)} />;
+}
 
 export default async function OwnerBriefPage({ searchParams }: {
   searchParams?: Record<string, string | string[] | undefined>;
@@ -24,6 +32,9 @@ export default async function OwnerBriefPage({ searchParams }: {
     </section>;
   }
 
+  const showSalesRatings = canViewStarkSalesRatings(workspace.organization?.id, workspace.currentRoles,
+    workspace.membership.is_active === true,
+    (workspace.membership as { is_internal_support?: boolean }).is_internal_support !== false);
   return <div className="mx-auto max-w-6xl space-y-4 pb-6">
     <header className="rounded-panel bg-brand-900 px-5 py-5 text-white md:px-7">
       <p className="text-sm font-semibold text-teal-200">STARK PACKMATE · OWNER BRIEF</p>
@@ -33,6 +44,9 @@ export default async function OwnerBriefPage({ searchParams }: {
     <PackagingOwnerDailyReview report={report}
       periodLabel={report.request.current.label + (report.request.current.isPartial ? ' (partial)' : '')}
       reportParams={new URLSearchParams(query)} compact focused />
+    {showSalesRatings ? <Suspense fallback={<p role="status" className="text-small">Loading sales quote approvals…</p>}>
+      <SalesRatingsForPeriod period={report.request.current} />
+    </Suspense> : null}
     <nav aria-label="Detailed business views" className="flex flex-wrap gap-x-6">
       <Link href="/dashboard" className="inline-flex min-h-11 items-center underline">Back to dashboard</Link>
       <Link href={'/dashboard/analytics?' + new URLSearchParams(query)} className="inline-flex min-h-11 items-center underline">Open analytics</Link>

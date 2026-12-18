@@ -44,7 +44,7 @@ export function StarkQuoteSettingsForm({ config, revision }: { config: StarkQuot
     <fieldset className="grid gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-2">
       <legend className={legendClass}>Customer payment instructions</legend>
       <p className="text-sm text-slate-600 sm:col-span-2">
-        Only Stark Packmate owners and admins can edit these instructions. Once saved, they can appear as text on quotation PDFs that use this currency. Already issued PDFs keep their original details.
+        Only Stark Packmate owners, admins, and verified support working in Stark Packmate can edit these instructions. Once saved, they can appear as text on quotation PDFs that use this currency. Already issued PDFs keep their original details.
       </p>
       <p className="text-sm text-slate-600 sm:col-span-2">
         The quotation QR opens the quote for review and approval. This form does not create a payment QR.

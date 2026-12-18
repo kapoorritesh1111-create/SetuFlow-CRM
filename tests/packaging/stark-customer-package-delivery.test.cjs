@@ -14,18 +14,24 @@ const issued = {
   token: issuedToken, reviewUrl: `https://quote-preview.example/public/quote-review/${issuedToken}`,
   bytes: Uint8Array.from(pdfBytes), issuanceId: '31ea71ba-57a0-466e-9fd5-de5f42513baa', quoteVersionId: 'version-fixture',
 };
-const scopedAdmin = { admin: 'mock' };
+const scopedAdmin = { admin: 'mock', from(table) {
+  assert.equal(table, 'platform_support_users');
+  return { select() { return this; }, eq() { return this; }, async maybeSingle() {
+    return { data: platformSupport ? { user_id: 'actor-fixture' } : null, error: null };
+  } };
+} };
 const persisted = { quote: {
   id: quoteId, quote_number: 'STARK/FIXTURE', status: 'draft', current_version_id: 'version-fixture',
   approval_required: false, industry_metadata: {},
 }, lead: { id: leadId, company_name: 'TEST | Quote fixture', contact_name: '<QA>', email: 'tester@example.com' } };
 const state = {
-  workspace: { organization: { id: stark }, user: { id: 'actor-fixture' }, currentRoles: ['sales'] },
+  workspace: { organization: { id: stark }, user: { id: 'actor-fixture' }, currentRoles: ['sales'], membership: { organization_id: stark, user_id: 'actor-fixture', is_active: true } },
   events: [], reviewState: 'open',
 };
 const quoteInput = { quoteId, leadId };
 const missing = new Error('notFound fixture');
 let actions, publicPdf, buyerPage, realFetch, savedReact;
+let leadVisible = true, platformSupport = false;
 const envKeys = ['VERCEL_ENV', 'RESEND_API_KEY', 'RESEND_FROM_EMAIL', 'STARK_QUOTE_PREVIEW_EMAIL_ALLOWLIST'];
 const oldEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 
@@ -41,7 +47,7 @@ function mockFrom(table) {
     maybeSingle: async () => {
       assert.equal(filters.organization_id, stark, 'look up the quote and lead inside Stark tenant');
       if (table === 'quotes') assert.equal(filters.lead_id, leadId, 'look up the quote against its lead');
-      return { data: source[table], error: null };
+      return { data: table === 'leads' && !leadVisible ? null : source[table], error: null };
     },
     then: (resolve) => resolve({ data: source[table], error: null }),
     insert: async (row) => { assert.equal(table, 'communications'); state.events.push(['communication', row]); return { error: null }; },
@@ -184,6 +190,30 @@ test('Stark commercial send does not accept legacy packages or non-sales roles',
     assert.equal(state.events.length, 0);
   } finally {
     delete persisted.quote.industry_metadata.customer_review_token;
+    state.workspace.currentRoles = ['sales'];
+  }
+});
+
+test('Stark Field Sales can send and share only for a lead their session can see', async () => {
+  state.events = [];
+  state.workspace.currentRoles = ['field_sales'];
+  try {
+    assert.equal((await actions.preparePackagingQuoteCustomerShare(quoteInput)).ok, true);
+    assert.equal((await actions.sendPackagingQuoteCustomerPackage(quoteInput)).ok, true);
+    assert.ok(state.events.some(([kind]) => kind === 'provider'));
+    state.events = [];
+    leadVisible = false;
+    assert.equal((await actions.preparePackagingQuoteCustomerShare(quoteInput)).ok, false);
+    assert.equal((await actions.sendPackagingQuoteCustomerPackage(quoteInput)).ok, false);
+    assert.deepEqual(state.events, []);
+    leadVisible = true;
+    platformSupport = true;
+    assert.match((await actions.preparePackagingQuoteCustomerShare(quoteInput)).error, /Platform Support cannot share/);
+    assert.match((await actions.sendPackagingQuoteCustomerPackage(quoteInput)).error, /Platform Support cannot share/);
+    assert.deepEqual(state.events, []);
+  } finally {
+    leadVisible = true;
+    platformSupport = false;
     state.workspace.currentRoles = ['sales'];
   }
 });

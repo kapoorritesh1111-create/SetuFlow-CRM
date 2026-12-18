@@ -23,13 +23,24 @@ function load(path, modules) {
 const fakeUserId = 'TEST-USER';
 const block = ({ children }) => React.createElement('div', null, children);
 const blank = () => null;
-function entry({ orgId = STARK_PACKMATE_ID, role = 'owner', support = false, active = true, memberUser = fakeUserId } = {}) {
+function entry({
+  orgId = STARK_PACKMATE_ID, memberOrgId = orgId, role = 'owner', support = false,
+  active = true, memberUser = fakeUserId, verified = false, adminAccess = role === 'owner' || role === 'admin',
+} = {}) {
   const context = {
     user: { id: fakeUserId }, organization: { id: orgId, name: 'TEST tenant' }, currentRoles: [role],
-    membership: { user_id: memberUser, organization_id: orgId, is_active: active, is_internal_support: support },
+    canAccessAdmin: adminAccess,
+    membership: { user_id: memberUser, organization_id: memberOrgId, is_active: active, is_internal_support: support },
   };
+  let supportVerified = verified;
+  const verificationChecks = [];
   const modules = { '@/lib/workspace/auth': { requireAdminWorkspace: async () => context },
-    '@/lib/quotes/stark-label-gst': { STARK_PACKMATE_ID } };
+    '@/lib/quotes/stark-label-gst': { STARK_PACKMATE_ID },
+    '@/lib/workspace/platform-support': { isVerifiedPlatformSupport: async userId => {
+      verificationChecks.push(userId);
+      if (supportVerified instanceof Error) throw supportVerified;
+      return supportVerified;
+    } } };
   let record;
   const writes = [];
   const audit = [];
@@ -89,7 +100,7 @@ function entry({ orgId = STARK_PACKMATE_ID, role = 'owner', support = false, act
     '@/features/admin/server/stark-quote-settings-actions': actions,
     '@/features/admin/view-model': { buildAdminUsersViewModel: () => ({ summary: { totalUsers: 0 } }) },
   });
-  return { actions, page: async () => renderToStaticMarkup(await page({})), writes, reads, audit };
+  return { actions, page: async () => renderToStaticMarkup(await page({})), writes, reads, audit, verificationChecks, setVerification: value => { supportVerified = value; } };
 }
 
 const quoteSettings = (confirmed = true) => {
@@ -130,7 +141,12 @@ test('organization entry shows a matching shortcut and explains bank text disclo
 });
 
 test('private settings and write stay inaccessible to support, sales, inactive, mismatched and other tenant sessions', async () => {
-  for (const scenario of [{support:true}, {role:'sales'}, {orgId:'other-tenant'}, {active:false}, {memberUser:'other-user'}]) {
+  for (const scenario of [
+    {support:true}, {support:true, verified:new Error('Registry unavailable')}, {role:'sales', verified:true},
+    {support:true, verified:true, adminAccess:false}, {orgId:'other-tenant', support:true, verified:true},
+    {memberOrgId:'other-tenant', support:true, verified:true}, {active:false, support:true, verified:true},
+    {memberUser:'other-user', support:true, verified:true},
+  ]) {
     const h = entry(scenario);
     assert.doesNotMatch(await h.page(), /name="account_number"|href="#stark-quote-settings"/);
     assert.equal(await h.actions.getStarkQuoteSettings(), null);
@@ -139,4 +155,27 @@ test('private settings and write stay inaccessible to support, sales, inactive, 
     assert.equal(h.writes.length, 0);
   }
   assert.equal((await entry({role:'admin'}).actions.saveStarkQuoteSettings({}, quoteSettings())).status, 'saved');
+});
+
+test('verified Stark support with admin access can edit dispatch and bank settings; save rechecks access and audits the actual actor', async () => {
+  const h = entry({ role:'admin', support:true, verified:true });
+  const html = await h.page();
+  assert.match(html, /name="dispatch_lines"/);
+  assert.match(html, /name="account_number"/);
+  assert.match(html, /verified support working in Stark Packmate/);
+  const data = quoteSettings();
+  data.set('dispatch_lines', 'TEST Dispatch Address');
+  assert.equal((await h.actions.saveStarkQuoteSettings({}, quoteSettings(false))).status, 'error');
+  assert.equal((await h.actions.saveStarkQuoteSettings({}, data)).status, 'saved');
+  assert.deepEqual(h.writes[0].config.dispatch_lines, ['TEST Dispatch Address']);
+  assert.equal(h.writes[0].updated_by, fakeUserId);
+  assert.equal(h.audit[0].actorUserId, fakeUserId);
+  assert.deepEqual(h.audit[0].payload, {source:'stark_quote_document_settings'});
+  assert.ok(h.verificationChecks.length >= 3);
+  assert.ok(h.verificationChecks.every(id => id === fakeUserId));
+  h.setVerification(false);
+  data.set('revision', h.writes[0].updated_at);
+  assert.equal((await h.actions.saveStarkQuoteSettings({}, data)).status, 'error');
+  assert.doesNotMatch(await h.page(), /name="account_number"|href="#stark-quote-settings"/);
+  assert.equal(h.writes.length, 1);
 });

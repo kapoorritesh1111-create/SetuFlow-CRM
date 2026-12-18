@@ -4,10 +4,13 @@ import { revalidatePath } from 'next/cache';
 import { requireWorkspace } from '@/lib/workspace/auth';
 import { createClient } from '@/lib/supabase/server';
 import { createServiceRoleClient } from '@/lib/supabase/service-role';
+import { canShareStarkCustomerQuote } from '@/lib/workspace/permissions';
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
+import { starkQuoteDiscountThreshold } from '@/lib/quotes/stark-discount-policy';
 
 const LOCKED=new Set(['accepted','rejected','expired','cancelled','declined','sent','approval_pending','superseded']);
 const APPROVAL_THRESHOLD_PERCENT=15;
-const STARK_ORG='b97913cb-3b95-4247-8ced-ffdc0d392d2a';
+
 
 async function context(quoteId:string,leadId:string){
   const workspace=await requireWorkspace();
@@ -69,27 +72,43 @@ export async function adjustPackagingPricingV5QuoteLine(params:{
     const service:any=createServiceRoleClient();
     if(!service) return {ok:false,error:'Pricing persistence service is unavailable.'};
     let approvalThreshold=APPROVAL_THRESHOLD_PERCENT;
-    if(workspace.organization!.id===STARK_ORG){
-      const {data:policy,error:policyError}=await service.from('stark_pricing_discount_policy')
-        .select('approval_threshold_percent').eq('organization_id',STARK_ORG).maybeSingle();
-      if(policyError)throw new Error('Discount policy could not be loaded: '+policyError.message);
-      if(policy?.approval_threshold_percent!=null)approvalThreshold=Number(policy.approval_threshold_percent);
-      const {data:line,error:lineError}=await service.from('quote_line_items')
-        .select('input_snapshot_json').eq('quote_id',quote.id).eq('id',params.lineId)
-        .eq('line_type','packaging').eq('calculation_version',5).maybeSingle();
-      if(lineError||!line) throw new Error('This pricing line could not be verified for the discount policy.');
-      if(line.input_snapshot_json?.calculation_engine_key==='sup_formula_v5'){
-        approvalThreshold=Math.min(approvalThreshold,5);
+    let rpc='app_adjust_packaging_v5_quote_line_tx';
+    const reason=String(params.reason??'').trim();
+    if(workspace.organization!.id===STARK_PACKMATE_ID){
+      if(!canShareStarkCustomerQuote(workspace.organization!.id,workspace.currentRoles)
+        ||workspace.membership!.organization_id!==workspace.organization!.id
+        ||workspace.membership!.user_id!==workspace.user!.id
+        ||workspace.membership!.is_active!==true) {
+        return {ok:false,error:'Your role cannot adjust Stark Packmate commercial quotes.'};
       }
+      if(type!=='none'&&!reason) return {ok:false,error:'Enter a reason for this price adjustment.'};
+      const caller=await createClient();
+      const {data:lead,error:leadError}=await caller.from('leads').select('id')
+        .eq('organization_id',STARK_PACKMATE_ID).eq('id',params.leadId).maybeSingle();
+      if(leadError||!lead) return {ok:false,error:'Quote lead is not available.'};
+      const {data:policy,error:policyError}=await service.from('stark_pricing_discount_policy')
+        .select('approval_threshold_percent').eq('organization_id',STARK_PACKMATE_ID).maybeSingle();
+      if(policyError)throw new Error('Discount policy could not be loaded: '+policyError.message);
+      approvalThreshold=starkQuoteDiscountThreshold(policy?.approval_threshold_percent);
+      const {data:line,error:lineError}=await service.from('quote_line_items')
+        .select('calculation_version,input_snapshot_json').eq('quote_id',quote.id).eq('id',params.lineId)
+        .eq('line_type','packaging').maybeSingle();
+      if(lineError||!line) throw new Error('This pricing line could not be verified for the discount policy.');
+      if(line.calculation_version!==5) {
+        if(line.input_snapshot_json?.source!=='manual_packaging_price') {
+          throw new Error('Reprice this item using an approved packaging service family before adjusting the price.');
+        }
+      }
+      rpc='app_stark_adjust_packaging_quote_line_tx';
     }
-    const {data,error}=await service.rpc('app_adjust_packaging_v5_quote_line_tx',{
+    const {data,error}=await service.rpc(rpc,{
       p_organization_id:workspace.organization!.id,
       p_quote_id:quote.id,
       p_lead_id:params.leadId,
       p_line_id:params.lineId,
       p_discount_type:type,
       p_discount_value:value,
-      p_reason:String(params.reason??'').trim()||null,
+      p_reason:reason||null,
       p_actor_user_id:workspace.user!.id,
       p_approval_threshold_percent:approvalThreshold,
     });

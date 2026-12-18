@@ -5,12 +5,14 @@ import { createHash } from 'node:crypto';
 import { recordedInboundOperatorReply, type InboundActionMessage } from '@/features/integrations/interakt/actionable-queue';
 import { readInboundActionCounts } from '@/features/integrations/interakt/inbound-workspace';
 import { createClient } from '@/lib/supabase/server';
+import { createServiceRoleClient } from '@/lib/supabase/service-role';
 import { getOrganizationVerticals } from '@/lib/verticals/capability';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { createPackagingIdentityLookup, normalizePackagingChannel, selectFirstPackagingWins, type PackagingMemberIdentity, type PackagingProfileIdentity, type PackagingWinTransition as AttributedWin } from './packaging-attribution';
 import { summarizePackagingPipeline, type PackagingPipelineLead, type PackagingPipelineStage, type PackagingPipelineTransition } from './packaging-pipeline';
 import { summarizePackagingFollowups, type PackagingFollowup } from './packaging-followups';
 import { readStoredPackagingExtendedAmount, summarizePackagingQuotes, type PackagingQuoteRow, type PackagingQuoteVersion, type PackagingQuoteCommunication, type PackagingQuoteContract, type PackagingQuoteFamily, type PackagingQuoteLifecycleEvent } from './packaging-quotes';
+import { canViewStarkSalesRatings, summarizeStarkSalesRatings } from './stark-sales-ratings';
 import { summarizePackagingScorecard, type PackagingScorecardObservation } from './packaging-scorecard';
 import { summarizePackagingMeetings, type PackagingMeetingLink, type PackagingMeetingRow } from './packaging-meetings';
 import { assignedPackagingRestriction, resolvePackagingVisibility, type PackagingAssignedScope, type AssignedPackagingRestriction } from './packaging-record-scope';
@@ -32,7 +34,7 @@ type Source = 'leads' | 'quotes' | 'lead_intake_inquiries' | 'lead_intake_stagin
 type WindowFilter = { column: string; period: PackagingKpiWindow };
 type WorkspaceAccess = Awaited<ReturnType<typeof getWorkspaceAccess>>;
 type FirstWinReadBudget = { remaining: number; signal: AbortSignal };
-type Scope = { organizationId: string; organizationName: string; allowExports: boolean; canViewTrade: boolean; canViewProduction: boolean; visibility: PackagingAssignedScope; db: Awaited<ReturnType<typeof createClient>>; readBudget?: FirstWinReadBudget };
+type Scope = { organizationId: string; organizationName: string; canViewSalesRatings: boolean; allowExports: boolean; canViewTrade: boolean; canViewProduction: boolean; visibility: PackagingAssignedScope; db: Awaited<ReturnType<typeof createClient>>; readBudget?: FirstWinReadBudget };
 
 function boundedRead<Q extends { abortSignal(signal: AbortSignal): Q }>(query: Q, budget?: FirstWinReadBudget): Q {
   if (!budget) return query;
@@ -78,7 +80,9 @@ async function authorizedScope(options: { workspace: WorkspaceAccess; budget: Fi
     authScope.leadIds = leads.value.map(row => row.id);
     authScope.intakeIds = intake.value.map(row => row.id);
   }
-  return { db, organizationId, organizationName: organization.name, visibility: authScope, readBudget: options?.budget,
+  return { db, organizationId, organizationName: organization.name, visibility: authScope,
+    canViewSalesRatings: canViewStarkSalesRatings(organizationId, workspace.currentRoles,
+      workspace.membership?.is_active === true, (workspace.membership as { is_internal_support?: boolean } | null)?.is_internal_support !== false), readBudget: options?.budget,
     canViewTrade: visibility.tier === 'corporate' && Boolean(grant.data?.some(row => row.module_key === 'trade_show' && row.enabled === true)),
     canViewProduction: visibility.tier === 'corporate' && Boolean(grant.data?.some(row => row.module_key === 'orders_compliance' && row.enabled === true)),
     allowExports: visibility.tier === 'corporate' && !exports.error && exports.data?.allow_exports === true };
@@ -557,6 +561,106 @@ async function loadPackagingCommercialReport(scope: Scope, period: PackagingKpiW
   return filters.productFamily
     ? { ...rollup, products: { ...rollup.products, rows: rollup.products.rows.filter(row => row.familyId === filters.productFamily) } }
     : rollup;
+}
+
+/**
+ * Read signed buyer outcomes bounded to the owner brief period. Existing workspace and
+ * RLS authorization remains in force for records. An existing narrow service RPC
+ * corroborates an immutable signed decision, without reading review tokens or PDFs.
+ */
+export async function loadStarkOwnerSalesRatings(period: PackagingKpiWindow) {
+  const scope = await authorizedScope();
+  if (!scope?.canViewSalesRatings || scope.visibility.tier !== 'corporate') return null;
+  return available(async () => {
+    const [members, contracts] = await Promise.all([
+      readRows<MemberRow & { user_roles: { roles: { name: string } | null }[] }>(scope, 'organization_members',
+        'id,organization_id,user_id,display_name,is_active,is_internal_support,user_roles!user_roles_organization_member_id_fkey(roles(name))',
+        { eq: { column: 'is_active', value: true } }),
+      readRows<PackagingQuoteContract>(scope, 'contracts', 'id,organization_id,quote_id,accepted_quote_version_id,accepted_at',
+        { window: { column: 'accepted_at', period } }),
+    ]);
+
+    const eligibleMembers = members.filter(row => row.is_internal_support === false);
+    const identity = createPackagingIdentityLookup(scope.organizationId, eligibleMembers);
+    type Parent = Id & { organization_id: string; lead_id: string | null; quote_number: string | null;
+      created_by: string | null; accepted_version_id: string | null };
+    const parents = (await Promise.all(chunks([...new Set(contracts.map(row => row.quote_id))]).map(ids =>
+      readRows<Parent>(scope, 'quotes', 'id,organization_id,lead_id,quote_number,created_by,accepted_version_id',
+        { in: { column: 'id', ids } }),
+    ))).flat();
+    const parentByQuote = new Map(parents.map(parent => [parent.id, parent]));
+    const contractsByQuote = new Map<string, PackagingQuoteContract>();
+    for (const contract of contracts) {
+      const parent = parentByQuote.get(contract.quote_id);
+      if (!contract.accepted_at || !parent?.accepted_version_id || parent.accepted_version_id !== contract.accepted_quote_version_id) continue;
+      const current = contractsByQuote.get(contract.quote_id);
+      if (!current?.accepted_at || Date.parse(contract.accepted_at) < Date.parse(current.accepted_at)) {
+        contractsByQuote.set(contract.quote_id, contract);
+      }
+    }
+    const candidates = [...contractsByQuote.values()];
+    // Fail closed rather than reporting partial totals if the owner-period check exceeds its budget.
+    if (candidates.length > 500) throw new Error('Sales-rating evidence exceeded the owner-period query budget.');
+    const service = candidates.length ? createServiceRoleClient() : null;
+    if (candidates.length && !service) throw new Error('Signed quotation evidence is unavailable.');
+    const confirmed: { quoteId: string; versionId: string; occurredAt: string }[] = [];
+    for (const batch of chunks(candidates, 8)) {
+      const checks = await Promise.all(batch.map(async contract => {
+        // Normal RLS authorized the quote above. For a bound, accepted version,
+        // this existing RPC returns an ID only when the archived buyer decision is approved.
+        const { data, error } = await (service as any).rpc('app_s52_stark_quote_latest_issued_id', {
+          p_organization_id: scope.organizationId, p_quote_id: contract.quote_id,
+          p_quote_version_id: contract.accepted_quote_version_id,
+        });
+        if (error || !Array.isArray(data) || data.length > 1) throw new Error('Buyer approval could not be verified.');
+        if (!data.length) return null;
+        if (typeof data[0]?.issuance_id !== 'string' || !data[0].issuance_id) throw new Error('Buyer approval receipt was missing.');
+        return { quoteId: contract.quote_id, versionId: contract.accepted_quote_version_id!, occurredAt: contract.accepted_at! };
+      }));
+      confirmed.push(...checks.filter(check => check !== null));
+    }
+    const acceptedIds = confirmed.map(item => item.versionId);
+    const leadIds = [...new Set(parents.flatMap(row => row.lead_id ? [row.lead_id] : []))];
+    const [leads, versions, versionLines] = await Promise.all([
+      Promise.all(chunks(leadIds).map(ids =>
+        readRows<Id & { company_name: string | null }>(scope, 'leads', 'id,company_name', { in: { column: 'id', ids } }),
+      )).then(rows => rows.flat()),
+      readQuoteChildren<Id & { quote_id: string; status: string; total_line_count: number | null; created_at: string }>(
+        scope, 'quote_versions', 'id', acceptedIds, 'id,quote_id,status,total_line_count,created_at',
+      ),
+      readQuoteChildren<Id & { quote_version_id: string; line_type: string | null; basis_applied: string | null;
+        source: string | null; final: string | null; base: string | null; original: string | null;
+        currency: string | null; display_currency: string | null }>(
+        scope, 'quote_version_line_items', 'quote_version_id', acceptedIds,
+        'id,quote_version_id,line_type,basis_applied,display_currency,final:final_unit_price::text,source:calculation_meta->>source,base:catalog_price_snapshot->>base_price,original:catalog_price_snapshot->>unit_price,currency:catalog_price_snapshot->>currency',
+      ),
+    ]);
+    const companyByLead = new Map(leads.map(row => [row.id, row.company_name]));
+    return summarizeStarkSalesRatings({
+      period,
+      members: eligibleMembers.map(row => ({
+        userId: row.user_id, label: identity(row.user_id).label,
+        roles: (row.user_roles ?? []).flatMap(link => link.roles?.name ? [link.roles.name] : []),
+      })),
+      quotes: parents.map(row => ({
+        id: row.id, organizationId: row.organization_id, creatorId: row.created_by, acceptedVersionId: row.accepted_version_id,
+        quoteNumber: row.quote_number, companyName: (row.lead_id && companyByLead.get(row.lead_id)) || '',
+      })),
+      decisions: confirmed.map(row => ({
+        organizationId: scope.organizationId, quoteId: row.quoteId, occurredAt: row.occurredAt, versionId: row.versionId,
+        eventType: 'quote_outcome', outcome: 'accepted_handoff', actorType: 'customer',
+        source: 'public_stark_issued_quote_review', decision: 'approved',
+      })),
+      versions: versions.map(row => ({
+        id: row.id, quoteId: row.quote_id, status: row.status, createdAt: row.created_at, totalLines: row.total_line_count,
+      })),
+      lines: versionLines.map(row => ({
+        id: row.id, versionId: row.quote_version_id, kind: row.line_type, basis: row.basis_applied, source: row.source,
+        finalUnitPrice: row.final, adjustedBase: row.base, originalUnitPrice: row.original,
+        snapshotCurrency: row.currency, displayCurrency: row.display_currency,
+      })),
+    });
+  });
 }
 
 async function loadScopedPackagingMeetings(scope: Scope, period: PackagingKpiWindow, now: Date, timeZone: string) {

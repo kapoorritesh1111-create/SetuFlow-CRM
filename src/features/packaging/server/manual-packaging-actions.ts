@@ -37,12 +37,12 @@ export async function saveManualPackagingQuoteLine(params: ManualPackagingLineIn
     if (!Number.isFinite(unitPrice) || unitPrice <= 0) return { ok: false, error: 'Custom unit price must be greater than zero.' };
 
     const [{ data: quote }, { data: family }] = await Promise.all([
-      supabase.from('quotes').select('id,status,current_version_id').eq('organization_id', organizationId).eq('id', params.quoteId).maybeSingle(),
+      supabase.from('quotes').select('id,status,current_version_id').eq('organization_id', organizationId).eq('lead_id', params.leadId).eq('id', params.quoteId).maybeSingle(),
       supabase.from('packaging_service_families').select('id,name,slug,is_active,is_quoteable,pricing_engine_type,product_setup_mode').eq('organization_id', organizationId).eq('id', params.familyId).maybeSingle(),
     ]);
 
     if (!quote?.id) return { ok: false, error: 'Quote not found in this workspace.' };
-    if (['sent','accepted','rejected','expired','cancelled','declined'].includes(String(quote.status || '').toLowerCase())) return { ok: false, error: 'This quote is locked. Create a new quote to add a custom packaging line.' };
+    if (['sent','accepted','rejected','expired','cancelled','declined','approval_pending','superseded'].includes(String(quote.status || '').toLowerCase())) return { ok: false, error: 'This quote is locked. Create a new quote to add a custom packaging line.' };
     if (!family?.id || family.is_active !== true || family.is_quoteable !== true) return { ok: false, error: 'This packaging family is not currently quoteable.' };
     if (family.pricing_engine_type) return { ok: false, error: 'This family uses automated pricing and cannot use the manual-price entry.' };
     if (!quote.current_version_id) return { ok: false, error: 'Create or compile a draft quote version before adding this line.' };
@@ -105,7 +105,7 @@ export async function saveManualPackagingQuoteLine(params: ManualPackagingLineIn
       is_overridden: false,
       line_notes: specSummary,
       sort_order: 550,
-      calculation_meta: { source: 'manual_packaging_price', input_snapshot: snapshot, custom_price: true },
+      calculation_meta: { source: 'manual_packaging_price', source_quote_line_id: lineId, input_snapshot: snapshot, custom_price: true },
     });
 
     if (versionError) {

@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
-import { hasWorkspaceCapability } from '@/lib/workspace/permissions';
+import { canShareStarkCustomerQuote } from '@/lib/workspace/permissions';
 import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { issueStarkQuoteCustomerPackage } from '@/lib/quotes/stark-quote-package.server';
 import { recordStarkIssuedQuoteEmail } from '@/lib/quotes/stark-quote-issuance';
@@ -87,10 +87,19 @@ function quoteEmailFilename(quoteNumber: unknown) {
   return `Stark-Packmate-${safe || 'Quotation'}.pdf`;
 }
 
-function requireStarkQuoteSendAccess(workspace: Awaited<ReturnType<typeof context>>['workspace']) {
-  if (!hasWorkspaceCapability(workspace.currentRoles, 'quote.send')) {
+async function requireStarkQuoteSendAccess(workspace: Awaited<ReturnType<typeof context>>['workspace']) {
+  if (!canShareStarkCustomerQuote(workspace.organization?.id, workspace.currentRoles)
+    || workspace.membership?.organization_id !== workspace.organization?.id
+    || workspace.membership?.user_id !== workspace.user?.id
+    || workspace.membership?.is_active !== true) {
     throw new Error('Your role cannot share Stark Packmate commercial quotes.');
   }
+  const admin = createAdminSupabaseClient();
+  if (!admin) throw new Error('Quote membership could not be verified.');
+  const { data: support, error } = await (admin as any).from('platform_support_users').select('user_id')
+    .eq('user_id', workspace.user!.id).eq('is_active', true).maybeSingle();
+  if (error) throw new Error('Quote membership could not be verified.');
+  if (support) throw new Error('Platform Support cannot share Stark Packmate commercial quotes.');
 }
 
 function requireTestStarkPackage(quoteNumber: unknown, companyName: unknown) {
@@ -106,7 +115,6 @@ async function sendStarkQuoteEmail(
   lead: { id: string; company_name?: string | null; contact_name?: string | null },
   email: string,
 ): Promise<PackageEmailResult> {
-  requireStarkQuoteSendAccess(workspace);
   requireTestStarkPackage(quote.quote_number, lead.company_name);
   if (!emailPattern.test(email)) return { ok: false, error: 'The lead does not have a valid customer email address.' };
   if (isStarkCommercialPreview() && !starkTestRecipients().has(email)) {
@@ -176,16 +184,16 @@ export async function preparePackagingQuoteCustomerShare(input: { leadId: string
     if(Boolean(quote.approval_required)) return {ok:false,error:'Pricing approval is required before this quote can be shared.'};
 
     if (organizationId === STARK_PACKMATE_ID) {
-      requireStarkQuoteSendAccess(workspace);
+      await requireStarkQuoteSendAccess(workspace);
       if (quote.industry_metadata?.customer_review_token) {
         return { ok: false, error: 'This quote already has a legacy customer link. Create and price a revision to share the new PDF.' };
       }
-      if (isStarkCommercialPreview()) {
-        const { data: lead, error: leadError } = await supabase.from('leads').select('company_name')
-          .eq('organization_id', organizationId).eq('id', input.leadId).maybeSingle();
-        if (leadError || !lead) return { ok: false, error: 'Quote lead is not available.' };
-        requireTestStarkPackage(quote.quote_number, lead.company_name);
-      }
+      // Always verify lead visibility with the caller's session before issuing
+      // with the admin client. Field Sales lead assignment remains enforced by RLS.
+      const { data: lead, error: leadError } = await supabase.from('leads').select('company_name')
+        .eq('organization_id', organizationId).eq('id', input.leadId).maybeSingle();
+      if (leadError || !lead) return { ok: false, error: 'Quote lead is not available.' };
+      requireTestStarkPackage(quote.quote_number, lead.company_name);
       const issued = await issueStarkQuoteCustomerPackage({
         admin: createAdminSupabaseClient(), organizationId, quoteId: quote.id, leadId: input.leadId, actorId: userId,
       });
@@ -258,7 +266,7 @@ export async function sendPackagingQuoteCustomerPackage(input: { leadId: string;
   try {
     const quoteContext = await context();
     const { workspace, supabase, organizationId, userId } = quoteContext;
-    if (organizationId === STARK_PACKMATE_ID) requireStarkQuoteSendAccess(workspace);
+    if (organizationId === STARK_PACKMATE_ID) await requireStarkQuoteSendAccess(workspace);
     const { data: quote, error: quoteError } = await supabase
       .from('quotes')
       .select('id,quote_number,status,industry_metadata')
