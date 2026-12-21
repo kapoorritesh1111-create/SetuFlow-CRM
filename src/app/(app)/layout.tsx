@@ -1,6 +1,8 @@
 import { getMailOnlyHost, mailOnlyReturnTo } from '@/lib/mail/mail-only-host';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { isSetuChatDiscountApprovalsPreview } from '@/features/setu-chat/discount-approval-contract';
+import { isSetuChatPreview, STARK_CHAT_ORG } from '@/features/setu-chat/pilot';
 import { AuthenticatedShellRouter } from '@/components/layout/authenticated-shell-router';
 import { LeadCoverageRecoveryBoundary } from '@/components/shell/LeadCoverageRecoveryBoundary';
 import { ModuleAccessGuard } from '@/components/shell/ModuleAccessGuard';
@@ -152,6 +154,14 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
     </>
   );
 
+  const chatPilot = isSetuChatPreview() &&
+    workspace.organization.id === STARK_CHAT_ORG &&
+    workspace.membership.organization_id === STARK_CHAT_ORG &&
+    workspace.membership.user_id === workspace.user.id &&
+    workspace.membership.is_active === true;
+  const chatApprovalPilot = chatPilot &&
+    (workspace.membership as { is_internal_support?: boolean }).is_internal_support === false &&
+    isSetuChatDiscountApprovalsPreview();
   const shell = (
     <AuthenticatedShellRouter
       profile={workspace.profile}
@@ -163,6 +173,8 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
       organizationId={workspace.organization.id}
       userId={workspace.user.id}
       packagingEnabled={verticals.packagingEnabled}
+      chatPilot={chatPilot}
+      chatApprovalPilot={chatApprovalPilot}
     >
       {inner}
     </AuthenticatedShellRouter>

@@ -86,3 +86,39 @@
 }
 
 .mobileClose { min-width: 44px; min-height: 44px; border: 0; border-radius: 8px; background: rgba(255,255,255,.13); color: #fff; font: inherit; font-size: 20px; }
+
+
+/* Pilot only: Chat takes its own column instead of intercepting quote clicks.
+   The CRM page remains mounted. The right column scrolls independently. */
+.crmDockLayout { display: flex; align-items: flex-start; min-width: 0; }
+.crmDockLayout:has(.crmDock) { --setu-crm-dock-width: clamp(19rem, 28vw, 25rem); }
+.crmDockWorkspace { flex: 1 1 auto; min-width: 0; }
+.crmDock {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  flex: 0 0 var(--setu-crm-dock-width, clamp(19rem, 28vw, 25rem));
+  min-width: 0;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  border-inline-start: 1px solid var(--sf-border);
+  background: var(--sf-surface-1);
+}
+.threadHeading { min-width: 0; }
+.threadHeading > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.openInChat {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: inherit;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.openInChat:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }

@@ -8,6 +8,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createServiceRoleClient } from '@/lib/supabase/service-role';
 import { requireWorkspace } from '@/lib/workspace/auth';
 import { canShareStarkCustomerQuote } from '@/lib/workspace/permissions';
+import { requestDiscountCard } from '@/features/setu-chat/discount-approval.server';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const fingerprintPattern = /^[a-f0-9]{64}$/;
@@ -73,6 +74,17 @@ export async function submitStarkNamedDiscountReview(form: FormData) {
   if (!uuid.test(quoteId) || !uuid.test(leadId)) redirect('/quotes');
   const path = `/leads/${leadId}/quote`;
   const params = new URLSearchParams({quoteId,step:'5'});
+  if (command==='request-chat') {
+    const card = await requestDiscountCard(quoteId,leadId,fingerprint).catch(() => null);
+    if (card) {
+      revalidatePath(path);
+      revalidatePath('/quotes/stark-discount-approvals');
+      params.set('chatApproval',card.id);
+      redirect(`${path}?${params}`);
+    }
+    params.set('quoteActionError','Chat request not sent. Refresh and check your access and the saved prices and terms.');
+    redirect(`${path}?${params}`);
+  }
   const ctx = await reviewContext(quoteId,leadId);
   let changed = false;
   if (ctx && fingerprintPattern.test(fingerprint) && (command==='request'||command==='approve'||command==='reject')) {

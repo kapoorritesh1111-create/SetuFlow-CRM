@@ -4,20 +4,25 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import styles from "./crm-chat-fab.module.css";
 import { publishChatUnread, clearChatUnread } from "@/components/notifications/chat-unread-state";
 import { ChatThread } from "@/components/chat/chat-thread";
+import { DiscountApprovalThread } from "@/features/setu-chat/discount-approval-ui";
+import { OPEN_SETU_CHAT_APPROVAL } from "@/lib/chat/open-approval";
 import { OPEN_CHAT_CONVERSATION } from "@/lib/chat/open-conversation";
+import { CHAT_CONVERSATION_ID, setuChatInboxPath, STARK_CHAT_ORG } from "@/features/setu-chat/pilot";
 
 interface CrmChatFabProps {
   organizationId: string;
   currentUserId: string;
   currentUserName: string;
   standalone?: boolean;
+  chatPilot?: boolean;
+  chatApprovalPilot?: boolean;
   orgMembers?: { id: string; name: string; role: string }[];
 }
 
 type Conv = { id: string; channel_key?: string; conversation_type: string; entity_type?: string; title?: string; unread_count?: number; last_message_at?: string; last_message_preview?: string };
 type DmRecord = { id: string; name: string; initials: string; unread: number; lastMsg?: string; lastAt?: string };
 type Pref = { conversation_id: string; is_favorite: boolean; is_muted: boolean };
-type View = "chat" | "dm-picker" | "dm-chat";
+type View = "chat" | "dm-picker" | "dm-chat" | "approval";
 type Filter = "all" | "unread" | "channels" | "dms";
 
 const CHANNELS = ["general", "sales", "orders", "approvals"];
@@ -27,15 +32,20 @@ const ROLE_COLORS: Record<string, string> = { owner: "#0F6E56", admin: "#0C447C"
 function gi(name: string) { return name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase() || "??"; }
 function fmtDmTime(iso?: string) { if (!iso) return ""; const d = new Date(iso); const now = new Date(); if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); const days = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"]; return days[d.getDay()]; }
 
-export function CrmChatFab({ organizationId, currentUserId, currentUserName, orgMembers = [], standalone = false }: CrmChatFabProps) {
+export function CrmChatFab({ organizationId, currentUserId, currentUserName, orgMembers = [], standalone = false, chatPilot = false, chatApprovalPilot = false }: CrmChatFabProps) {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const pilot = chatPilot && organizationId === STARK_CHAT_ORG;
+  const approvalsEnabled = pilot && chatApprovalPilot;
+  const docked = pilot && !isMobile;
+  const singlePane = isMobile || docked;
   const [tucked, setTucked] = useState(false);
   const [unreadReady, setUnreadReady] = useState(false);
   const [activeChannel, setActiveChannel] = useState("general");
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [view, setView] = useState<View>("chat");
+  const [cardId, setCardId] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [dmTarget, setDmTarget] = useState<{ name: string; convId: string } | null>(null);
   const [dmSearch, setDmSearch] = useState("");
@@ -49,7 +59,7 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
   const launcherRef = useRef<HTMLButtonElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const closeChat = useCallback(() => {
-    setOpen(false); setView("chat"); setExpanded(false); setMobileShowList(true); setDeepLinkedConversationId(null);
+    setOpen(false); setView("chat"); setExpanded(false); setMobileShowList(true); setDeepLinkedConversationId(null); setCardId(null);
     const origin = returnFocusRef.current;
     returnFocusRef.current = null;
     requestAnimationFrame(() => (origin?.isConnected ? origin : launcherRef.current)?.focus({ preventScroll: true }));
@@ -98,9 +108,16 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
     if (!organizationId) return;
     const controller = new AbortController();
     const load = () => fetch(`/api/chat/conversations?organization_id=${organizationId}`, { cache: "no-store", signal: controller.signal })
-      .then((r) => r.ok ? r.json() : null)
+      .then((r) => r.ok ? r.json() : (r.status === 401 || r.status === 403) ? { unauthorized: true } : null)
       .then((d) => {
-        if (controller.signal.aborted || !d || !Array.isArray(d.conversations)) return;
+        if (controller.signal.aborted) return;
+        if (pilot && d && (d.unauthorized || d.organization_id !== organizationId)) {
+          setConvs([]); setActiveDms([]); setActiveConvId(null); setDmTarget(null);
+          setDeepLinkedConversationId(null);
+          if (view !== "approval") { setView("chat"); setMobileShowList(true); }
+          return;
+        }
+        if (!d || !Array.isArray(d.conversations)) return;
         const rows = d.conversations as Conv[];
         if (!standalone && rows.length === 0) { fetch("/api/chat/conversations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId, provision_defaults: true }) }).catch(() => {}); }
         setConvs(rows);
@@ -133,7 +150,7 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
     const foreground = () => { if (document.visibilityState === "visible") load(); };
     document.addEventListener("visibilitychange", foreground);
     return () => { controller.abort(); clearInterval(t); document.removeEventListener("visibilitychange", foreground); };
-  }, [organizationId, activeChannel, view, open, deepLinkedConversationId, standalone]);
+  }, [organizationId, activeChannel, view, open, deepLinkedConversationId, standalone, pilot]);
 
   useEffect(() => {
     const narrow = window.matchMedia("(max-width: 767px)");
@@ -160,6 +177,7 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
       setOpen(true);
       // Resolve only a conversation visible to this signed-in user.
       setView("chat");
+      setCardId(null);
       setDmTarget(null);
       setActiveConvId(null);
       setDeepLinkedConversationId(conversationId);
@@ -190,17 +208,40 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
     };
   }, [organizationId, currentUserId]);
 
+  useEffect(() => {
+    if (!approvalsEnabled || !currentUserId) return;
+    const openApproval = (event: Event) => {
+      if (event.defaultPrevented) return;
+      const id = (event as CustomEvent<{ cardId?: unknown }>).detail?.cardId;
+      if (typeof id !== "string" || !CHAT_CONVERSATION_ID.test(id)) return;
+      event.preventDefault();
+      returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setCardId(id);
+      setView("approval");
+      setDeepLinkedConversationId(null);
+      setActiveConvId(null);
+      setDmTarget(null);
+      setMobileShowList(false);
+      setOpen(true);
+      requestAnimationFrame(() => panelRef.current?.focus({ preventScroll: true }));
+    };
+    window.addEventListener(OPEN_SETU_CHAT_APPROVAL, openApproval);
+    return () => window.removeEventListener(OPEN_SETU_CHAT_APPROVAL, openApproval);
+  }, [approvalsEnabled, currentUserId]);
+
+  const approvalCard = approvalsEnabled && view === "approval" ? cardId : null;
+
   // Prefs polling
   useEffect(() => {
     if (!organizationId) return;
     fetch(`/api/chat/prefs?organization_id=${organizationId}`, { cache: "no-store" }).then((r) => r.json()).then((d) => setPrefs(d.prefs ?? [])).catch(() => {});
   }, [organizationId]);
 
-  function switchChannel(key: string) { setView("chat"); setDmTarget(null); setActiveChannel(key); setActiveConvId(null); const ch = convs.find((c) => c.channel_key === key); if (ch) setActiveConvId(ch.id); if (isMobile) setMobileShowList(false); }
+  function switchChannel(key: string) { setView("chat"); setDmTarget(null); setActiveChannel(key); setActiveConvId(null); const ch = convs.find((c) => c.channel_key === key); if (ch) setActiveConvId(ch.id); if (singlePane) setMobileShowList(false); }
 
   async function openDm(memberId: string, memberName: string) {
     setView("dm-chat"); setDmTarget({ name: memberName, convId: "" }); setDmSearch("");
-    if (isMobile) setMobileShowList(false);
+    if (singlePane) setMobileShowList(false);
     try {
       const res = await fetch("/api/chat/dm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId, recipient_id: memberId, recipient_name: memberName }) });
       const data = await res.json();
@@ -220,8 +261,8 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
   const membersList = orgMembers.filter((m) => m.id !== currentUserId).map((m) => ({ ...m, initials: gi(m.name), color: ROLE_COLORS[m.role?.toLowerCase()] ?? "#5F5E5A", online: !!presence[m.id] }));
   const filteredMembers = membersList.filter((m) => m.name.toLowerCase().includes(dmSearch.toLowerCase()));
   const onlineCount = membersList.filter((m) => m.online).length;
-  const headerTitle = view === "dm-chat" && dmTarget ? dmTarget.name : view === "dm-picker" ? "Direct Messages" : `#${activeChannel}`;
-  const headerSub = view === "dm-chat" ? "Direct Message" : view === "dm-picker" ? "Select a team member" : `${membersList.length + 1} members${onlineCount > 0 ? ` · ${onlineCount} online` : ""}`;
+  const headerTitle = approvalCard ? "Approval request" : view === "dm-chat" && dmTarget ? dmTarget.name : view === "dm-picker" ? "Direct Messages" : `#${activeChannel}`;
+  const headerSub = approvalCard ? "Private discount review" : view === "dm-chat" ? "Direct Message" : view === "dm-picker" ? "Select a team member" : `${membersList.length + 1} members${onlineCount > 0 ? ` · ${onlineCount} online` : ""}`;
 
   const favChannels = CHANNELS.filter((k) => isFav(k));
   const normalChannels = CHANNELS.filter((k) => !isFav(k) && !isMuted(k));
@@ -241,13 +282,17 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
     if (filter === "channels") return null;
     const mid = membersList.find((m) => m.name === dm.name)?.id;
     const isOnline = mid ? !!presence[mid] : false;
-    return <div key={dm.id} onClick={() => { setView("dm-chat"); setDmTarget({ name: dm.name, convId: dm.id }); setActiveConvId(dm.id); if (isMobile) setMobileShowList(false); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", cursor: "pointer" }}><div style={{ width: 28, height: 28, borderRadius: "50%", background: "#279491", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, fontWeight: 700, flexShrink: 0, position: "relative" }}>{dm.initials}<span style={{ position: "absolute", bottom: -1, right: -1, width: 9, height: 9, borderRadius: "50%", border: "2px solid #fff", background: isOnline ? "#16a34a" : "#94a3b8" }} /></div><div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12, fontWeight: dm.unread > 0 ? 700 : 400, color: "#1e293b" }}>{dm.name}</div>{dm.lastMsg && <div style={{ fontSize: 11, color: dm.unread > 0 ? "#1F487C" : "#94a3b8", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{dm.lastMsg}</div>}</div>{dm.unread > 0 ? <span style={{ background: "#ef4444", color: "#fff", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 99 }}>{dm.unread}</span> : <span style={{ fontSize: 10, color: "#94a3b8" }}>{fmtDmTime(dm.lastAt)}</span>}</div>;
+    return <div key={dm.id} onClick={() => { setView("dm-chat"); setDmTarget({ name: dm.name, convId: dm.id }); setActiveConvId(dm.id); if (singlePane) setMobileShowList(false); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", cursor: "pointer" }}><div style={{ width: 28, height: 28, borderRadius: "50%", background: "#279491", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, fontWeight: 700, flexShrink: 0, position: "relative" }}>{dm.initials}<span style={{ position: "absolute", bottom: -1, right: -1, width: 9, height: 9, borderRadius: "50%", border: "2px solid #fff", background: isOnline ? "#16a34a" : "#94a3b8" }} /></div><div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12, fontWeight: dm.unread > 0 ? 700 : 400, color: "#1e293b" }}>{dm.name}</div>{dm.lastMsg && <div style={{ fontSize: 11, color: dm.unread > 0 ? "#1F487C" : "#94a3b8", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{dm.lastMsg}</div>}</div>{dm.unread > 0 ? <span style={{ background: "#ef4444", color: "#fff", fontSize: 9, fontWeight: 700, padding: "1px 6px", borderRadius: 99 }}>{dm.unread}</span> : <span style={{ fontSize: 10, color: "#94a3b8" }}>{fmtDmTime(dm.lastAt)}</span>}</div>;
   }
 
   // Show sidebar in expanded mode for ALL views (including DM)
   // Mobile: single-pane flow (list, then thread) instead of desktop's
   // permanent side-by-side split, which doesn't fit a phone width.
-  const showSidebar = isMobile ? mobileShowList : expanded;
+  const showSidebar = singlePane ? mobileShowList : expanded;
+  const currentConversation = view === "dm-chat" ? dmTarget?.convId : view === "chat" ? activeConvId : null;
+  const appLink = approvalCard ? "/setu-chat/inbox?approval=" + encodeURIComponent(approvalCard) : pilot && !deepLinkedConversationId && currentConversation &&
+    CHAT_CONVERSATION_ID.test(currentConversation) && convs.some((row) => row.id === currentConversation)
+      ? setuChatInboxPath(currentConversation) : undefined;
 
   return <>
     {!open && <button ref={launcherRef} type="button" className={styles.launcher}
@@ -257,12 +302,12 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
       <span className={styles.launcherText}>Chat</span>
       {totalUnread > 0 && <span className={styles.unreadBadge} aria-hidden="true">{totalUnread > 99 ? "99+" : totalUnread}</span>}
     </button>}
-    {open && <div onClick={closeChat} style={{ position: "fixed", inset: 0, zIndex: 9989 }} />}
-    {open && <div ref={panelRef} className="crm-chat-panel" role="dialog" aria-label="Chat conversations" tabIndex={-1} style={isMobile ? { position: "fixed", top: "env(safe-area-inset-top, 0px)", right: 0, bottom: 0, left: 0, width: "100%", height: "auto", maxWidth: "100%", maxHeight: "none", borderRadius: 0, overflow: "hidden", background: "#fff", zIndex: 9990, display: "flex", flexDirection: "column" } : { position: "fixed", bottom: 16, left: 56, width: expanded ? "min(900px,calc(100vw - 72px))" : "min(420px,calc(100vw - 72px))", height: expanded ? "calc(100vh - 32px)" : "min(580px,calc(100vh - 100px))", maxWidth: "calc(100vw - 72px)", maxHeight: "calc(100vh - 32px)", borderRadius: expanded ? 12 : 20, overflow: "hidden", background: "#fff", border: "1px solid #dbe7ea", boxShadow: "0 20px 60px rgba(15,39,68,.2)", zIndex: 9990, display: "flex", transition: "width 200ms ease, height 200ms ease" }}>
+    {open && !docked && <div onClick={closeChat} style={{ position: "fixed", inset: 0, zIndex: 9989 }} />}
+    {open && <div ref={panelRef} className={docked ? `crm-chat-panel ${styles.crmDock}` : "crm-chat-panel"} role={docked ? "region" : "dialog"} aria-label="Chat conversations" tabIndex={-1} style={docked ? undefined : isMobile ? { position: "fixed", top: "env(safe-area-inset-top, 0px)", right: 0, bottom: 0, left: 0, width: "100%", height: "auto", maxWidth: "100%", maxHeight: "none", borderRadius: 0, overflow: "hidden", background: "#fff", zIndex: 9990, display: "flex", flexDirection: "column" } : { position: "fixed", bottom: 16, left: 56, width: expanded ? "min(900px,calc(100vw - 72px))" : "min(420px,calc(100vw - 72px))", height: expanded ? "calc(100vh - 32px)" : "min(580px,calc(100vh - 100px))", maxWidth: "calc(100vw - 72px)", maxHeight: "calc(100vh - 32px)", borderRadius: expanded ? 12 : 20, overflow: "hidden", background: "#fff", border: "1px solid #dbe7ea", boxShadow: "0 20px 60px rgba(15,39,68,.2)", zIndex: 9990, display: "flex", transition: "width 200ms ease, height 200ms ease" }}>
 
       {/* SIDEBAR (expanded mode — all views including DM — or the mobile list pane) */}
-      {showSidebar && <div style={{ width: isMobile ? "100%" : 220, minHeight: 0, borderRight: isMobile ? "none" : "1px solid #e2e8f0", display: "flex", flexDirection: "column", flexShrink: 0 }}>
-        <div style={{ padding: "10px 12px", background: "#0f2744", color: "#fff", display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={{ fontWeight: 700, fontSize: 14 }}>Chat</span><button type="button" onClick={() => { setView("dm-picker"); if (isMobile) setMobileShowList(false); }} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>+ DM</button>{isMobile && <button type="button" aria-label="Close chat" className={styles.mobileClose} onClick={closeChat}>×</button>}</div>
+      {showSidebar && <div style={{ width: singlePane ? "100%" : 220, minHeight: 0, borderRight: singlePane ? "none" : "1px solid #e2e8f0", display: "flex", flexDirection: "column", flexShrink: 0 }}>
+        <div style={{ padding: "10px 12px", background: "#0f2744", color: "#fff", display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={{ fontWeight: 700, fontSize: 14 }}>Chat</span><button type="button" onClick={() => { setView("dm-picker"); if (singlePane) setMobileShowList(false); }} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>+ DM</button>{singlePane && <button type="button" aria-label="Close chat" className={styles.mobileClose} onClick={closeChat}>×</button>}</div>
         <div style={{ display: "flex", gap: 2, padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>{(["all","unread","channels","dms"] as Filter[]).map((f) => <button key={f} type="button" onClick={() => setFilter(f)} style={{ flex: 1, border: "none", borderRadius: 6, padding: "5px 4px", fontSize: 10, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", textAlign: "center", background: filter === f ? "#e1f5ee" : "transparent", color: filter === f ? "#085041" : "#94a3b8", textTransform: "capitalize" }}>{f}</button>)}</div>
         <div style={{ flex: 1, overflowY: "auto" }}>
           {filter !== "dms" && favChannels.length > 0 && <><div style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", padding: "8px 12px 4px", textTransform: "uppercase", letterSpacing: ".04em" }}>⭐ Favorites</div>{favChannels.map((k) => channelRow(k, true))}</>}
@@ -273,32 +318,34 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
       </div>}
 
       {/* MAIN PANEL */}
-      {(!isMobile || !mobileShowList) && <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", minWidth: 0, overflow: "hidden" }}>
+      {(!singlePane || !mobileShowList) && <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", minWidth: 0, overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", background: "linear-gradient(135deg,#0f2744,#1F487C)", color: "#fff", flexShrink: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            {isMobile && <button type="button" aria-label="Back to conversations" onClick={() => setMobileShowList(true)} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, marginRight: 4 }}>←</button>}
-            {!isMobile && (view === "dm-chat" || view === "dm-picker") && <button type="button" onClick={() => setView("chat")} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, marginRight: 4 }}>←</button>}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+            {singlePane && <button type="button" aria-label="Back to conversations" onClick={() => { if (approvalCard) { setCardId(null); setView("chat"); } setMobileShowList(true); }} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, marginRight: 4 }}>←</button>}
+            {!singlePane && (view === "dm-chat" || view === "dm-picker") && <button type="button" onClick={() => setView("chat")} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, marginRight: 4 }}>←</button>}
             <div style={{ width: 32, height: 32, borderRadius: 10, background: view === "dm-chat" ? "#279491" : "rgba(255,255,255,.12)", display: "grid", placeItems: "center", fontSize: 14, color: "#fff", fontWeight: 700 }}>{view === "dm-chat" ? gi(dmTarget?.name ?? "DM") : "#"}</div>
-            <div><div style={{ fontWeight: 700, fontSize: 14 }}>{headerTitle}</div><div style={{ fontSize: 10, opacity: .6 }}>{headerSub}</div></div>
+            <div className={styles.threadHeading}><div style={{ fontWeight: 700, fontSize: 14 }}>{headerTitle}</div><div style={{ fontSize: 10, opacity: .6 }}>{headerSub}</div></div>
           </div>
           <div style={{ display: "flex", gap: 4 }}>
-            {!isMobile && <button type="button" onClick={() => setExpanded(!expanded)} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 13 }}>{expanded ? "↙" : "↗"}</button>}
+            {appLink && <a href={appLink} className={styles.openInChat} target="_blank" rel="noopener noreferrer">Open in SETU Chat</a>}
+            {!singlePane && <button type="button" onClick={() => setExpanded(!expanded)} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 13 }}>{expanded ? "↙" : "↗"}</button>}
             <button type="button" aria-label="Close chat" onClick={closeChat} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: isMobile ? 0 : "4px 8px", width: isMobile ? 44 : undefined, height: isMobile ? 44 : undefined, cursor: "pointer", fontSize: 13 }}>✕</button>
           </div>
         </div>
 
         {/* compact tabs (non-expanded) */}
-        {!showSidebar && <div style={{ display: "flex", gap: 2, padding: "6px 10px", borderBottom: "1px solid #e2e8f0", overflowX: "auto", flexShrink: 0, background: "#f8fafc", alignItems: "center" }}>
+        {!showSidebar && !docked && !approvalCard && <div style={{ display: "flex", gap: 2, padding: "6px 10px", borderBottom: "1px solid #e2e8f0", overflowX: "auto", flexShrink: 0, background: "#f8fafc", alignItems: "center" }}>
           {CHANNELS.map((k) => <button key={k} type="button" onClick={() => switchChannel(k)} style={{ border: view === "chat" && activeChannel === k ? "1px solid #279491" : "1px solid transparent", borderRadius: 8, padding: "5px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", background: view === "chat" && activeChannel === k ? "rgba(39,148,145,.08)" : "transparent", color: view === "chat" && activeChannel === k ? "#279491" : "#64748b", whiteSpace: "nowrap", fontFamily: "inherit" }}># {CHANNEL_LABELS[k]}{unreadCounts[k] ? <span style={{ background: "#ef4444", color: "#fff", fontSize: 8, fontWeight: 700, padding: "1px 5px", borderRadius: 99, marginLeft: 3 }}>{unreadCounts[k]}</span> : null}</button>)}
           <button type="button" onClick={() => setView(view === "dm-picker" ? "chat" : "dm-picker")} style={{ marginLeft: "auto", border: view === "dm-picker" || view === "dm-chat" ? "1px solid #279491" : "1px solid transparent", borderRadius: 8, padding: "5px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", background: view === "dm-picker" || view === "dm-chat" ? "rgba(39,148,145,.08)" : "transparent", color: view === "dm-picker" || view === "dm-chat" ? "#279491" : "#64748b", fontFamily: "inherit" }}>DM{activeDms.reduce((a, b) => a + b.unread, 0) > 0 && <span style={{ background: "#ef4444", color: "#fff", fontSize: 8, fontWeight: 700, padding: "1px 5px", borderRadius: 99, marginLeft: 4 }}>{activeDms.reduce((a, b) => a + b.unread, 0)}</span>}</button>
         </div>}
 
         {/* content */}
         <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+          {approvalCard && <DiscountApprovalThread key={approvalCard} cardId={approvalCard} />}
           {view === "dm-picker" && <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "#fff" }}>
             <div style={{ padding: "12px 14px", borderBottom: "1px solid #f1f5f9", flexShrink: 0 }}><input type="text" placeholder="Search team members..." value={dmSearch} onChange={(e) => setDmSearch(e.target.value)} autoFocus style={{ width: "100%", border: "1px solid #e2e8f0", borderRadius: 12, padding: "10px 14px", fontSize: 13, fontFamily: "inherit", outline: "none", background: "#f8fafc" }} /></div>
             <div style={{ flex: 1, overflowY: "auto", padding: "8px 10px" }}>
-              {activeDms.length > 0 && <><div style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", padding: "8px 6px 6px", textTransform: "uppercase", letterSpacing: ".08em" }}>Active conversations</div>{activeDms.map((dm) => { const mid = membersList.find((m) => m.name === dm.name)?.id; const isOnline = mid ? !!presence[mid] : false; return <button key={dm.id} type="button" onClick={() => { setView("dm-chat"); setDmTarget({ name: dm.name, convId: dm.id }); setActiveConvId(dm.id); if (isMobile) setMobileShowList(false); }} style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: 10, border: "none", background: dm.unread > 0 ? "#eff6ff" : "none", cursor: "pointer", borderRadius: 14, fontFamily: "inherit", textAlign: "left" }}><div style={{ width: 36, height: 36, borderRadius: "50%", background: "#279491", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, flexShrink: 0, position: "relative" }}>{dm.initials}<span style={{ position: "absolute", bottom: -1, right: -1, width: 10, height: 10, borderRadius: "50%", border: "2px solid #fff", background: isOnline ? "#16a34a" : "#94a3b8" }} /></div><div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: dm.unread > 0 ? 700 : 400, fontSize: 13, color: "#1e293b" }}>{dm.name}</div>{dm.lastMsg && <div style={{ fontSize: 11, color: dm.unread > 0 ? "#1F487C" : "#94a3b8", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{dm.lastMsg}</div>}</div>{dm.unread > 0 ? <span style={{ background: "#ef4444", color: "#fff", fontSize: 10, fontWeight: 700, borderRadius: 999, padding: "2px 7px" }}>{dm.unread}</span> : null}</button>; })}</>}
+              {activeDms.length > 0 && <><div style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", padding: "8px 6px 6px", textTransform: "uppercase", letterSpacing: ".08em" }}>Active conversations</div>{activeDms.map((dm) => { const mid = membersList.find((m) => m.name === dm.name)?.id; const isOnline = mid ? !!presence[mid] : false; return <button key={dm.id} type="button" onClick={() => { setView("dm-chat"); setDmTarget({ name: dm.name, convId: dm.id }); setActiveConvId(dm.id); if (singlePane) setMobileShowList(false); }} style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: 10, border: "none", background: dm.unread > 0 ? "#eff6ff" : "none", cursor: "pointer", borderRadius: 14, fontFamily: "inherit", textAlign: "left" }}><div style={{ width: 36, height: 36, borderRadius: "50%", background: "#279491", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, flexShrink: 0, position: "relative" }}>{dm.initials}<span style={{ position: "absolute", bottom: -1, right: -1, width: 10, height: 10, borderRadius: "50%", border: "2px solid #fff", background: isOnline ? "#16a34a" : "#94a3b8" }} /></div><div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: dm.unread > 0 ? 700 : 400, fontSize: 13, color: "#1e293b" }}>{dm.name}</div>{dm.lastMsg && <div style={{ fontSize: 11, color: dm.unread > 0 ? "#1F487C" : "#94a3b8", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{dm.lastMsg}</div>}</div>{dm.unread > 0 ? <span style={{ background: "#ef4444", color: "#fff", fontSize: 10, fontWeight: 700, borderRadius: 999, padding: "2px 7px" }}>{dm.unread}</span> : null}</button>; })}</>}
               <div style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", padding: "8px 6px 6px", textTransform: "uppercase", letterSpacing: ".08em" }}>Team members</div>
               {filteredMembers.map((m) => <button key={m.id} type="button" onClick={() => openDm(m.id, m.name)} style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: "12px 10px", border: "none", background: "none", cursor: "pointer", borderRadius: 14, fontFamily: "inherit", textAlign: "left" }}><div style={{ width: 40, height: 40, borderRadius: "50%", background: m.color, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14, fontWeight: 700, flexShrink: 0, position: "relative" }}>{m.initials}<span style={{ position: "absolute", bottom: 0, right: 0, width: 10, height: 10, borderRadius: "50%", border: "2px solid #fff", background: m.online ? "#16a34a" : "#94a3b8" }} /></div><div style={{ flex: 1 }}><div style={{ fontWeight: 400, fontSize: 14, color: "#1e293b" }}>{m.name}</div><div style={{ fontSize: 11, color: m.online ? "#16a34a" : "#94a3b8", marginTop: 1 }}>{m.online ? "Online" : "Away"}</div></div></button>)}
               {filteredMembers.length === 0 && <div style={{ padding: "32px 16px", textAlign: "center", color: "#94a3b8", fontSize: 13 }}>{dmSearch ? `No members match "${dmSearch}"` : "No other team members found"}</div>}

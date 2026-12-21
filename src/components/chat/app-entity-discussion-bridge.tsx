@@ -11,7 +11,7 @@ type ChatContext = {
   members?: { id: string; name: string; role: string }[];
 };
 
-export function AppEntityDiscussionBridge({ expectedOrganizationId, standalone = false }: { expectedOrganizationId?: string; standalone?: boolean } = {}) {
+export function AppEntityDiscussionBridge({ expectedOrganizationId, standalone = false, chatPilot = false, chatApprovalPilot = false }: { expectedOrganizationId?: string; standalone?: boolean; chatPilot?: boolean; chatApprovalPilot?: boolean } = {}) {
   const [context, setContext] = useState<ChatContext | null>(null);
 
   useEffect(() => {
@@ -39,6 +39,8 @@ export function AppEntityDiscussionBridge({ expectedOrganizationId, standalone =
       <CrmChatFab
         key={`${context.organization_id}:${context.user_id}`}
         standalone={standalone}
+        chatPilot={chatPilot}
+        chatApprovalPilot={chatApprovalPilot}
         organizationId={context.organization_id}
         currentUserId={context.user_id}
         currentUserName={context.user_name}

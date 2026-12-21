@@ -1,6 +1,7 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { isSetuChatEntryPath } from '@/features/setu-chat/pilot';
 import { isPublicInvitationPath } from '@/lib/invitation-route';
 
 const workspaceRedirects: Record<string, string> = {
@@ -133,7 +134,7 @@ function hasSupabaseMiddlewareEnv() {
 }
 
 function isPublicPath(pathname: string) {
-  return PUBLIC_EXACT_PATHS.has(pathname) || isPublicInvitationPath(pathname) || PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  return PUBLIC_EXACT_PATHS.has(pathname) || isSetuChatEntryPath(pathname) || isPublicInvitationPath(pathname) || PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
 function isProtectedApiPath(pathname: string) {

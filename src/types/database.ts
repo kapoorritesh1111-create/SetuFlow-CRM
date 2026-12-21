@@ -453,7 +453,16 @@ export type Database = {
       tags: Table<TagRow>;
     };
     Views: { [_ in never]: never };
-    Functions: { [_ in never]: never };
+    Functions: {
+      app_s52_list_chat_pricing_help: {
+        Args: { p_organization_id: string; p_actor: string };
+        Returns: { case_id: string; conversation_id: string; question: string; answer: string | null }[];
+      };
+      app_s52_open_chat_pricing_help: {
+        Args: { p_organization_id: string; p_requester_id: string; p_expert_id: string; p_request_id: string; p_question: string };
+        Returns: { case_id: string; conversation_id: string; message_id: string }[];
+      };
+    };
     // The `lead_type` enum represents the type of lead.  Some tables (e.g. `pipelines`)
     // permit a value of 'both' to indicate the pipeline supports both buyers and suppliers.
     // Include 'both' in the union here so the generated Database types do not reject

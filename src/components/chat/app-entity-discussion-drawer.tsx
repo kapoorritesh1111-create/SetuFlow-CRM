@@ -40,7 +40,7 @@ export function AppEntityDiscussionDrawer({ organizationId, currentUserId, curre
   if (!target) return null;
 
   return (
-    <div style={{ position: "fixed", right: 20, bottom: 20, zIndex: 60 }}>
+    <div style={{ position: "fixed", right: "calc(20px + var(--setu-crm-dock-width, 0px))", bottom: 20, zIndex: 60 }}>
       {!open ? (
         <button type="button" onClick={() => setOpen(true)} style={{ border: 0, borderRadius: 999, background: "linear-gradient(135deg,#0f2744,#279491)", color: "white", padding: "12px 16px", boxShadow: "0 18px 38px rgba(15,39,68,.25)", fontSize: 12, fontWeight: 900, cursor: "pointer" }}>
           {target.label}

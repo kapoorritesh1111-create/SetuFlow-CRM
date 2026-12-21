@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>SETU Chat · Signal</title>
+  <desc>A continuous white chat mark and three typing dots on a navy-to-teal tile.</desc>
+  <defs>
+    <linearGradient id="base" x1="47" y1="465" x2="440" y2="40" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#040C29"/>
+      <stop offset=".62" stop-color="#09264F"/>
+      <stop offset="1" stop-color="#075374"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="505" cy="0" r="420" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#15D7C9"/>
+      <stop offset=".4" stop-color="#10B5C0" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#075B82" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glyph" x1="240" y1="140" x2="291" y2="360" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DEE9FC"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#base)" d="M0 0h512v512H0z"/>
+  <path fill="url(#glow)" d="M0 0h512v512H0z"/>
+  <path d="M356 156H207a77 77 0 0 0 0 154h65l53 45v-45h11c26 0 47-21 47-47v-1"
+        fill="none" stroke="url(#glyph)" stroke-width="29" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#F7FBFF"><circle cx="203" cy="233" r="12"/><circle cx="252" cy="233" r="12"/><circle cx="301" cy="233" r="12"/></g>
+  <circle cx="383" cy="219" r="14" fill="#66EFE0"/>
+</svg>

@@ -5,7 +5,7 @@ import { installOfflineSyncListener } from '@/lib/offline/sync';
 
 export function ServiceWorkerRegistration() {
   useEffect(() => {
-    if (window.location.pathname.startsWith('/onboarding')) return undefined;
+    if (window.location.pathname.startsWith('/onboarding') || /^\/setu-chat(?:\/|$)/.test(window.location.pathname)) return undefined;
     const onWorkerMessage = (event: MessageEvent) => {
       if (event.data?.type === 'SETUFLOW_OFFLINE_LEAD_QUEUED') {
         window.dispatchEvent(new CustomEvent('setuflow-offline-lead-queued', { detail: event.data }));

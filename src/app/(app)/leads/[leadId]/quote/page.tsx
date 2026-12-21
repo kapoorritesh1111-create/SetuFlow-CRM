@@ -12,6 +12,9 @@ import { getLeadProfileData } from '@/lib/queries/leads';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { canShareStarkCustomerQuote } from '@/lib/workspace/permissions';
 import WorkflowToast from '@/features/leads/canonical/WorkflowToast';
+import { CHAT_CONVERSATION_ID } from '@/features/setu-chat/pilot';
+import { DiscountApprovalReceiptLink } from '@/features/setu-chat/discount-approval-receipt-link';
+import { getDiscountApprovalReceiptHref } from '@/features/setu-chat/discount-approval.server';
 import CanonicalQuoteBuilderApprovalQueueV2 from '@/features/quotes/canonical/CanonicalQuoteBuilderApprovalQueueV2';
 import PricingV4SalesConfigurator from '@/features/packaging/components/pricing-v4-sales-configurator';
 import PremiumPackagingQuoteBuilderV5 from '@/features/packaging/components/premium-packaging-quote-builder-v5';
@@ -60,7 +63,7 @@ export default async function QuotePage({
   searchParams,
 }: {
   params: { leadId: string };
-  searchParams?: { quoteId?: string | string[]; step?: string | string[]; editLine?: string | string[]; quoteDraftError?: string | string[]; quoteActionError?: string | string[]; saved?: string | string[] };
+  searchParams?: { quoteId?: string | string[]; step?: string | string[]; editLine?: string | string[]; quoteDraftError?: string | string[]; quoteActionError?: string | string[]; saved?: string | string[]; chatApproval?: string | string[] };
 }) {
   let workspace: Awaited<ReturnType<typeof getWorkspaceAccess>> | null = null;
   try {
@@ -99,6 +102,10 @@ export default async function QuotePage({
   const feedback = quoteFeedback(searchParams);
   const sortedQuotes = [...data.quotes].sort((a: any, b: any) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')));
   const activeQuote = (quoteId ? sortedQuotes.find((quote: any) => quote.id === quoteId) : null) ?? sortedQuotes[0] ?? null;
+
+  const chatApproval = readParam(searchParams?.chatApproval);
+  const chatApprovalReceipt = activeQuote && CHAT_CONVERSATION_ID.test(chatApproval)
+    ? await getDiscountApprovalReceiptHref(chatApproval, activeQuote.id, params.leadId).catch(() => null) : null;
 
   if (workspace.organization.id === STARK_PACKMATE_ID &&
       (activeQuote as { industry_metadata?: Record<string, unknown> } | null)?.industry_metadata?.estimate_kind === STARK_PROOF_ESTIMATE) {
@@ -267,6 +274,9 @@ export default async function QuotePage({
         </div>
       ) : null}
       <div id="quote-commercial-review">
+      {chatApprovalReceipt ? <p role="status" className="rounded-card border border-success-border bg-success-bg p-3 text-sm text-success-fg">
+        Approval requested in SETU Chat. <DiscountApprovalReceiptLink href={chatApprovalReceipt} cardId={chatApproval} />
+      </p> : null}
       <CanonicalQuoteBuilderApprovalQueueV2
         data={data}
         quoteId={quoteId}

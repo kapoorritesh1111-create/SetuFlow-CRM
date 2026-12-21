@@ -5,6 +5,7 @@ import { quoteLineGst, STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { summarizeStarkQuotePreview, useStarkReference } from '@/lib/quotes/stark-reference-data';
 import Link from 'next/link';
 import { getStarkNamedDiscountReview, submitStarkNamedDiscountReview, type StarkNamedDiscountReview } from '@/features/packaging/server/stark-named-discount-actions';
+import { isSetuChatDiscountApprovalsPreview } from '@/features/setu-chat/discount-approval-contract';
 import type { LeadProfileData } from '@/lib/queries/leads';
 import { createLeadQuoteDraftFromLead } from '@/features/quotes/server/lead-draft-actions';
 import QuoteProductRowsClient from './QuoteProductRowsClient';
@@ -137,6 +138,7 @@ function ReviewStep({ data, quote, embedded = false }: { data: LeadProfileData; 
 }
 function NamedStarkDiscountPanel({ status, quoteId, leadId, terms }: { status: StarkNamedDiscountReview | null; quoteId: string; leadId:string; terms:string }) {
   const state=status?.status;
+  const requestInChat=isSetuChatDiscountApprovalsPreview() && !status?.isApprover;
   if (state==='not_required') return null;
   if (state==='approved') return <p role="status" className="mt-4 rounded-card border border-success-border bg-success-bg p-4 text-sm font-semibold text-success-fg">The designated Stark approver approved this exact quote. Changing prices or terms requires another review.</p>;
   const text = !status?.isConfigured ? 'The designated Stark approver is not configured. Sharing stays blocked.'
@@ -158,7 +160,7 @@ function NamedStarkDiscountPanel({ status, quoteId, leadId, terms }: { status: S
         <input type="hidden" name="quote_id" value={quoteId}/>
         <input type="hidden" name="lead_id" value={leadId}/>
         <input type="hidden" name="expected_fingerprint" value={status.fingerprint}/>
-        {state==='required'?<button name="discount_command" value="request" className="min-h-11 rounded-ctl border border-line bg-surface-1 px-3">Request discount approval</button>:<>
+        {state==='required'?<button name="discount_command" value={requestInChat?'request-chat':'request'} className="min-h-11 rounded-ctl border border-line bg-surface-1 px-3">{requestInChat?'Ask Akshay in SETU Chat':'Request discount approval'}</button>:<>
           <button name="discount_command" value="approve" className="min-h-11 rounded-ctl border border-line bg-surface-1 px-3">Approve this quote</button>
           <button name="discount_command" value="reject" className="min-h-11 rounded-ctl border border-line bg-surface-1 px-3">Reject discount</button>
         </>}

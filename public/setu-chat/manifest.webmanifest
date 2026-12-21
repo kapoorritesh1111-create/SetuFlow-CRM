@@ -1,0 +1,15 @@
+{
+  "id": "/setu-chat/",
+  "name": "SETU Chat",
+  "short_name": "SETU Chat",
+  "description": "Private chats and pricing questions for Stark Packmate.",
+  "start_url": "/setu-chat/inbox",
+  "scope": "/setu-chat/",
+  "display": "standalone",
+  "background_color": "#f7fafc",
+  "theme_color": "#0b2e4a",
+  "icons": [
+    {"src":"/setu-chat/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"/setu-chat/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}
+  ]
+}
