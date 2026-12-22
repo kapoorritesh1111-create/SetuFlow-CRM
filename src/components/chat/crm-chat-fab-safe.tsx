@@ -32,6 +32,12 @@ const ROLE_COLORS: Record<string, string> = { owner: "#0F6E56", admin: "#0C447C"
 function gi(name: string) { return name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase() || "??"; }
 function fmtDmTime(iso?: string) { if (!iso) return ""; const d = new Date(iso); const now = new Date(); if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); const days = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"]; return days[d.getDay()]; }
 
+function CloseCrmChat({ onClick }: { onClick: () => void }) {
+  return <button type="button" aria-label="Close chat" className={styles.closeChat} onClick={onClick}>
+    <span aria-hidden="true">×</span> Close
+  </button>;
+}
+
 export function CrmChatFab({ organizationId, currentUserId, currentUserName, orgMembers = [], standalone = false, chatPilot = false, chatApprovalPilot = false }: CrmChatFabProps) {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -307,7 +313,7 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
 
       {/* SIDEBAR (expanded mode — all views including DM — or the mobile list pane) */}
       {showSidebar && <div style={{ width: singlePane ? "100%" : 220, minHeight: 0, borderRight: singlePane ? "none" : "1px solid #e2e8f0", display: "flex", flexDirection: "column", flexShrink: 0 }}>
-        <div style={{ padding: "10px 12px", background: "#0f2744", color: "#fff", display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={{ fontWeight: 700, fontSize: 14 }}>Chat</span><button type="button" onClick={() => { setView("dm-picker"); if (singlePane) setMobileShowList(false); }} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>+ DM</button>{singlePane && <button type="button" aria-label="Close chat" className={styles.mobileClose} onClick={closeChat}>×</button>}</div>
+        <div style={{ padding: "10px 12px", background: "#0f2744", color: "#fff", display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={{ fontWeight: 700, fontSize: 14 }}>Chat</span><button type="button" onClick={() => { setView("dm-picker"); if (singlePane) setMobileShowList(false); }} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>+ DM</button>{singlePane && <CloseCrmChat onClick={closeChat} />}</div>
         <div style={{ display: "flex", gap: 2, padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>{(["all","unread","channels","dms"] as Filter[]).map((f) => <button key={f} type="button" onClick={() => setFilter(f)} style={{ flex: 1, border: "none", borderRadius: 6, padding: "5px 4px", fontSize: 10, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", textAlign: "center", background: filter === f ? "#e1f5ee" : "transparent", color: filter === f ? "#085041" : "#94a3b8", textTransform: "capitalize" }}>{f}</button>)}</div>
         <div style={{ flex: 1, overflowY: "auto" }}>
           {filter !== "dms" && favChannels.length > 0 && <><div style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", padding: "8px 12px 4px", textTransform: "uppercase", letterSpacing: ".04em" }}>⭐ Favorites</div>{favChannels.map((k) => channelRow(k, true))}</>}
@@ -327,9 +333,9 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
             <div className={styles.threadHeading}><div style={{ fontWeight: 700, fontSize: 14 }}>{headerTitle}</div><div style={{ fontSize: 10, opacity: .6 }}>{headerSub}</div></div>
           </div>
           <div style={{ display: "flex", gap: 4 }}>
-            {appLink && <a href={appLink} className={styles.openInChat} target="_blank" rel="noopener noreferrer">Open in SETU Chat</a>}
+            {appLink && <a href={appLink} className={styles.openInChat} aria-label="Open SETU Chat in a new tab" target="_blank" rel="noopener noreferrer">Open app <span className={styles.newTabHint}>(new tab)</span></a>}
             {!singlePane && <button type="button" onClick={() => setExpanded(!expanded)} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: "4px 8px", cursor: "pointer", fontSize: 13 }}>{expanded ? "↙" : "↗"}</button>}
-            <button type="button" aria-label="Close chat" onClick={closeChat} style={{ border: "none", background: "rgba(255,255,255,.1)", color: "#fff", borderRadius: 8, padding: isMobile ? 0 : "4px 8px", width: isMobile ? 44 : undefined, height: isMobile ? 44 : undefined, cursor: "pointer", fontSize: 13 }}>✕</button>
+            <CloseCrmChat onClick={closeChat} />
           </div>
         </div>
 

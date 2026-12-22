@@ -92,6 +92,7 @@ async function main() {
       return id ? approvals.has(id) ? json({card:approvals.get(id)}) : json({},404) : json({cards:[...approvals.values()]});
     }
     if(u.pathname.startsWith('/api/')) return json({});
+    if(u.pathname === '/dashboard') return rs.end('<h1>CRM dashboard fixture</h1>');
     rs.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"><link rel="manifest" href="/setu-chat/manifest.webmanifest"><div id="root"></div><script src="/app.js"></script>');
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -162,6 +163,13 @@ async function main() {
       await page.getByRole('button',{name:'You',exact:true}).click();
       await expect(page.getByRole('heading',{name:'Install SETU Chat'})).toBeVisible();
       assert.deepEqual(newApiCalls,[]);
+      const back = page.getByRole('link',{name:'Back to CRM'});
+      await expect(back).toBeVisible();
+      await expect(back).toHaveAttribute('href','/dashboard');
+      await back.click();
+      await expect(page).toHaveURL(base+'/dashboard');
+      await expect(page.getByRole('heading',{name:'CRM dashboard fixture'})).toBeVisible();
+      assert.equal(context.pages().length,1);
       await context.close();
       console.log('PASS '+name+': filters, local chat, expert entry, visible-conversation guard, scoped worker');
     }

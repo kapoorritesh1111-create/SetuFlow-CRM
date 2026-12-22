@@ -177,6 +177,9 @@ export function SetuChatInbox({ userId, userName, initialConversation, initialAp
         <span className="grid size-11 shrink-0 place-items-center rounded-card bg-brand-600 text-white" aria-hidden><MessageCircle size={22} /></span>
         <div className="min-w-0 flex-1"><h1 className="truncate text-lg font-bold">SETU Chat</h1><p className="truncate text-xs text-white/80">Stark Packmate · Private team chat</p></div>
         <span className="hidden max-w-40 truncate text-sm text-white/80 sm:block">{userName}</span>
+        <a href="/dashboard" className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-ctl border border-white/30 px-2.5 text-sm font-semibold text-white hover:bg-white/10 focus-visible:outline focus-visible:outline-2">
+          <ArrowLeft size={16} aria-hidden /> Back to CRM
+        </a>
       </div>
     </header>
     {error && <div role="status" className="shrink-0 border-b border-line bg-surface-1 px-4 py-2 text-sm">{error} <button type="button" onClick={refresh} className="ml-2 font-semibold underline">Refresh</button></div>}

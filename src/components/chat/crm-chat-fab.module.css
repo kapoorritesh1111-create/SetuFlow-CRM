@@ -85,7 +85,30 @@
   }
 }
 
-.mobileClose { min-width: 44px; min-height: 44px; border: 0; border-radius: 8px; background: rgba(255,255,255,.13); color: #fff; font: inherit; font-size: 20px; }
+.closeChat {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255,255,255,.13);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.closeChat span { font-size: 17px; line-height: 1; }
+.closeChat:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.newTabHint { margin-inline-start: 3px; }
+@media (max-width: 380px) {
+  .newTabHint { display: none; }
+}
 
 
 /* Pilot only: Chat takes its own column instead of intercepting quote clicks.
