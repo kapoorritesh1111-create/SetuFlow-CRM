@@ -32,12 +32,46 @@ export function canAccessStarkSetuChat(
     && membership.user_id === userId && membership.is_active === true);
 }
 
+type ChatWorkspaceMembership = Parameters<typeof canAccessStarkSetuChat>[2];
+
+/** Never treat a platform-support override or a different user's membership as Chat access. */
+export function hasOwnStarkChatMembership(
+  userId: string | null | undefined,
+  memberships: readonly ChatWorkspaceMembership[],
+) {
+  return memberships.some(member => canAccessStarkSetuChat(STARK_CHAT_ORG, userId, member));
+}
+
 export function isSetuChatPricingHelpPreview(
   environment = process.env.VERCEL_ENV,
   chatEnabled = process.env.SETU_CHAT_PILOT_ENABLED,
   pricingHelpEnabled = process.env.SETU_CHAT_PRICING_HELP_ENABLED,
 ) {
   return isSetuChatPreview(environment, chatEnabled) && pricingHelpEnabled === '1';
+}
+
+/** Production needs a separate rollout decision; Preview variables cannot enable it. */
+export function isSetuChatPricingHelpEnabled(
+  environment = process.env.VERCEL_ENV,
+  previewChatEnabled = process.env.SETU_CHAT_PILOT_ENABLED,
+  previewPricingEnabled = process.env.SETU_CHAT_PRICING_HELP_ENABLED,
+  productionChatEnabled = process.env.SETU_CHAT_PRODUCTION_ENABLED,
+  productionPricingEnabled = process.env.SETU_CHAT_PRICING_HELP_PRODUCTION_ENABLED,
+) {
+  return isSetuChatPricingHelpPreview(environment, previewChatEnabled, previewPricingEnabled) ||
+    (environment === 'production' && isSetuChatCoreEnabled(environment, previewChatEnabled, productionChatEnabled) &&
+      productionPricingEnabled === '1');
+}
+
+/** Only additional Chat features use this pilot list; ordinary messages stay available. */
+export function canUseStarkChatProductionPilot(
+  userId: string | null | undefined,
+  environment = process.env.VERCEL_ENV,
+  pilotUsers = process.env.SETU_CHAT_PRODUCTION_PILOT_USER_IDS,
+) {
+  if (environment !== 'production') return true;
+  return Boolean(userId && CHAT_CONVERSATION_ID.test(userId) && pilotUsers?.split(',')
+    .some(value => CHAT_CONVERSATION_ID.test(value.trim()) && value.trim().toLowerCase() === userId.toLowerCase()));
 }
 
 export function setuChatInboxPath(conversation?: string) {

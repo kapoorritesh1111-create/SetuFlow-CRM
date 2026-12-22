@@ -6,7 +6,7 @@ const org='b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const quote='11111111-1111-1111-1111-111111111111', lead='22222222-2222-2222-2222-222222222222';
 const actor='33333333-3333-3333-3333-333333333333', fingerprint='a'.repeat(64);
 function load(opts={}) {
-  const calls=[], role=opts.role??'sales';
+  const calls=[], chatCalls=[], role=opts.role??'sales';
   const member={organization_id:opts.org??org,user_id:actor,is_active:opts.active??true,is_internal_support:opts.support??false};
   const redirect=(href)=>{throw Object.assign(new Error('redirect'),{href});};
   const caller={from(table){
@@ -26,11 +26,12 @@ function load(opts={}) {
     }})},
     '@/lib/workspace/auth':{requireWorkspace:async()=>({user:{id:actor},membership:member,organization:{id:opts.org??org},currentRoles:[role]})},
     '@/lib/workspace/permissions':{canShareStarkCustomerQuote:(o,roles)=>o===org&&roles.some(r=>['owner','sales','field_sales'].includes(r))},
+    '@/features/setu-chat/discount-approval.server':{requestDiscountCard:async(...args)=>{chatCalls.push(args);return opts.chatCard??null;}},
   };
   const source=fs.readFileSync('src/features/packaging/server/stark-named-discount-actions.ts','utf8');
   const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   const exports={}; new Function('require','exports',js)(name=>{if(!modules[name])throw Error(name);return modules[name];},exports);
-  return {actions:exports,calls};
+  return {actions:exports,calls,chatCalls};
 }
 function form(command,hash=fingerprint) {
   const form=new FormData();
@@ -57,6 +58,16 @@ test('Field Sales requests a review of a valid fingerprint, not an impersonated 
   const second=load({role:'reader'});
   await assert.rejects(second.actions.submitStarkNamedDiscountReview(form('request')),e=>e.href.includes('quoteActionError'));
   assert.equal(second.calls.length,0);
+});
+test('request-chat only links a saved Chat card, and never substitutes a plain CRM approval on failure',async()=>{
+  const saved={id:'44444444-4444-4444-4444-444444444444'};
+  const h=load({role:'field_sales',chatCard:saved});
+  await assert.rejects(h.actions.submitStarkNamedDiscountReview(form('request-chat')),e=>e.href.includes('chatApproval='+saved.id));
+  assert.deepEqual(h.chatCalls, [[quote,lead,fingerprint]]);
+  assert.equal(h.calls.length,0);
+  const unavailable=load({role:'field_sales'});
+  await assert.rejects(unavailable.actions.submitStarkNamedDiscountReview(form('request-chat')),e=>e.href.includes('quoteActionError'));
+  assert.equal(unavailable.calls.length,0);
 });
 test('a decision denied by the designated approver guard is not presented as success',async()=>{
   const h=load({role:'owner'});

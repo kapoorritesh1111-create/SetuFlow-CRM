@@ -1,3 +1,5 @@
+import { getCurrentWorkspace } from '@/lib/workspace/auth';
+import { canUseStarkChatProductionPilot } from '@/features/setu-chat/pilot';
 import { packagingQuantityDisplay } from '@/features/quotes/logic/packaging-quantity-display';
 import { resolveFrameQuotePresentation } from '@/lib/packaging-pricing-v5/customer-quote-unit';
 import StarkPackagingHsnPanel from './stark-packaging-hsn-panel';
@@ -7,7 +9,7 @@ import Link from 'next/link';
 import { defaultStarkValidity, starkCommercialDate, starkReviewChecks, STARK_DEFAULT_FREIGHT, STARK_DEFAULT_PAYMENT_TERMS, STARK_FREIGHT_LABELS, STARK_FREIGHT_OPTIONS, STARK_SHIPPING_SAME_AS_BILLING } from '@/lib/quotes/stark-review-readiness';
 import { createClient } from '@/lib/supabase/server';
 import { getStarkNamedDiscountReview, submitStarkNamedDiscountReview, type StarkNamedDiscountReview } from '@/features/packaging/server/stark-named-discount-actions';
-import { isSetuChatDiscountApprovalsPreview } from '@/features/setu-chat/discount-approval-contract';
+import { isSetuChatDiscountApprovalsEnabled } from '@/features/setu-chat/discount-approval-contract';
 import type { LeadProfileData } from '@/lib/queries/leads';
 import { createLeadQuoteDraftFromLead } from '@/features/quotes/server/lead-draft-actions';
 import QuoteProductRowsClient from './QuoteProductRowsClient';
@@ -138,9 +140,10 @@ function ReviewStep({ data, quote, embedded = false }: { data: LeadProfileData; 
     {embedded?null:<GuruCard title="Review tips" body="Check products, variants, terms, currency, FX, price basis, discounts, and approval state before the send gate." />}
   </section>;
 }
-function NamedStarkDiscountPanel({ status, quoteId, leadId, terms }: { status: StarkNamedDiscountReview | null; quoteId: string; leadId:string; terms:string }) {
+async function NamedStarkDiscountPanel({ status, quoteId, leadId, terms }: { status: StarkNamedDiscountReview | null; quoteId: string; leadId:string; terms:string }) {
   const state=status?.status;
-  const requestInChat=isSetuChatDiscountApprovalsPreview() && !status?.isApprover;
+  const requestInChat=isSetuChatDiscountApprovalsEnabled() && !status?.isApprover &&
+    (process.env.VERCEL_ENV !== 'production' || canUseStarkChatProductionPilot((await getCurrentWorkspace()).user?.id));
   if (state==='not_required') return null;
   if (state==='approved') return <p role="status" className="mt-4 rounded-card border border-success-border bg-success-bg p-4 text-sm font-semibold text-success-fg">The designated Stark approver approved this exact quote. Changing prices or terms requires another review.</p>;
   const text = !status?.isConfigured ? 'The designated Stark approver is not configured. Sharing stays blocked.'

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  canAccessStarkSetuChat, isSetuChatCoreEnabled, isSetuChatEntryPath, isSetuChatPricingHelpPreview,
+  canAccessStarkSetuChat, hasOwnStarkChatMembership, canUseStarkChatProductionPilot, isSetuChatCoreEnabled, isSetuChatEntryPath, isSetuChatPricingHelpPreview, isSetuChatPricingHelpEnabled,
   isSetuChatPreview, setuChatApprovalInboxPath, setuChatEntryLinks, setuChatInboxPath, STARK_CHAT_ORG,
 } from '../../src/features/setu-chat/pilot';
 
@@ -30,6 +30,26 @@ test('core Chat admits only the current active Stark member, not a tenant overri
   assert.equal(canAccessStarkSetuChat(STARK_CHAT_ORG, 'self', { ...member, is_active: false }), false);
   assert.equal(canAccessStarkSetuChat(STARK_CHAT_ORG, 'self', { ...member, is_active: null }), false);
 });
+test('a Production pilot admits only explicitly listed users and leaves Preview unchanged', () => {
+  const id='38e9e568-0d63-47d6-b8bf-c258dac8d80c';
+  assert.equal(canUseStarkChatProductionPilot(id, 'production', ''),false);
+  assert.equal(canUseStarkChatProductionPilot(id, 'production', '*'),false);
+  assert.equal(canUseStarkChatProductionPilot(id, 'production', id+',not-an-id'),true);
+  assert.equal(canUseStarkChatProductionPilot(id, 'production', 'other'+id),false);
+  assert.equal(canUseStarkChatProductionPilot(null, 'production', id),false);
+  assert.equal(canUseStarkChatProductionPilot(id, 'preview', ''),true);
+});
+
+test('only users with their own active Stark membership can request the Chat workspace switch', () => {
+  const stark = { organization_id: STARK_CHAT_ORG, user_id: 'ritesh', is_active: true };
+  const other = { ...stark, organization_id: 'other-org' };
+  assert.equal(hasOwnStarkChatMembership('ritesh', [other, stark]), true);
+  assert.equal(hasOwnStarkChatMembership('ritesh', [other, { ...stark, is_active: false }]), false);
+  assert.equal(hasOwnStarkChatMembership('support', [other, stark]), false);
+  assert.equal(hasOwnStarkChatMembership(null, [stark]), false);
+  assert.equal(hasOwnStarkChatMembership('ritesh', []), false);
+});
+
 test('middleware, sign-in, inbox and CRM launch use the same core availability', () => {
   const source = (file: string) => readFileSync(file, 'utf8');
   assert.match(source('middleware.ts'), /\|\| isSetuChatEntryPath\(pathname\)/);
@@ -38,7 +58,7 @@ test('middleware, sign-in, inbox and CRM launch use the same core availability',
     assert.match(source('src/app/setu-chat/' + path), /if \(!isSetuChatCoreEnabled\(\)\) notFound\(\)/);
   }
   assert.match(source('src/app/(app)/layout.tsx'), /isSetuChatCoreEnabled\(\) &&\s+canAccessStarkSetuChat\(/);
-  assert.match(source('src/app/setu-chat/inbox/page.tsx'), /if \(!canAccessStarkSetuChat\([^)]+\)\) notFound\(\)/);
+  assert.match(source('src/app/setu-chat/inbox/page.tsx'), /if \(!canAccessStarkSetuChat\([^)]+\)\) \{\s*if \(!hasOwnStarkChatMembership\([^)]+\)\) notFound\(\)/);
   assert.match(source('src/app/setu-chat/sign-in/page.tsx'), /<LoginForm next=\{next\}/);
   assert.match(source('src/app/setu-chat/inbox/page.tsx'), /if \(!workspace.user\) redirect\(entry.signIn\)/);
 });
@@ -70,6 +90,27 @@ test('Pricing Help stays off in the hosted core preview unless its data service 
   assert.equal(isSetuChatPricingHelpPreview('production','1','1'), false);
   assert.ok(isSetuChatPricingHelpPreview('preview','1','1'));
 });
+test('production Pricing Help takes its own explicit flag and active core', () => {
+  const cases = [
+    ['preview', '1', '1', '0', '0', true],
+    ['preview', '1', '0', '1', '1', false],
+    ['production', '1', '1', '1', '0', false],
+    ['production', '1', '1', '0', '1', false],
+    ['production', '0', '0', '1', '1', true],
+    ['production', '0', '0', '1', 'true', false],
+    ['development', '1', '1', '1', '1', false],
+  ] as const;
+  for (const [env, preview, feature, prod, prodFeature, expected] of cases)
+    assert.equal(isSetuChatPricingHelpEnabled(env, preview, feature, prod, prodFeature), expected);
+});
+
+test('Chat Pricing Help never requires switching on the broader Guru learning UI', () => {
+  const access = readFileSync('src/lib/setu-guru/learning-access.server.ts','utf8');
+  assert.match(access, /getChatPricingHelpAccess\(\)[\s\S]*!isSetuChatPricingHelpEnabled\(\)[\s\S]*loadNamedExpertAccess\(false, true\)/);
+  assert.match(access, /SETU_GURU_LEARNING_ENABLED !== '1'/);
+  assert.match(access, /requireOwnMembership && \(workspace.membership.organization_id !== GURU_STARK_ORG[\s\S]*workspace.membership.user_id !== userId/);
+});
+
 test('only a conversation ID can survive redirect or login return', () => {
   const id = '38e9e568-0d63-47d6-b8bf-c258dac8d80c';
   assert.equal(setuChatInboxPath(id), '/setu-chat/inbox?conversation=' + id);

@@ -52,7 +52,7 @@ async function main() {
       await page.goto(base+'/');
       const composer=page.getByRole('textbox',{name:'Ask a pricing question'});
       await composer.fill(question);
-      const send=page.getByRole('button',{name:'Send pricing question to Akshay'});
+      const send=page.getByRole('button',{name:'Send pricing question'});
       await send.click();
       await expect(page.getByRole('alert')).toContainText('wasn’t confirmed');
       await expect(composer).toHaveValue(question);

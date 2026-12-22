@@ -1,5 +1,6 @@
 import { revalidatePath } from 'next/cache';
 import { NextResponse, type NextRequest } from 'next/server';
+import { readDiscountApprovalAction } from '@/features/setu-chat/discount-approval-contract';
 import { getDiscountChatContext, listDiscountApprovalConversations, getDiscountApprovalThread, changeDiscountApprovalThread } from '@/features/setu-chat/discount-approval.server';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +12,7 @@ export async function GET(request: NextRequest) {
     const context = await getDiscountChatContext();
     if (!context) return json({ error: 'Approval Chat unavailable.' }, 404);
     const cardId = request.nextUrl.searchParams.get('approval');
-    if (!cardId) return json({ cards: await listDiscountApprovalConversations(context) });
+    if (cardId === null) return json({ cards: await listDiscountApprovalConversations(context) });
     const card = await getDiscountApprovalThread(context, cardId);
     return card ? json({ card }) : json({ error: 'Approval conversation unavailable.' }, 404);
   } catch {
@@ -21,11 +22,11 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   if (request.headers.get('origin') !== request.nextUrl.origin) return json({ error: 'Invalid request origin.' }, 403);
-  let body: { id?: unknown; command?: unknown } | null = null;
-  try { body = await request.json(); } catch { /* rejected below */ }
-  const id = body?.id;
-  const command = body?.command;
-  if (typeof id !== 'string' || (command !== 'approve' && command !== 'reject' && command !== 'read')) return json({ error: 'Invalid approval action.' }, 400);
+  const contentType = request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+  if (contentType !== 'application/json') return json({ error: 'Invalid approval action.' }, 415);
+  const action = readDiscountApprovalAction(await request.json().catch(() => null));
+  if (!action) return json({ error: 'Invalid approval action.' }, 400);
+  const { id, command } = action;
   try {
     const context = await getDiscountChatContext();
     if (!context) return json({ error: 'Approval Chat unavailable.' }, 404);

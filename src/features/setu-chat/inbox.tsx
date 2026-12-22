@@ -11,7 +11,7 @@ import { CHAT_CONVERSATION_ID, setuChatApprovalInboxPath, setuChatInboxPath, STA
 type Member = { id: string; name: string; role: string };
 type Conversation = { id: string; channel_key?: string; conversation_type?: string; entity_type?: string; title?: string; unread_count?: number; last_message_preview?: string };
 type Preference = { is_favorite: boolean; is_muted: boolean };
-type Filter = 'All' | 'Unread' | 'Direct' | 'Channels';
+type Filter = 'All' | 'Unread' | 'Direct' | 'Channels' | 'Approvals';
 
 function direct(row: Conversation) {
   return row.conversation_type === 'dm' || row.entity_type === 'guru_expert';
@@ -23,8 +23,8 @@ function titleFor(row: Conversation) {
 
 const actionClass = 'inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-ctl border border-line bg-surface-1 px-3 text-sm font-semibold text-content-primary hover:bg-surface-2 focus-visible:outline focus-visible:outline-2';
 
-export function SetuChatInbox({ userId, userName, initialConversation, initialApproval, approvalsEnabled = false, pricingHelpEnabled = false }: {
-  userId: string; userName: string; initialConversation?: string; initialApproval?: string; approvalsEnabled?: boolean; pricingHelpEnabled?: boolean;
+export function SetuChatInbox({ userId, userName, initialConversation, initialApproval, approvalsEnabled = false, pricingHelpEnabled = false, pushEnabled = false }: {
+  userId: string; userName: string; initialConversation?: string; initialApproval?: string; approvalsEnabled?: boolean; pricingHelpEnabled?: boolean; pushEnabled?: boolean;
 }) {
   const [rows, setRows] = useState<Conversation[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -162,13 +162,19 @@ export function SetuChatInbox({ userId, userName, initialConversation, initialAp
   const active = rows.find(row => row.id === selected);
   const query = search.trim().toLowerCase();
   const visible = rows.filter(row => {
+    if (filter === 'Approvals') return false;
     if (filter === 'Unread' && !(row.unread_count && row.unread_count > 0)) return false;
     if (filter === 'Direct' && !direct(row)) return false;
     if (filter === 'Channels' && direct(row)) return false;
     return !query || titleFor(row).toLowerCase().includes(query);
   }).sort((a, b) => Number(Boolean(prefs[b.id]?.is_favorite)) - Number(Boolean(prefs[a.id]?.is_favorite)));
   const people = members.filter(member => member.name.toLowerCase().includes(peopleSearch.trim().toLowerCase()));
-  const visibleApprovals = approvalFeed.cards.filter(card => (filter === 'All' || filter === 'Direct' || (filter === 'Unread' && card.unread)) && (!query || `quote ${card.quoteNumber}`.toLowerCase().includes(query)));
+  const filters: Filter[] = approvalsEnabled ? ['All', 'Unread', 'Direct', 'Channels', 'Approvals'] : ['All', 'Unread', 'Direct', 'Channels'];
+  const visibleApprovals = approvalFeed.cards.filter(card =>
+    (filter === 'All' || filter === 'Direct' || filter === 'Approvals' || (filter === 'Unread' && card.unread))
+    && (!query || `quote ${card.quoteNumber}`.toLowerCase().includes(query))
+  ).sort((a, b) => Number(b.canDecide) - Number(a.canDecide) || Number(b.unread) - Number(a.unread));
+  const unreadApprovals = approvalFeed.cards.filter(card => card.unread).length;
   const unread = rows.reduce((count, row) => count + (row.unread_count || 0), 0);
 
   return <main className="flex h-dvh min-h-0 flex-col overflow-hidden bg-surface-2 text-content-primary">
@@ -186,7 +192,7 @@ export function SetuChatInbox({ userId, userName, initialConversation, initialAp
     <div className="mx-auto flex min-h-0 w-full max-w-screen-2xl flex-1 overflow-hidden bg-surface-1">
       <aside aria-label="Conversations" className={`${screen === 'inbox' ? 'flex' : 'hidden'} w-full min-w-0 flex-col md:flex md:w-80 md:shrink-0 md:border-r md:border-line`}>
         <div className="shrink-0 space-y-3 border-b border-line p-4">
-          <div className="flex items-center justify-between gap-2"><h2 className="font-bold">Chats{unread > 0 ? ` · ${unread} unread` : ''}</h2>
+          <div className="flex items-center justify-between gap-2"><h2 className="font-bold">Chats{unread + unreadApprovals > 0 ? ` · ${unread + unreadApprovals} unread` : ''}</h2>
             <button className={actionClass} onClick={() => show('new')} type="button"><MessageSquarePlus size={17} aria-hidden /> New chat</button>
           </div>
           <label className="flex min-h-11 items-center gap-2 rounded-ctl border border-line px-3"><Search size={17} aria-hidden />
@@ -195,16 +201,18 @@ export function SetuChatInbox({ userId, userName, initialConversation, initialAp
           {pricingHelpEnabled && <button type="button" onClick={() => show('pricing')} className="flex min-h-12 w-full items-center gap-3 rounded-card border border-line bg-surface-2 px-3 text-left" aria-current={screen === 'pricing' ? 'page' : undefined}>
             <Sparkles size={18} aria-hidden /><span className="flex-1 text-sm font-semibold">Pricing Help</span><ChevronRight size={16} aria-hidden />
           </button>}
-          <div aria-label="Filter conversations" className="flex flex-wrap gap-2">{(['All','Unread','Direct','Channels'] as const).map(item =>
+          <div aria-label="Filter conversations" className="flex flex-wrap gap-2">{filters.map(item =>
             <button type="button" key={item} aria-pressed={filter === item} onClick={() => setFilter(item)}
               className={`min-h-11 rounded-ctl border border-line px-2.5 text-sm ${filter === item ? 'bg-surface-2 font-bold' : 'bg-surface-1'}`}>{item}</button>)}</div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto" aria-live="polite">
-          {!ready && !error && <p className="px-4 py-6 text-sm text-content-secondary">Loading conversations…</p>}
-          {ready && !visible.length && !visibleApprovals.length && <p className="px-4 py-6 text-sm text-content-secondary">{filter === 'Unread' && !query ? 'You’re all caught up.' : 'No conversations match.'}</p>}
+          {filter === 'Approvals' && approvalFeed.loading ? <p className="px-4 py-6 text-sm text-content-secondary">Loading approvals…</p> : null}
+          {filter === 'Approvals' && approvalFeed.error ? <p role="status" className="px-4 py-6 text-sm text-content-secondary">Approval requests could not be refreshed. <button type="button" className="underline" onClick={() => void approvalFeed.refresh()}>Retry</button></p> : null}
+          {!ready && !error && filter !== 'Approvals' && <p className="px-4 py-6 text-sm text-content-secondary">Loading conversations…</p>}
+          {(filter === 'Approvals' ? !approvalFeed.loading && !approvalFeed.error : ready) && !visible.length && !visibleApprovals.length && <p className="px-4 py-6 text-sm text-content-secondary">{filter === 'Unread' && !query ? 'You’re all caught up.' : filter === 'Approvals' ? 'No quote approvals match.' : 'No conversations match.'}</p>}
           {visibleApprovals.map(card => <button type="button" key={card.id} onClick={() => openApproval(card.id)} aria-current={screen === 'approval' && card.id === selectedApproval ? 'true' : undefined}
             className="flex min-h-16 w-full items-center gap-3 border-b border-line px-4 py-3 text-left hover:bg-surface-2">
-            <span className="min-w-0 flex-1"><strong className="block truncate text-sm">Quote {card.quoteNumber}</strong><span className="block truncate text-xs text-content-secondary">Private approval · Version {card.version}</span></span>
+            <span className="min-w-0 flex-1"><strong className="block truncate text-sm">Quote {card.quoteNumber}</strong><span className="block truncate text-xs text-content-secondary">{card.status === 'approved' ? 'Approved' : card.status === 'rejected' ? 'Rejected' : card.canDecide ? 'Needs your decision' : 'Pending review'}{card.version !== null ? ` · Version ${card.version}` : ''}</span></span>
             {card.unread && <span className="text-xs font-semibold text-content-secondary">New</span>}<ChevronRight aria-hidden size={16} />
           </button>)}
           {visible.map(row => <button type="button" key={row.id} onClick={() => open(row.id)} aria-current={row.id === selected ? 'true' : undefined}
@@ -243,7 +251,7 @@ export function SetuChatInbox({ userId, userName, initialConversation, initialAp
         </div>}
         {screen === 'account' && <div className="min-h-0 flex-1 overflow-auto p-5">
           <p className="font-semibold">{userName}</p><p className="mt-1 text-sm text-content-secondary">Stark Packmate</p>
-          {approvalsEnabled && <SetuChatPushSettings userId={userId} />}
+          {approvalsEnabled && pushEnabled && <SetuChatPushSettings userId={userId} />}
           <div className="mt-5 rounded-card border border-line p-4"><h3 className="font-semibold">Install SETU Chat</h3><p className="mt-1 text-sm text-content-secondary">On iPhone, open Share in Safari and choose Add to Home Screen. On desktop and Android, use your browser’s Install app option if available.</p></div>
         </div>}
         {pricingHelpEnabled && screen === 'pricing' && <div className="min-h-0 flex-1">

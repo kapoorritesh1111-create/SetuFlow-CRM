@@ -22,3 +22,19 @@ export function parsePricingHelpCases(payload: unknown): PricingHelpCase[] {
     }];
   });
 }
+
+
+const APPROVED_UNIT_COPY = {
+  roll_form_per_kg: 'Quote roll form per kilogram (kg). Use the approved calculator for the actual price.',
+  pouches_per_piece: 'Quote finished pouches per piece. Use the approved calculator for the actual price.',
+} as const;
+
+export type PricingHelpApprovedUnit = keyof typeof APPROVED_UNIT_COPY;
+
+export function parsePricingHelpApprovedUnit(value: unknown): PricingHelpApprovedUnit | null {
+  return value === 'roll_form_per_kg' || value === 'pouches_per_piece' ? value : null;
+}
+
+export function pricingHelpApprovedUnitCopy(unit: PricingHelpApprovedUnit) {
+  return APPROVED_UNIT_COPY[unit];
+}

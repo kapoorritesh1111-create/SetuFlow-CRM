@@ -5,18 +5,18 @@ import { createServiceRoleClient } from '@/lib/supabase/service-role';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { canShareStarkCustomerQuote } from '@/lib/workspace/permissions';
 import { sendSetuChatApprovalPush } from '@/lib/notifications/setu-chat-push.server';
-import { CHAT_CONVERSATION_ID, STARK_CHAT_ORG } from './pilot';
-import { isSetuChatDiscountApprovalsPreview, type ChatDiscountStatus, type DiscountApprovalSummary, type DiscountApprovalThreadModel } from './discount-approval-contract';
+import { canUseStarkChatProductionPilot, CHAT_CONVERSATION_ID, STARK_CHAT_ORG } from './pilot';
+import { isSetuChatDiscountApprovalsEnabled, type ChatDiscountApprovalCommand, type ChatDiscountStatus, type DiscountApprovalSummary, type DiscountApprovalThreadModel } from './discount-approval-contract';
 
 const fingerprintPattern = /^[a-f0-9]{64}$/;
-function uuid(value: string) { return CHAT_CONVERSATION_ID.test(value); }
+function uuid(value: unknown): value is string { return typeof value === 'string' && CHAT_CONVERSATION_ID.test(value); }
 
 export async function getDiscountChatContext() {
-  if (!isSetuChatDiscountApprovalsPreview()) return null;
+  if (!isSetuChatDiscountApprovalsEnabled()) return null;
   const workspace = await getWorkspaceAccess();
   const member = workspace.membership as typeof workspace.membership & { is_internal_support?: boolean };
   const id = workspace.user?.id;
-  if (!id || workspace.organization?.id !== STARK_CHAT_ORG || member?.user_id !== id ||
+  if (!id || !canUseStarkChatProductionPilot(id) || workspace.organization?.id !== STARK_CHAT_ORG || member?.user_id !== id ||
     member?.organization_id !== STARK_CHAT_ORG || member.is_active !== true || member.is_internal_support !== false) return null;
 
   const admin = createServiceRoleClient();
@@ -25,7 +25,9 @@ export async function getDiscountChatContext() {
   const { data: assignment, error } = await service.from('stark_quote_discount_approvers')
     .select('user_id').eq('organization_id', STARK_CHAT_ORG).maybeSingle();
   if (error) throw new Error('Discount reviewer unavailable');
-  return { id, reviewerId: assignment?.user_id as string | undefined, roles: workspace.currentRoles, service, user: await createClient() };
+  const reviewerId = uuid(assignment?.user_id) ? assignment.user_id : undefined;
+  if (process.env.VERCEL_ENV === 'production' && !canUseStarkChatProductionPilot(reviewerId)) return null;
+  return { id, reviewerId, roles: workspace.currentRoles, service, user: await createClient() };
 }
 
 type Context = NonNullable<Awaited<ReturnType<typeof getDiscountChatContext>>>;
@@ -68,7 +70,7 @@ type CardRow = {
 };
 type DecisionRow = {
   id: string; quote_id: string; quote_version_id: string; source_fingerprint: string;
-  status: ChatDiscountStatus; decided_at: string | null;
+  status: ChatDiscountStatus; decided_at: string | null; approval_cap: number | string;
 };
 function cardSelect(ctx: Context) {
   // Active reviewer and requester are the only possible viewers. An admin or
@@ -128,7 +130,7 @@ async function readCard(ctx: Context, cardId: string) {
   const quote = await assertQuoteVisible(ctx, card.quote_id, card.lead_id);
   if (!quote) return null;
   const decisionResult = await ctx.service.from('stark_quote_discount_decisions')
-    .select('id,quote_id,quote_version_id,source_fingerprint,status,decided_at')
+    .select('id,quote_id,quote_version_id,source_fingerprint,status,decided_at,approval_cap')
     .eq('organization_id', STARK_CHAT_ORG).eq('quote_id', card.quote_id).eq('id', card.id).maybeSingle();
   if (decisionResult.error) throw new Error('Approval decision unavailable');
   const decision = decisionResult.data as DecisionRow | null;
@@ -148,12 +150,23 @@ export async function getDiscountApprovalThread(ctx: Context, cardId: string): P
   const { card, decision, quote } = row;
   let stale = quote.current_version_id !== decision.quote_version_id;
   if (!stale) {
-    const { data, error } = await ctx.service.rpc('app_stark_quote_discount_review', {
-      p_org: STARK_CHAT_ORG, p_quote: card.quote_id, p_lead: card.lead_id, p_actor: ctx.id,
-      p_command: 'status', p_expected_fingerprint: null,
-    });
-    if (error) throw new Error('Approval decision unavailable');
-    stale = data?.[0]?.review_status !== decision.status || data?.[0]?.fingerprint !== decision.source_fingerprint;
+    const [review, policy] = await Promise.all([
+      ctx.service.rpc('app_stark_quote_discount_review', {
+        p_org: STARK_CHAT_ORG, p_quote: card.quote_id, p_lead: card.lead_id, p_actor: ctx.id,
+        p_command: 'status', p_expected_fingerprint: null,
+      }),
+      ctx.service.from('stark_pricing_discount_policy').select('approval_threshold_percent')
+        .eq('organization_id', STARK_CHAT_ORG).maybeSingle(),
+    ]);
+    if (review.error || policy.error) throw new Error('Approval decision unavailable');
+    // The canonical transaction binds both the quote fingerprint AND its policy
+    // cap. Identical amounts can have two pending snapshots when policy changes.
+    // This is a presentation guard only; the RPC checks the live cap under lock.
+    const rawCap = policy.data?.approval_threshold_percent;
+    const configuredCap = rawCap == null ? 5 : num(rawCap);
+    const currentCap = configuredCap === null ? null : Math.min(5, Math.max(0, configuredCap));
+    stale = currentCap === null || num(decision.approval_cap) !== currentCap ||
+      review.data?.[0]?.review_status !== decision.status || review.data?.[0]?.fingerprint !== decision.source_fingerprint;
   }
   const summary = summarize(ctx, card, decision);
   return {
@@ -170,7 +183,7 @@ export async function getDiscountApprovalThread(ctx: Context, cardId: string): P
   };
 }
 
-export async function changeDiscountApprovalThread(ctx: Context, cardId: string, command: 'approve' | 'reject' | 'read') {
+export async function changeDiscountApprovalThread(ctx: Context, cardId: string, command: ChatDiscountApprovalCommand) {
   const row = await readCard(ctx, cardId);
   if (!row || row.card.reviewer_id !== ctx.id || ctx.reviewerId !== ctx.id || row.card.requester_id === ctx.id) return null;
   if (command === 'read') {
@@ -179,6 +192,7 @@ export async function changeDiscountApprovalThread(ctx: Context, cardId: string,
     });
     return error ? { ok: false } : { ok: true };
   }
+  if (row.quote.current_version_id !== row.decision.quote_version_id) return { ok: false };
   const { data, error } = await ctx.service.rpc('app_s52_decide_stark_chat_discount_card', {
     p_org: STARK_CHAT_ORG, p_card: cardId, p_actor: ctx.id, p_command: command,
   });

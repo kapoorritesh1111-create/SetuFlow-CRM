@@ -2,13 +2,13 @@ import { notFound, redirect } from 'next/navigation';
 import { LoginForm } from '@/features/auth/components/login-form';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { isSetuChatCoreEnabled, setuChatEntryLinks } from '@/features/setu-chat/pilot';
-import { isSetuChatDiscountApprovalsPreview } from '@/features/setu-chat/discount-approval-contract';
+import { isSetuChatDiscountApprovalsEnabled } from '@/features/setu-chat/discount-approval-contract';
 
 export const dynamic = 'force-dynamic';
 
 export default async function ChatSignIn({ searchParams }: { searchParams?: { conversation?: string; approval?: string } }) {
   if (!isSetuChatCoreEnabled()) notFound();
-  const { inbox: next } = setuChatEntryLinks(searchParams, isSetuChatDiscountApprovalsPreview());
+  const { inbox: next } = setuChatEntryLinks(searchParams, isSetuChatDiscountApprovalsEnabled());
   const workspace = await getWorkspaceAccess();
   if (workspace.user) redirect(next);
   return <main className="mx-auto grid min-h-dvh max-w-md content-center p-5 text-content-primary">

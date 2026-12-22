@@ -462,6 +462,10 @@ export type Database = {
         Args: { p_organization_id: string; p_requester_id: string; p_expert_id: string; p_request_id: string; p_question: string };
         Returns: { case_id: string; conversation_id: string; message_id: string }[];
       };
+      app_s54_submit_chat_pricing_help: {
+        Args: { p_organization_id: string; p_requester_id: string; p_expert_id: string; p_request_id: string; p_question: string };
+        Returns: { case_id: string | null; conversation_id: string | null; message_id: string | null; approved_unit: string | null }[];
+      };
     };
     // The `lead_type` enum represents the type of lead.  Some tables (e.g. `pipelines`)
     // permit a value of 'both' to indicate the pipeline supports both buyers and suppliers.
