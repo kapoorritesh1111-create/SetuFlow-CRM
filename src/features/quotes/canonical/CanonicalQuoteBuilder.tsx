@@ -183,7 +183,9 @@ async function StarkReviewPanel({ data, quote, quoteActionError, saved }: { data
   const checks = starkReviewChecks({
     company: lead.company_name, contact: lead.contact_name, email: lead.email,
     phone: lead.whatsapp_number || lead.phone, customerMessage: version?.customer_message,
-    validUntil: version?.valid_until ?? quote.valid_until,
+    // The legacy parent creation path seeds seven days even when no terms
+    // were saved. Only the current quote version records the buyer's terms.
+    validUntil: version?.valid_until,
   });
   const blockers = error || !version ? ['saved terms could not be loaded'] : checks.missing;
   const canEdit = version && ['draft','compiled','in_review','approved'].includes(String(quote.status).toLowerCase())

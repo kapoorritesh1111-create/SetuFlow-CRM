@@ -28,7 +28,7 @@ export async function issueStarkQuoteCustomerPackage(input: {
   const required = starkReviewChecks({
     company: buyer.company_name, contact: buyer.contact_name, email: buyer.email,
     phone: buyer.whatsapp_number || buyer.phone,
-    customerMessage: context.source.version.customer_message, validUntil: context.validUntil,
+    customerMessage: context.source.version.customer_message, validUntil: context.source.version.valid_until,
   });
   if (required.missing.length) throw new Error('Before sharing, complete: ' + required.missing.join(', ') + '.');
   const origin = packageOrigin();

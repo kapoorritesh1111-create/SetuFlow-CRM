@@ -1,4 +1,4 @@
-import { readStarkCommercialTerms, STARK_DEFAULT_PAYMENT_TERMS, STARK_SHIPPING_SAME_AS_BILLING } from '@/lib/quotes/stark-review-readiness';
+import { defaultStarkValidity, readStarkCommercialTerms, STARK_DEFAULT_PAYMENT_TERMS, STARK_SHIPPING_SAME_AS_BILLING } from '@/lib/quotes/stark-review-readiness';
 import { starkPdfDelivery } from '@/lib/quotes/stark-pdf-delivery';
 import { readStarkPaymentQr } from '@/lib/quotes/stark-payment-qr.server';
 import { isStarkProofServiceLine, STARK_PROOF_ESTIMATE } from '@/lib/quotes/stark-proof-estimate';
@@ -716,7 +716,7 @@ async function buildStarkReferenceData(input: {
     proofEstimate, internalDraft: !input.secureReviewUrl,
     quoteNo: String(quote.quote_number ?? quote.id.slice(0, 8)),
     quoteDate: dateText(quoteVersion?.created_at ?? quote.created_at),
-    createdAt, validUntil: dateText(quoteVersion?.valid_until ?? quote.valid_until),
+    createdAt, validUntil: dateText(quoteVersion?.valid_until ?? (proofEstimate ? quote.valid_until : defaultStarkValidity())),
     seller: strings(org.legal_name || org.name, ...addressLines(org.registered_address),
       strings(org.city, org.postal_code, org.headquarters_country).join(', '),
       legal.cin ? 'CIN: ' + legal.cin : '',

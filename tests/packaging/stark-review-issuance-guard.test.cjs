@@ -28,6 +28,9 @@ test('version-pinned server package blocks missing details before issuance or PD
   inputRead={...empty,source:{version:{customer_message:'Payment terms: 50% advance, 50% before delivery\nFreight: At actuals'}}};
   await assert.rejects(issue({...input,buyer:{company_name:'TEST - ready'}}),/buyer contact/);
   assert.equal(calls,0);
+  await assert.rejects(issue(input),/valid-until date/);
+  assert.equal(calls,0,'Do not substitute legacy parent expiry for an unsaved terms date');
+  inputRead={...inputRead,source:{version:{...inputRead.source.version,valid_until:defaultStarkValidity()}}};
   const result=await issue(input);
   assert.equal(result.issuanceId,'fixture');
   assert.equal(calls,1);
