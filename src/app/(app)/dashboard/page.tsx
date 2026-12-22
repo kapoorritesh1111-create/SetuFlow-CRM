@@ -66,7 +66,7 @@ export default async function DashboardPage({
   }
 
   if (!rawMode && !searchParams?.notice) {
-    if (workspace.user && workspace.membership && !PACKAGING_REPORT_FILTER_KEYS.some(key => searchParams?.[key] !== undefined) && canOpenStarkOwnerBrief(workspace.organization?.id, workspace.canAccessAdmin)) {
+    if (workspace.user && workspace.membership && !PACKAGING_REPORT_FILTER_KEYS.some(key => searchParams?.[key] !== undefined) && canOpenStarkOwnerBrief(workspace.organization?.id, workspace.canAccessAdmin, (workspace.membership as { is_internal_support?: boolean }).is_internal_support === true)) {
       const ownerDashboard = await renderPackagingOwnerDashboard(workspace, searchParams, '/dashboard');
       if (ownerDashboard) return ownerDashboard;
     }

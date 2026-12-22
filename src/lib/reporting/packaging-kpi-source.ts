@@ -8,6 +8,8 @@ import { createClient } from '@/lib/supabase/server';
 import { createServiceRoleClient } from '@/lib/supabase/service-role';
 import { getOrganizationVerticals } from '@/lib/verticals/capability';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
+import { isVerifiedPlatformSupport } from '@/lib/workspace/platform-support';
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { createPackagingIdentityLookup, normalizePackagingChannel, selectFirstPackagingWins, type PackagingMemberIdentity, type PackagingProfileIdentity, type PackagingWinTransition as AttributedWin } from './packaging-attribution';
 import { summarizePackagingPipeline, type PackagingPipelineLead, type PackagingPipelineStage, type PackagingPipelineTransition } from './packaging-pipeline';
 import { summarizePackagingFollowups, type PackagingFollowup } from './packaging-followups';
@@ -42,15 +44,21 @@ function boundedRead<Q extends { abortSignal(signal: AbortSignal): Q }>(query: Q
   return query.abortSignal(budget.signal);
 }
 
-async function authorizedScope(options: { workspace: WorkspaceAccess; budget: FirstWinReadBudget } | null = null): Promise<Scope | null> {
+async function authorizedScope(options: { workspace: WorkspaceAccess; budget: FirstWinReadBudget } | null = null, access?: 'stark-owner-dashboard'): Promise<Scope | null> {
   const workspace = options?.workspace ?? await getWorkspaceAccess();
   const organization = workspace.organization;
   if (!organization || !workspace.user) return null;
   const organizationId = organization.id;
+  const member = workspace.membership as (NonNullable<WorkspaceAccess['membership']> & { is_internal_support?: boolean }) | null;
+  const verifiedStarkOwnerDashboardSupport = access === 'stark-owner-dashboard'
+    && organizationId === STARK_PACKMATE_ID && member?.organization_id === organizationId
+    && member.user_id === workspace.user.id && member.is_active === true && member.is_internal_support === true
+    && await isVerifiedPlatformSupport(workspace.user.id).catch(() => false);
+  if (access === 'stark-owner-dashboard' && member?.is_internal_support === true && !verifiedStarkOwnerDashboardSupport) return null;
   // Never derive the org from a query parameter or the browser's report request.
   const visibility = resolvePackagingVisibility({
     organizationId, userId: workspace.user.id, membership: workspace.membership,
-    roles: workspace.currentRoles,
+    roles: workspace.currentRoles, verifiedStarkOwnerDashboardSupport,
     configuredOrganizationIds: (process.env.SETU_PACKAGING_BI_ORGANIZATIONS ?? '').split(',').map(id => id.trim()).filter(Boolean),
   });
   if (!visibility || (options && visibility.tier !== 'corporate')) return null;
@@ -85,7 +93,7 @@ async function authorizedScope(options: { workspace: WorkspaceAccess; budget: Fi
       workspace.membership?.is_active === true, (workspace.membership as { is_internal_support?: boolean } | null)?.is_internal_support !== false), readBudget: options?.budget,
     canViewTrade: visibility.tier === 'corporate' && Boolean(grant.data?.some(row => row.module_key === 'trade_show' && row.enabled === true)),
     canViewProduction: visibility.tier === 'corporate' && Boolean(grant.data?.some(row => row.module_key === 'orders_compliance' && row.enabled === true)),
-    allowExports: visibility.tier === 'corporate' && !exports.error && exports.data?.allow_exports === true };
+    allowExports: !verifiedStarkOwnerDashboardSupport && visibility.tier === 'corporate' && !exports.error && exports.data?.allow_exports === true };
 
 }
 
@@ -892,8 +900,8 @@ async function loadCustomerInteractions(scope: Scope, period: PackagingKpiWindow
   return summarizeCustomerInteractions(scope.organizationId, buckets, incoming, outgoing, calls);
 }
 
-export async function loadPackagingReport(query?: PackagingReportSearch, purpose: 'view' | 'export' = 'view', detail: 'commercial' | 'pipeline' | 'operations' | 'evidence' | 'dashboard' | 'mobile-dashboard' | 'owner-overview' | 'owner-people' | null = null, includeInteractions = false) {
-  const scope = await authorizedScope();
+export async function loadPackagingReport(query?: PackagingReportSearch, purpose: 'view' | 'export' = 'view', detail: 'commercial' | 'pipeline' | 'operations' | 'evidence' | 'dashboard' | 'mobile-dashboard' | 'owner-overview' | 'owner-people' | null = null, includeInteractions = false, access?: 'stark-owner-dashboard') {
+  const scope = await authorizedScope(null, purpose === 'view' ? access : undefined);
   if (!scope || (purpose === 'export' && !scope.allowExports)) return null;
   const config = packagingReportingConfig(scope.organizationId);
   if (!config) return null;

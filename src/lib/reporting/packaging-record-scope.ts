@@ -1,3 +1,5 @@
+import { STARK_PACKMATE_ID } from '../quotes/stark-label-gst';
+
 /** S52-PBI-016. Authorization preparation for server-owned packaging report queries. */
 export type PackagingScopeMembership = {
   organization_id: string | null;
@@ -12,6 +14,8 @@ export type PackagingVisibilityInput = {
   configuredOrganizationIds?: readonly string[] | null;
   roles?: readonly string[] | null;
   membership?: PackagingScopeMembership | null;
+  /** Server-verified platform Support, for the Stark Owner dashboard read only. */
+  verifiedStarkOwnerDashboardSupport?: boolean;
 };
 
 export type PackagingVisibility = {
@@ -28,10 +32,13 @@ function validId(input: unknown): input is string {
 
 /** The application derives every input from its authenticated server workspace and rollout configuration. */
 export function resolvePackagingVisibility({
-  organizationId, userId, configuredOrganizationIds, roles, membership,
+  organizationId, userId, configuredOrganizationIds, roles, membership, verifiedStarkOwnerDashboardSupport,
 }: PackagingVisibilityInput): PackagingVisibility | null {
   if (!validId(organizationId) || !validId(userId) || !Array.isArray(configuredOrganizationIds) || !configuredOrganizationIds.includes(organizationId)) return null;
   if (membership?.is_active !== true || membership.organization_id !== organizationId || membership.user_id !== userId) return null;
+  if (organizationId === STARK_PACKMATE_ID && membership.is_internal_support === true && verifiedStarkOwnerDashboardSupport === true) {
+    return { tier: 'corporate', organizationId, userId };
+  }
   if (Array.isArray(roles) && roles.some(role => role === 'owner' || role === 'admin')) return { tier: 'corporate', organizationId, userId };
   if (membership.is_internal_support === true) return { tier: 'assigned', organizationId, userId };
   return null;

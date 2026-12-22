@@ -37,6 +37,26 @@ test('Stark owner and corporate admin gates preserve assigned/no-access, never e
   assert.equal(canViewStarkSalesRatings(other, ['owner'], true, false), false);
 });
 
+test('only verified active Stark Support may use the Owner dashboard read scope', () => {
+  const base = {
+    organizationId: stark, userId: user, configuredOrganizationIds: [stark, other], roles: ['support'],
+    membership: { organization_id: stark, user_id: user, is_active: true, is_internal_support: true },
+  };
+  assert.equal(resolvePackagingVisibility(base)?.tier, 'assigned');
+  assert.equal(resolvePackagingVisibility({...base, verifiedStarkOwnerDashboardSupport:true})?.tier, 'corporate');
+  assert.equal(resolvePackagingVisibility({...base, verifiedStarkOwnerDashboardSupport:false})?.tier, 'assigned');
+  assert.equal(resolvePackagingVisibility({...base, verifiedStarkOwnerDashboardSupport:true,
+    organizationId:other,membership:{...base.membership,organization_id:other}})?.tier, 'assigned');
+  for (const membership of [{...base.membership,is_active:false},{...base.membership,is_internal_support:false},{...base.membership,user_id:other}]) {
+    assert.equal(resolvePackagingVisibility({...base,membership,verifiedStarkOwnerDashboardSupport:true}),null);
+  }
+  assert.equal(canViewStarkSalesRatings(stark, ['owner'], true, true), false);
+  const loader=readFileSync('src/lib/reporting/packaging-kpi-source.ts','utf-8');
+  assert.match(loader,/await isVerifiedPlatformSupport\(workspace.user.id\)/);
+  assert.match(loader,/purpose === 'view' \? access : undefined/);
+  assert.match(loader,/allowExports: !verifiedStarkOwnerDashboardSupport/);
+});
+
 test('desktop home, direct owner brief and the mobile owner route wire to the same focused view', () => {
   for (const [file, route] of [
     ['src/app/(app)/dashboard/page.tsx', '/dashboard'],

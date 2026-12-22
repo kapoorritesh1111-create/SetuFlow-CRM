@@ -19,7 +19,7 @@ export async function renderPackagingOwnerDashboard(workspace: Workspace, search
   const ownerTrend = searchParams?.ownerTrend;
   const trendMetric = ownerTrend === 'inboundQualified' || ownerTrend === 'salesWon' ? ownerTrend : 'inquiriesStarted';
   const detail = view === 'overview' ? 'owner-overview' : view === 'products' ? 'commercial' : view === 'people' ? 'owner-people' : 'mobile-dashboard';
-  const report = await loadPackagingReport({ ...Object.fromEntries(dateParams), biMetric: trendMetric }, 'view', detail);
+  const report = await loadPackagingReport({ ...Object.fromEntries(dateParams), biMetric: trendMetric }, 'view', detail, false, support ? 'stark-owner-dashboard' : undefined);
   if (!report || report.assignedOnly) return null;
   const directory = report.summary.scorecard?.rows ?? [];
   const selectedPeople = directory.filter(item => requestedPeople.includes(item.userId)).map(item => item.userId);

@@ -3,7 +3,8 @@ import { renderPackagingOwnerDashboard } from '@/features/packaging-intelligence
 import { canOpenStarkOwnerBrief } from '@/features/packaging-intelligence/owner-brief';
 import Link from 'next/link';
 import { renderPackagingReportEntry } from '@/features/packaging-intelligence/components/packaging-report-entry';
-import { requireAdminWorkspace } from '@/lib/workspace/auth';
+import { notFound } from 'next/navigation';
+import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { createClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -28,13 +29,14 @@ const STARK_PACKMATE_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 
 export default async function MobileOwnerPage({ searchParams }: { searchParams?: Record<string, string | string[] | undefined> }) {
   // Server authorization is mandatory; hiding the card is not a permission boundary.
-  const workspace = await requireAdminWorkspace();
+  const workspace = await getWorkspaceAccess();
   if (!workspace.organization || !workspace.membership) return null;
   const organization = workspace.organization;
-  if (workspace.user && !PACKAGING_REPORT_FILTER_KEYS.some(key => searchParams?.[key] !== undefined) && canOpenStarkOwnerBrief(organization.id, workspace.canAccessAdmin)) {
+  if (workspace.user && !PACKAGING_REPORT_FILTER_KEYS.some(key => searchParams?.[key] !== undefined) && canOpenStarkOwnerBrief(organization.id, workspace.canAccessAdmin, (workspace.membership as { is_internal_support?: boolean }).is_internal_support === true)) {
     const ownerDashboard = await renderPackagingOwnerDashboard(workspace, searchParams, '/mobile/owner');
     if (ownerDashboard) return ownerDashboard;
   }
+  if (!workspace.canAccessAdmin) notFound();
   const supabase = await createClient();
   const [leadsResult, unassignedResult, quotesResult, teamResult, packaging] = await Promise.all([
     supabase.from('leads').select('id', { count: 'exact', head: true }).eq('organization_id', organization.id),
