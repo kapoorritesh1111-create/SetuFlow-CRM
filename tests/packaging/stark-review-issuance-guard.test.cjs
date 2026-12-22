@@ -23,9 +23,9 @@ test('version-pinned server package blocks missing details before issuance or PD
   try { issue=loadTs('../../src/lib/quotes/stark-quote-package.server.ts',__filename).issueStarkQuoteCustomerPackage; }
   finally { Module._load=old; }
   const input={admin:{},organizationId:'stark',quoteId:'quote',leadId:'lead',actorId:'user',buyer:{company_name:'TEST - ready',email:'internal@example.com'}};
-  await assert.rejects(issue(input),/payment terms, freight choice, shipping details/);
+  await assert.rejects(issue(input),/payment terms, freight choice/);
   assert.equal(calls,0);
-  inputRead={...empty,source:{version:{customer_message:'Payment terms: Net 15\nFreight: Customer pickup'}}};
+  inputRead={...empty,source:{version:{customer_message:'Payment terms: 50% advance, 50% before delivery\nFreight: At actuals'}}};
   await assert.rejects(issue({...input,buyer:{company_name:'TEST - ready'}}),/buyer contact/);
   assert.equal(calls,0);
   const result=await issue(input);

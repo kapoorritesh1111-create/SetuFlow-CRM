@@ -13,7 +13,7 @@ test('default is 30 calendar days in India and invalid or expired dates do not p
 });
 test('an unsaved default, absent buyer channel, implicit domestic shipping and placeholders are not ready', () => {
   const checks = starkReviewChecks({company:'Example', email:'wrong', customerMessage:'Delivery: Domestic (India)\nPayment terms: Not specified\nDispatch: Road transport'},now);
-  assert.deepEqual(checks.missing,['buyer contact','valid-until date','payment terms','freight choice','shipping details']);
+  assert.deepEqual(checks.missing,['buyer contact','valid-until date','payment terms','freight choice']);
   assert.equal(checks.validity,'');
 });
 test('preserves unrelated commercial terms and replaces stale freight choices deterministically', () => {
@@ -27,10 +27,13 @@ test('preserves unrelated commercial terms and replaces stale freight choices de
   assert.equal(checks.validity,'2027-03-14');
   assert.deepEqual(checks.missing,[]);
 });
-test('explicit pickup does not require a ship-to address; other choices do', () => {
-  const pickup=assembleStarkCommercialTerms('',{payment:'Net 15',shipping:'',freight:'Customer pickup'});
-  assert.deepEqual(starkReviewChecks({company:'Test buyer',phone:'+91 55555 00001',customerMessage:pickup,validUntil:defaultStarkValidity(now)},now).missing,[]);
-  assert.throws(()=>assembleStarkCommercialTerms('',{payment:'Net 15',shipping:'',freight:'At actuals'}),/shipping details/);
+test('blank shipping saves as billing for both delivery and pickup', () => {
+  for (const freight of ['Customer pickup','At actuals','Included']) {
+    const message=assembleStarkCommercialTerms('',{payment:'Net 15',shipping:'',freight});
+    assert.equal(readStarkCommercialTerms(message).shipping,'Same as billed to');
+    assert.deepEqual(starkReviewChecks({company:'Test buyer',phone:'+91 55555 00001',customerMessage:message,validUntil:defaultStarkValidity(now)},now).missing,[]);
+  }
   assert.throws(()=>assembleStarkCommercialTerms('',{payment:'Net 15\nFreight: Included',shipping:'Warehouse',freight:'At actuals'}),/payment terms/);
   assert.equal(readStarkCommercialTerms('Freight: Included\nShipping charges: At actuals').freight,'');
+  assert.equal(readStarkCommercialTerms('Dispatch: self pick up').freight,'Customer pickup');
 });

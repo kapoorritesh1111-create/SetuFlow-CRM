@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { STARK_DEFAULT_PAYMENT_TERMS } from '@/lib/quotes/stark-review-readiness';
 
 /**
  * S27-STARK — Quote Terms delivery fields. The original Terms step assumed
@@ -18,9 +19,11 @@ const labelCls = 'grid gap-2 text-xs font-black uppercase tracking-[0.12em] text
 export default function TermsDeliveryFields({
   defaultCurrency,
   defaultLeadTime,
+  stark = false,
 }: {
   defaultCurrency: string;
   defaultLeadTime: string;
+  stark?: boolean;
 }) {
   const [deliveryType, setDeliveryType] = useState<'domestic' | 'international'>('domestic');
 
@@ -64,7 +67,7 @@ export default function TermsDeliveryFields({
               <option value="rail">Rail freight</option>
             </select>
           </label>
-          <label className={labelCls}>Payment terms<input name="payment_terms" defaultValue="50% Advance, 50% Before Dispatch" className={inputCls} /></label>
+          <label className={labelCls}>Payment terms<input name="payment_terms" defaultValue={stark ? STARK_DEFAULT_PAYMENT_TERMS : "50% Advance, 50% Before Dispatch"} className={inputCls} /></label>
           <label className={labelCls}>Lead time<input name="lead_time" defaultValue={defaultLeadTime} className={inputCls} /></label>
           <label className={labelCls}>Tax note<input name="gst_note" defaultValue="GST extra as applicable" className={inputCls} /></label>
           <label className={labelCls}>Validity (days)<input name="validity_days" defaultValue="30" className={inputCls} /></label>

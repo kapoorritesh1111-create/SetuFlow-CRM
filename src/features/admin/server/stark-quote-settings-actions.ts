@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { MAX_STARK_PAYMENT_QR_BYTES, starkPaymentQrPng } from '@/lib/quotes/stark-payment-qr.server';
 import { writeAuditLog } from '@/lib/auditLog';
 import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -15,9 +16,11 @@ export type StarkQuoteSettings = {
   dispatch_lines: string[];
   bank: Record<BankKey, string>;
   footer: string;
+  payment_qr_png?: string;
 };
 
 type Row = { config: StarkQuoteSettings; updated_at: string };
+export type StarkQuoteSettingsView = Omit<StarkQuoteSettings, 'payment_qr_png'> & { hasPaymentQr: boolean };
 type Result = { status: 'idle' | 'saved' | 'error'; message?: string; revision?: string };
 type DbResponse = { data: Row | null; error: { code?: string } | null };
 type SelectResult = { maybeSingle(): PromiseLike<DbResponse> };
@@ -55,14 +58,17 @@ function settingsTable(): SettingsTable | null {
   return (admin as unknown as { from(name: string): SettingsTable }).from('stark_quote_document_settings');
 }
 
-export async function getStarkQuoteSettings(): Promise<{ config: StarkQuoteSettings | null; revision: string } | null> {
+export async function getStarkQuoteSettings(): Promise<{ config: StarkQuoteSettingsView | null; revision: string } | null> {
   const context = await requireAdminWorkspace();
   if (!(await supportedContext(context))) return null;
   const table = settingsTable();
   if (!table) return null;
   const { data, error } = await table.select('config,updated_at').eq('organization_id', STARK_PACKMATE_ID).maybeSingle();
   if (error) return null;
-  return { config: data?.config ?? null, revision: data?.updated_at ?? '' };
+  const config = data?.config;
+  const view = config ? { legal: config.legal, dispatch_lines: config.dispatch_lines, bank: config.bank,
+    footer: config.footer, hasPaymentQr: Boolean(config.payment_qr_png) } : null;
+  return { config: view, revision: data?.updated_at ?? '' };
 }
 
 function field(form: FormData, key: string, maxLength: number, multiline = false) {
@@ -123,6 +129,28 @@ export async function saveStarkQuoteSettings(_previous: Result, form: FormData):
     config = parseConfig(form);
     revision = field(form, 'revision', 40);
     if (revision && !Number.isFinite(Date.parse(revision))) return { status: 'error', message: 'Reload the settings before saving.' };
+    const file = form.get('payment_qr_file');
+    const replacing = file && typeof file !== 'string' && file.size > 0 ? file : null;
+    const removing = form.get('remove_payment_qr') === 'on';
+    if (replacing && removing) throw new Error('Choose either a replacement QR or remove the existing QR.');
+    if (replacing) {
+      if (config.bank.currency !== 'INR' || form.get('payment_qr_confirmed') !== 'on')
+        throw new Error('Use an INR account and confirm you verified the bank-issued payment QR.');
+      if (replacing.type !== 'image/png' || replacing.size > MAX_STARK_PAYMENT_QR_BYTES)
+        throw new Error('Use a square payment QR PNG under 160 KB.');
+      const image = Buffer.from(await replacing.arrayBuffer());
+      if (!starkPaymentQrPng(image)) throw new Error('Use a readable square payment QR PNG between 128 and 1024 pixels.');
+      config.payment_qr_png = image.toString('base64');
+    } else if (revision && !removing) {
+      const current = await table.select('config,updated_at').eq('organization_id', STARK_PACKMATE_ID).maybeSingle();
+      if (current.error || current.data?.updated_at !== revision) throw new Error('Another admin changed these settings. Reload before saving again.');
+      const old = current.data.config;
+      if (old.payment_qr_png) {
+        if ((Object.keys(config.bank) as BankKey[]).some(key => config.bank[key] !== old.bank?.[key]))
+          throw new Error('Replace or remove the payment QR before changing its bank instructions.');
+        config.payment_qr_png = old.payment_qr_png;
+      }
+    }
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : 'Check the quotation settings.' };
   }

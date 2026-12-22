@@ -1,6 +1,7 @@
 /* Calls real package + PDF route code through synthetic PostgREST. No network. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const QRCode = require('qrcode');
 const { createHash } = require('node:crypto');
 process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example.invalid';
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'synthetic';
@@ -106,7 +107,14 @@ const client = {
   },
 };
 (async()=>{
-  const packageInput={admin:client,organizationId:orgId,quoteId,leadId,actorId};
+  const paymentPng = await QRCode.toBuffer('SETU QA ONLY - NOT A PAYMENT', {width:256,margin:4});
+  fakeDB.stark_quote_document_settings = {data:{config:{
+    bank:{bank_name:'TEST bank',account_name:'TEST seller',account_number:'TEST BANK TRANSFER',currency:'INR'},
+    dispatch_lines:['TEST Seller Dispatch Road'],
+    payment_qr_png:paymentPng.toString('base64'),
+  }}};
+  const packageInput={admin:client,organizationId:orgId,quoteId,leadId,actorId,
+    buyer:{company_name:'TEST Buyer',email:'buyer@example.invalid'}};
   pricingReady=false;
   await assert.rejects(()=>issueStarkQuoteCustomerPackage(packageInput),/Confirm pricing approval/);
   assert.equal(issueWrites,0,'Missing HSN must not bypass the normal approval gate');
@@ -137,7 +145,9 @@ const client = {
   assert.doesNotMatch(pdf,/39239999/,'Never print the legacy line HSN in place of the verified registry code');
   assert.equal(pdf.includes('(39219099) Tj'),true);
   assert.match(pdf,/Client Order, Delivery & Rejection Policy follows/);
-  assert.match(pdf,/Scan or tap to review and approve/);
+  assert.match(pdf,/Approve this quote in Setu/);
+  assert.match(pdf,/\/PaymentQR Do/);
+  assert.doesNotMatch(pdf,/TEST BANK TRANSFER|TEST Seller Dispatch Road/);
   assert.match(pdf,/TEST Buyer/,'The buyer name survives a saved billing address');
   assert.match(pdf,/TEST Bill Road/);
   assert.match(pdf,/TEST Ship Road/);
@@ -170,6 +180,7 @@ const client = {
   saved = pricedIssuance;
   const originalWeight = source.lines[1].pricing_breakdown_json.roll_weight.finished_weight_kg;
   source.lines[1].pricing_breakdown_json.roll_weight.finished_weight_kg = 999;
+  delete fakeDB.stark_quote_document_settings.data.config.payment_qr_png;
   const archived = await readStarkQuotePdf(client,{quoteId, token:saved.review_token});
   assert.deepEqual(Buffer.from(archived.bytes),Buffer.from(pkg.bytes),'An issued PDF still returns the original bytes after quote data changes');
   source.lines[1].pricing_breakdown_json.roll_weight.finished_weight_kg = originalWeight;

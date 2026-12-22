@@ -65,10 +65,12 @@ function pngImage(buffer: Buffer): PdfImage | null {
 
   while (offset + 8 <= buffer.length) {
     const len = buffer.readUInt32BE(offset);
+    if (len > buffer.length - offset - 12) return null;
     const type = buffer.subarray(offset + 4, offset + 8).toString('ascii');
     const data = buffer.subarray(offset + 8, offset + 8 + len);
     offset += len + 12;
     if (type === 'IHDR') {
+      if (len !== 13) return null;
       imageWidth = data.readUInt32BE(0);
       imageHeight = data.readUInt32BE(4);
       bitDepth = data[8];
@@ -81,8 +83,11 @@ function pngImage(buffer: Buffer): PdfImage | null {
 
   if (!imageWidth || !imageHeight || bitDepth !== 8 || ![0, 2, 4, 6].includes(colorType)) return null;
   const channels = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 4 ? 2 : 4;
-  const raw = inflateSync(Buffer.concat(idats));
   const stride = imageWidth * channels;
+  const rawSize = (stride + 1) * imageHeight;
+  if (rawSize > 32 * 1024 * 1024) return null;
+  const raw = inflateSync(Buffer.concat(idats), { maxOutputLength: rawSize });
+  if (raw.length !== rawSize) return null;
   const imageRgb = Buffer.alloc(imageWidth * imageHeight * 3);
   const alpha = colorType === 4 || colorType === 6 ? Buffer.alloc(imageWidth * imageHeight) : null;
   let rawOffset = 0;
@@ -92,6 +97,7 @@ function pngImage(buffer: Buffer): PdfImage | null {
 
   for (let y = 0; y < imageHeight; y += 1) {
     const filter = raw[rawOffset];
+    if (filter > 4) return null;
     rawOffset += 1;
     const row = unfilterPngRow(filter, raw.subarray(rawOffset, rawOffset + stride), prev, channels);
     rawOffset += stride;

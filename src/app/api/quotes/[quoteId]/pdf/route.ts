@@ -1,3 +1,6 @@
+import { readStarkCommercialTerms, STARK_DEFAULT_PAYMENT_TERMS, STARK_SHIPPING_SAME_AS_BILLING } from '@/lib/quotes/stark-review-readiness';
+import { starkPdfDelivery } from '@/lib/quotes/stark-pdf-delivery';
+import { readStarkPaymentQr } from '@/lib/quotes/stark-payment-qr.server';
 import { isStarkProofServiceLine, STARK_PROOF_ESTIMATE } from '@/lib/quotes/stark-proof-estimate';
 import { packagingQuantityDisplay } from '@/features/quotes/logic/packaging-quantity-display';
 import { resolveStarkPackagingIdentity, resolveVerifiedStarkPackagingHsn } from '@/lib/quotes/stark-item-identity';
@@ -666,12 +669,12 @@ async function ownCreatorPhoto(db: any, avatar: unknown, userId: string): Promis
 async function buildStarkReferenceData(input: {
   quote: any; quoteVersion: any; db: any; org: any; leadRow: any; creatorProfile: any;
   rows: PdfRow[]; lines: any[]; charges: any[]; tax: number; logoImage: PdfImage | null;
-  reviewQrImage: PdfImage | null; secureReviewUrl?: string; currency: string; currentCustomerMessage: string;
+  reviewQrImage: PdfImage | null; frozen: boolean; secureReviewUrl?: string; currency: string; currentCustomerMessage: string;
   volumeSuggestions: string[]; leadTime: string; paymentTerms: string; deliveryTerms: string; exportDestination: string; freightNote: string;
 }): Promise<StarkReferencePdfData> {
   const { quote, quoteVersion, db, org, leadRow, creatorProfile, currency } = input;
   const organizationId = String(quote.organization_id ?? org.id);
-  const admin = createAdminSupabaseClient() as any;
+  const admin = input.frozen ? db : createAdminSupabaseClient() as any;
   const actorId = quote.created_by ?? quoteVersion?.created_by;
   const creatorMatches = Boolean(actorId && creatorProfile?.id === actorId);
   const [settingsResult, creatorMembership] = await Promise.all([
@@ -695,7 +698,9 @@ async function buildStarkReferenceData(input: {
   const proofEstimate = organizationId === STARK_PACKMATE_ID && quoteMeta.estimate_kind === STARK_PROOF_ESTIMATE;
   const billing = addressLines(quoteMeta.billing_address ?? leadMeta.billing_address);
   const shipping = addressLines(quoteMeta.shipping_address ?? leadMeta.shipping_address);
-  const storedTerms = commercialValue(input.currentCustomerMessage, 'Payment terms');
+  const delivery = starkPdfDelivery(input.currentCustomerMessage, shipping, strings(settings.dispatch_lines), billing, input.exportDestination);
+  const paymentQrImage = !proofEstimate && bankMatchesCurrency ? readStarkPaymentQr(settings.payment_qr_png, currency) : null;
+  const storedTerms = readStarkCommercialTerms(input.currentCustomerMessage).payment || (proofEstimate ? '' : input.paymentTerms);
   const totals = summarizeStarkQuote(currency, input.lines, input.charges, input.tax);
   const fraction = new Intl.NumberFormat('en', {style:'currency',currency}).resolvedOptions().maximumFractionDigits ?? 2;
   const formatMoney = (value: number, isRate = false) => (currency === 'INR' ? '₹' : currency + ' ') +
@@ -708,7 +713,7 @@ async function buildStarkReferenceData(input: {
     timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(amountDate) + ' IST';
   return {
-    proofEstimate, internalDraft: proofEstimate,
+    proofEstimate, internalDraft: !input.secureReviewUrl,
     quoteNo: String(quote.quote_number ?? quote.id.slice(0, 8)),
     quoteDate: dateText(quoteVersion?.created_at ?? quote.created_at),
     createdAt, validUntil: dateText(quoteVersion?.valid_until ?? quote.valid_until),
@@ -718,8 +723,9 @@ async function buildStarkReferenceData(input: {
       [org.tax_id ? 'GSTIN: ' + org.tax_id : '', legal.pan ? 'PAN: ' + legal.pan : ''].filter(Boolean).join(' | '),
       strings(org.contact_email, org.contact_phone).join(' | ')),
     creator, creatorImage, creatorAvatarIsIllustration: Boolean(!photo && creatorImage), billedTo: [...new Set(strings(leadRow?.company_name, ...billing, leadRow?.contact_name, leadRow?.email, leadRow?.phone))],
-    shippedTo: shipping,
-    shippingDetails: strings(settings.dispatch_lines, input.exportDestination ? 'Destination: ' + input.exportDestination : ''),
+    shippedTo: delivery.buyer,
+    shippingDetails: delivery.shipping,
+    customerPickup: delivery.pickup,
     rows: input.rows.map(row => ({
       product: row.product, size: row.size, details: [...(row.estimatedOutputLabel ? [row.estimatedOutputLabel] : []), ...(row.referenceDetails ?? [])],
       itemCode: row.itemCode, hsn: row.hsn,
@@ -729,7 +735,8 @@ async function buildStarkReferenceData(input: {
       total: formatMoney(row.total),
     })),
     alternatives: input.volumeSuggestions,
-    bankDetails: !proofEstimate && bankMatchesCurrency ? strings(bank.account_name && 'A/c Name: ' + bank.account_name,
+    paymentQrImage,
+    bankDetails: !proofEstimate && !paymentQrImage && bankMatchesCurrency ? strings(bank.account_name && 'A/c Name: ' + bank.account_name,
       bank.account_number && 'A/c No: ' + bank.account_number, bank.bank_name && 'Bank Name: ' + bank.bank_name,
       bank.branch && 'Branch: ' + bank.branch, bank.ifsc && 'IFSC: ' + bank.ifsc,
       bank.swift_code && 'SWIFT: ' + bank.swift_code, bank.iban && 'IBAN: ' + bank.iban,
@@ -751,8 +758,8 @@ async function buildStarkReferenceData(input: {
         'PO / special notes: ' + commercialValue(input.currentCustomerMessage, 'PO / special notes'),
     ).join(' | ') : strings(strings(storedTerms && 'Payment terms: ' + storedTerms,
       commercialValue(input.currentCustomerMessage,'Lead time') && 'Lead time: ' + input.leadTime,
-      input.deliveryTerms, STARK_PACKMATE_POLICY[2].points[0]).join(' | '), input.freightNote).join('\n'),
-    footer: typeof settings.footer === 'string' ? settings.footer : '',
+      delivery.pickup ? 'Customer pickup' : readStarkCommercialTerms(input.currentCustomerMessage).freight === 'Included' ? 'Freight included' : '', STARK_PACKMATE_POLICY[2].points[0]).join(' | '), input.freightNote).join('\n'),
+    footer: typeof settings.footer === 'string' && (!/^Freight charges are not included in this quotation and will be added separately at the time of dispatch\.?$/i.test(settings.footer.trim()) || input.freightNote) ? settings.footer : '',
     logoImage: input.logoImage, onlineQuoteQrImage: input.reviewQrImage, reviewUrl: input.secureReviewUrl,
   };
 }
@@ -1062,12 +1069,13 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
   });
   const currentCustomerMessage = text(quoteVersion?.customer_message, '');
   const isStark = isStarkPackmateOrganization(org);
-  const paymentTerms = commercialValue(currentCustomerMessage, 'Payment terms') || (isStark && domesticQuote ? '50% Advance, 50% Before Dispatch' : '');
+  const starkTerms = isStark ? readStarkCommercialTerms(currentCustomerMessage) : null;
+  const paymentTerms = (starkTerms ? starkTerms.payment : commercialValue(currentCustomerMessage, 'Payment terms')) ||
+    (isStark && domesticQuote ? STARK_DEFAULT_PAYMENT_TERMS : '');
   const leadTime = commercialValue(currentCustomerMessage, 'Lead time') || (isStark && domesticQuote ? '15 working days after advance payment, final artwork approval and technical inputs' : '');
-  const shippingDetails = isStark ? commercialValue(currentCustomerMessage, 'Shipping details') : '';
-  const freightSelection = isStark ? commercialValue(currentCustomerMessage, 'Freight') : '';
+  const freightSelection = starkTerms?.freight || '';
   const deliveryTerms = [
-    shippingDetails || commercialValue(currentCustomerMessage, 'Delivery'),
+    starkTerms ? (freightSelection === 'Customer pickup' || starkTerms.shipping === STARK_SHIPPING_SAME_AS_BILLING ? '' : starkTerms.shipping) : commercialValue(currentCustomerMessage, 'Delivery'),
     freightSelection === 'Customer pickup' ? 'Customer pickup' : commercialValue(currentCustomerMessage, 'Dispatch'),
     freightSelection === 'Included' ? 'Freight included' : '',
   ].filter(Boolean).join(' - ');
@@ -1118,7 +1126,7 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
       const reference = await buildStarkReferenceData({
         quote, quoteVersion, db, org, leadRow, creatorProfile: leadOwnerProfile,
         rows, lines, charges: optionalCharges ?? [], tax: v5TaxTotal, logoImage,
-        reviewQrImage, secureReviewUrl, currency, currentCustomerMessage,
+        reviewQrImage, frozen: Boolean(frozenRender), secureReviewUrl, currency, currentCustomerMessage,
         volumeSuggestions, leadTime, paymentTerms, deliveryTerms, freightNote,
         exportDestination: domesticQuote ? '' : text(quote.destination_port ?? freight?.destination_port,''),
       });

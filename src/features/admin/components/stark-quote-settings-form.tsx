@@ -1,7 +1,7 @@
 'use client';
 
 import { useFormState, useFormStatus } from 'react-dom';
-import { saveStarkQuoteSettings, type StarkQuoteSettings } from '@/features/admin/server/stark-quote-settings-actions';
+import { saveStarkQuoteSettings, type StarkQuoteSettingsView } from '@/features/admin/server/stark-quote-settings-actions';
 
 const inputClass = 'mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900';
 const legendClass = 'px-1 text-sm font-bold text-slate-900';
@@ -28,7 +28,7 @@ function Save() {
   </button>;
 }
 
-export function StarkQuoteSettingsForm({ config, revision }: { config: StarkQuoteSettings | null; revision: string }) {
+export function StarkQuoteSettingsForm({ config, revision }: { config: StarkQuoteSettingsView | null; revision: string }) {
   const [state, formAction] = useFormState(saveStarkQuoteSettings, { status: 'idle' });
   return <form action={formAction} className="grid gap-4" autoComplete="off">
     <input type="hidden" name="revision" value={state.revision ?? revision} readOnly />
@@ -44,11 +44,19 @@ export function StarkQuoteSettingsForm({ config, revision }: { config: StarkQuot
     <fieldset className="grid gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-2">
       <legend className={legendClass}>Customer payment instructions</legend>
       <p className="text-sm text-slate-600 sm:col-span-2">
-        Only Stark Packmate owners, admins, and verified support working in Stark Packmate can edit these instructions. Once saved, they can appear as text on quotation PDFs that use this currency. Already issued PDFs keep their original details.
+        Only Stark Packmate owners, admins, and verified support working in Stark Packmate can edit these instructions. Already issued PDFs keep their original details.
       </p>
       <p className="text-sm text-slate-600 sm:col-span-2">
-        The quotation QR opens the quote for review and approval. This form does not create a payment QR.
+        The approval QR opens the quote in Setu. For INR quotes, an optional bank-issued payment QR replaces the printed bank details. Without a payment QR, the existing bank instructions remain.
       </p>
+      <div className="space-y-2 sm:col-span-2">
+        <label className="block text-sm font-semibold">Bank-issued payment QR {!config?.hasPaymentQr ? '(optional)' : '(currently saved)'}
+          <input className={inputClass} type="file" name="payment_qr_file" accept="image/png" />
+        </label>
+        <p className="text-xs text-slate-600">Upload the bank’s static, reusable QR with no fixed amount. Square PNG, 128–1024 pixels, under 160 KB.</p>
+        <label className="flex gap-2 text-xs"><input type="checkbox" name="payment_qr_confirmed" />I scanned this QR and verified it shows Stark Packmate as the payee, with no preset amount.</label>
+        {config?.hasPaymentQr && <label className="flex gap-2 text-xs"><input type="checkbox" name="remove_payment_qr" />Remove the saved payment QR.</label>}
+      </div>
       {bankFields.map(([name, label, maxLength]) => <Field key={name} name={name} label={label} maxLength={maxLength} value={config?.bank?.[name]} />)}
       <label className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-950 sm:col-span-2">
         <input type="checkbox" className="mt-1" name="bank_publication_confirmed" />

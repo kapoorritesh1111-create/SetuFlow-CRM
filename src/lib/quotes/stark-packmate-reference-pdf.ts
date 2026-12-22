@@ -19,6 +19,7 @@ export type StarkReferencePdfData = {
   billedTo: string[];
   shippedTo: string[];
   shippingDetails: string[];
+  customerPickup?: boolean;
   rows: {
     product: string;
     size?: string;
@@ -40,6 +41,7 @@ export type StarkReferencePdfData = {
   logoImage?: PdfImage | null;
   creatorImage?: PdfImage | null;
   creatorAvatarIsIllustration?: boolean;
+  paymentQrImage?: PdfImage | null;
   onlineQuoteQrImage?: PdfImage | null;
   reviewUrl?: string;
 };
@@ -107,7 +109,7 @@ const BOLD_WIDTHS = [
 ];
 const CP1252 = new Map(Array.from('€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ').map((ch, i) => [ch, 128 + i]));
 
-type ImageName = 'Logo' | 'Creator' | 'OnlineQuoteQR' | 'Packaging';
+type ImageName = 'Logo' | 'Creator' | 'OnlineQuoteQR' | 'PaymentQR' | 'Packaging';
 type Alignment = 'left' | 'center' | 'right';
 type Style = { size: number; bold?: boolean; color?: string };
 type StyledLine = Style & { text: string };
@@ -333,8 +335,9 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   const logoAsset = data.logoImage ?? bundledStarkQuoteLogo();
   if (logoAsset) images.Logo = logoAsset;
   if (data.creatorImage && !data.creatorAvatarIsIllustration) images.Creator = data.creatorImage;
-  const approvalUrl = data.proofEstimate ? null : reviewHref(data.reviewUrl);
+  const approvalUrl = data.internalDraft || data.proofEstimate ? null : reviewHref(data.reviewUrl);
   if (approvalUrl && data.onlineQuoteQrImage) images.OnlineQuoteQR = data.onlineQuoteQrImage;
+  if (!data.proofEstimate && data.paymentQrImage) images.PaymentQR = data.paymentQrImage;
 
   function addPage(quote = true) {
     page = new Canvas();
@@ -352,7 +355,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
   function title(y: number) {
     print(page, L, y + 20.4, documentTitle, S(data.proofEstimate ? 22 : 25, true, NAVY));
     page.rect(L, y + 27, 69, 1.1, BRAND_GOLD_RULE);
-    print(page, L, y + 40, BRAND_MOTTO, S(9, false, BRAND_GOLD));
+    print(page, L, y + 35, BRAND_MOTTO, S(9, false, BRAND_GOLD));
   }
 
   function logo(top: number, w: number, h: number) {
@@ -434,7 +437,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     const art = bundledStarkPackagingHero();
     if (art) {
       const top = y - 10;
-      const height = 56;
+      const height = 49;
       const artHeight = height - 2;
       const artWidth = artHeight * art.width / art.height;
       images.Packaging = art;
@@ -444,12 +447,12 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     }
   }
   title(y);
-  y += 47;
+  y += 49;
 
   const savedParties = [
     { label: 'Billed to:', values: data.billedTo },
     { label: 'Shipped to:', values: data.shippedTo },
-    { label: 'Shipping Details:', values: data.shippingDetails },
+    { label: data.customerPickup ? 'Pickup location:' : 'Shipping details:', values: data.shippingDetails },
   ].filter(({ values }) => values.some(value => clean(value)));
   const partyWidth = BODY / Math.max(1, savedParties.length);
   const partyX = savedParties.map((_, i) => L + partyWidth * i);
@@ -521,15 +524,18 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     y += fullHeight;
   }
 
-  y += 9;
+  y += 7;
   const financeX = 350;
   const customFooter = clean(data.footer);
   const footerLines = wrap(customFooter, BODY - 24, S(8, true, NAVY));
   const footerHeight = footerLines.length ? Math.max(28, footerLines.length * 11 + 12) : 0;
-  const overviewHeight = images.OnlineQuoteQR ? 88 : 0;
-  const bankX = images.OnlineQuoteQR ? L + 95 : L + 4;
-  const bankOffset = images.OnlineQuoteQR ? 48 : 11;
-  const bankLines = data.bankDetails?.some((value) => clean(value))
+  const approvalHeight = images.OnlineQuoteQR ? 88 : 0;
+  const paymentHeight = images.PaymentQR ? 88 : 0;
+  const cardGap = approvalHeight && paymentHeight ? 8 : 0;
+  const overviewHeight = approvalHeight + cardGap + paymentHeight;
+  const bankX = L + 10;
+  const bankOffset = approvalHeight ? approvalHeight + 18 : 13;
+  const bankLines = !images.PaymentQR && data.bankDetails?.some((value) => clean(value))
     ? [{ ...S(9, true), text: 'Bank Details' }, ...linesFrom(data.bankDetails, financeX - bankX - 12, S(8.35, false, MUTED))]
     : [];
   const totalLayouts = data.totals.map(({ label, value, emphasis }) => {
@@ -540,7 +546,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     return { left, right, emphasis, lineHeight, height: Math.max(1, left.length, right.length) * lineHeight + 6.2 };
   });
   const financeMin = overviewHeight || 62;
-  const financeHeight = Math.max(financeMin, overviewHeight, bankOffset + bankLines.length * 11.45 + 9, totalLayouts.reduce((sum, row) => sum + row.height, 13));
+  const financeHeight = Math.max(financeMin, overviewHeight, bankLines.length ? bankOffset + bankLines.length * 11.45 + 9 : 0, totalLayouts.reduce((sum, row) => sum + row.height, 13));
   const amountText = clean(data.amountInWords);
   const noteText = clean(data.commercialNote);
   // Keep the selected-price block and its QR together. Do not preflight
@@ -556,13 +562,20 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     const extra = firstFinance ? overviewHeight : 0;
     if (top + Math.max(24, extra) > BOTTOM) { continuation('summary'); top = y; }
     if (firstFinance && images.OnlineQuoteQR) {
-      page.roundedRect(L, top, financeX - L - 11, overviewHeight, 6, QUOTE_CARD, RULE);
+      page.roundedRect(L, top, financeX - L - 11, approvalHeight, 6, QUOTE_CARD, RULE);
       page.image('OnlineQuoteQR', images.OnlineQuoteQR, L + 8, top + 5, 78, 78, true);
-      print(page, L + 95, top + 17, 'View quote online', S(10.2, true, BLUE));
-      print(page, L + 95, top + 31, 'Scan or tap to review and approve.', S(8.2, false, BODY_TEXT));
-      if (!bankLines.length) print(page, L + 95, top + 46, 'Opens the secure quotation page.', S(7.6, false, MUTED));
-      if (approvalUrl) page.links.push({ x: L + 8, y: top + 4, w: financeX - L - 24, h: 36, url: approvalUrl });
-      if (approvalUrl) page.links.push({ x: L + 8, y: top + 40, w: 78, h: 43, url: approvalUrl });
+      print(page, L + 95, top + 24, 'Approve this quote in Setu', S(10.2, true, BLUE));
+      print(page, L + 95, top + 40, 'Scan or tap to open the secure quote.', S(8.2, false, BODY_TEXT));
+      print(page, L + 95, top + 56, 'Approval is separate from payment.', S(7.6, false, MUTED));
+      if (approvalUrl) page.links.push({ x: L + 4, y: top + 4, w: financeX - L - 18, h: approvalHeight - 8, url: approvalUrl });
+    }
+    if (firstFinance && images.PaymentQR) {
+      const paymentTop = top + approvalHeight + cardGap;
+      page.roundedRect(L, paymentTop, financeX - L - 11, paymentHeight, 6, WHITE, RULE);
+      page.image('PaymentQR', images.PaymentQR, L + 8, paymentTop + 5, 78, 78, true);
+      print(page, L + 95, paymentTop + 24, 'Pay Stark Packmate', S(10.2, true, BLUE));
+      print(page, L + 95, paymentTop + 40, 'Scan the bank-issued payment QR.', S(8.2, false, BODY_TEXT));
+      print(page, L + 95, paymentTop + 56, 'Follow the payment terms on this quote.', S(7.6, false, MUTED));
     }
     let bankY = top + (bankLines.length && firstFinance ? bankOffset : 11);
     while (bankAt < bankLines.length && bankY + 4 <= BOTTOM) {
@@ -592,7 +605,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
     if (bankAt < bankLines.length || totalAt < totalLayouts.length) { continuation('summary'); top = y; }
   } while (bankAt < bankLines.length || totalAt < totalLayouts.length);
 
-  y += 8;
+  y += images.PaymentQR ? 14 : 8;
   function labeledParagraph(label: string, text: string, bold = false) {
     if (!text) return;
     const style = S(7.75, bold);
@@ -612,7 +625,7 @@ export function renderStarkReferencePdf(data: StarkReferencePdfData): Buffer {
 
   let hasOptionContinuation = false;
   const continueOptions = () => { continuation('options'); hasOptionContinuation = true; };
-  const options = (data.alternatives ?? []).filter(value => clean(value));
+  const options = (data.alternatives ?? []).filter(value => clean(value)).flatMap(value => data.rows.length === 1 ? value.split(' | ') : [value]);
   if (options.length) {
     const style = S(7.85, false, BODY_TEXT);
     const optionLine = 10.4;
