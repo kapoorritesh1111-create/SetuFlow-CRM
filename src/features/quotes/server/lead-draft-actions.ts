@@ -57,6 +57,7 @@ export async function createLeadQuoteDraftFromLead(formData: FormData): Promise<
 
   const leadId = readFormText(formData, 'lead_id');
   const sourceQuoteId = readFormText(formData, 'source_quote_id') || null;
+  const startFromRequirements = readFormText(formData, 'start_from_requirements') === 'true';
   const forceNew = readFormText(formData, 'force_new') === 'true';
 
   if (!leadId) redirect('/leads?quoteDraftError=missing-lead');
@@ -196,5 +197,5 @@ export async function createLeadQuoteDraftFromLead(formData: FormData): Promise<
   });
 
   await revalidateLeadQuotePaths(leadId);
-  redirect(`/leads/${leadId}/quote?quoteId=${draft.quote_id}&step=1${sourceQuoteId?'&saved=revision':''}`);
+  redirect(`/leads/${leadId}/quote?quoteId=${draft.quote_id}&step=1${sourceQuoteId?'&saved=revision':startFromRequirements && workspace.organization.id === 'b97913cb-3b95-4247-8ced-ffdc0d392d2a' ? '&start=requirements' : ''}`);
 }

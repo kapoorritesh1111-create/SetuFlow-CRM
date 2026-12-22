@@ -48,7 +48,7 @@ async function getQuoteContext(formData: FormData, allowApprovalPending = false)
   const leadId = text(formData.get('lead_id'));
   if (!quoteId || !leadId) throw new Error('Quote and lead are required.');
   const supabase: any = await createClient();
-  const { data: quote, error } = await supabase.from('quotes').select('id, lead_id, organization_id, status, currency, display_currency, current_version_id, approval_required').eq('organization_id', workspace.organization.id).eq('lead_id', leadId).eq('id', quoteId).maybeSingle();
+  const { data: quote, error } = await supabase.from('quotes').select('id, lead_id, organization_id, status, currency, display_currency, current_version_id, approval_required, sent_version_id, industry_metadata').eq('organization_id', workspace.organization.id).eq('lead_id', leadId).eq('id', quoteId).maybeSingle();
   if (error || !quote?.id) throw new Error(error?.message ?? 'Quote not found.');
   if (HARD_LOCKED.has(String(quote.status || '').toLowerCase())) throw new Error('This quote is locked. Create a new quote instead.');
   let version: any = null;
@@ -115,8 +115,26 @@ export async function saveCanonicalQuotePricing(formData: FormData) { const lead
 export async function saveCanonicalQuoteTerms(formData: FormData) {
   const leadId = text(formData.get('lead_id'));
   const quoteId = text(formData.get('quote_id'));
+  const reviewTermsVersion = text(formData.get('review_terms_version'));
   try {
     const { workspace, supabase, quote } = await getQuoteContext(formData);
+    if (reviewTermsVersion) {
+      if (workspace.organization?.id !== STARK_PACKMATE_ID || quote.current_version_id !== reviewTermsVersion
+        || quote.sent_version_id || quote.industry_metadata?.customer_review_token) {
+        throw new Error('The quote version changed. Reopen the exact quote before editing terms.');
+      }
+      const customerMessage = text(formData.get('review_customer_terms'));
+      const validUntil = text(formData.get('review_valid_until'));
+      if (!customerMessage || customerMessage.length > 8000 || (validUntil && !/^\d{4}-\d{2}-\d{2}$/.test(validUntil))) {
+        throw new Error('Enter the customer terms and a valid date.');
+      }
+      const { data: savedVersion, error } = await supabase.from('quote_versions').update({
+        customer_message: customerMessage, valid_until: validUntil || null, updated_at: new Date().toISOString(),
+      }).eq('quote_id', quoteId).eq('id', reviewTermsVersion).in('status', ['draft','compiled','in_review','approved']).select('id').maybeSingle();
+      if (error || !savedVersion) throw new Error(error?.message ?? 'The quote version is no longer editable.');
+      await activity(supabase, workspace.organization!.id, leadId, workspace.user!.id, 'Quote terms saved from Review & Send.');
+      finish(leadId, quoteId, 4, 'terms');
+    }
     const packagingDirect = text(formData.get('commercial_mode')) === 'packaging_direct';
     const deliveryType = text(formData.get('delivery_type'));
     const isDomestic = packagingDirect || deliveryType === 'domestic';
@@ -153,7 +171,7 @@ export async function saveCanonicalQuoteTerms(formData: FormData) {
     finish(leadId, quoteId, packagingDirect ? 4 : 3, 'terms');
   } catch (error) {
     if (isNextRedirect(error)) throw error;
-    fail(leadId, quoteId, 2, error);
+    fail(leadId, quoteId, reviewTermsVersion ? 4 : 2, error);
   }
 }
 export async function submitCanonicalQuoteApproval(formData: FormData) { const leadId = text(formData.get('lead_id')); const quoteId = text(formData.get('quote_id')); try { const { workspace, supabase, quote } = await getQuoteContext(formData, true); if (!quote.current_version_id) throw new Error('Current quote version is required.'); const { error } = await supabase.rpc('app_submit_quote_approval_tx', { p_organization_id: workspace.organization!.id, p_quote_id: quoteId, p_quote_version_id: quote.current_version_id, p_actor_user_id: workspace.user!.id, p_rule: 'canonical_send_gate', p_reason: text(formData.get('reason')) || 'Pricing threshold requires approval before sending.' }); if (error) throw new Error(error.message); await activity(supabase, workspace.organization!.id, leadId, workspace.user!.id, 'Quote submitted for approval from the stabilized send gate.', 'quote_approval_requested'); finish(leadId, quoteId, 5, 'approval'); } catch (error) { if (isNextRedirect(error)) throw error; fail(leadId, quoteId, 5, error); } }

@@ -57,10 +57,10 @@ function Shape({kind,compact=false}:{kind:FamilyKey|'flat'|'labels'|'sleeves';co
 }
 
 export default function PremiumPackagingQuoteBuilderV5({
-  quoteId,leadId,buyerName,quoteNumber,status,currency,supOptions,frameOptions,supSavedLines=[],frameSavedLines=[],labelSavedLines=[],quoteTotal=0,quoteLineCount=0,requestedQuantity=0,initialStep=1,initialEditLine=null,starkLabelQuoteable=false,
+  quoteId,leadId,buyerName,quoteNumber,status,currency,supOptions,frameOptions,supSavedLines=[],frameSavedLines=[],labelSavedLines=[],quoteTotal=0,quoteLineCount=0,requestedQuantity=0,initialStep=1,initialEditLine=null,starkLabelQuoteable=false,shortFlow=false,startFromRequirement=false,
 }:{
   quoteId:string;leadId:string;buyerName:string;quoteNumber:string;status:string;currency:string;
-  starkLabelQuoteable?:boolean;supOptions?:any|null;frameOptions?:any|null;supSavedLines?:any[];frameSavedLines?:any[];labelSavedLines?:any[];quoteTotal?:number;quoteLineCount?:number;requestedQuantity?:number;initialStep?:number;initialEditLine?:string|null;
+  shortFlow?:boolean;startFromRequirement?:boolean;starkLabelQuoteable?:boolean;supOptions?:any|null;frameOptions?:any|null;supSavedLines?:any[];frameSavedLines?:any[];labelSavedLines?:any[];quoteTotal?:number;quoteLineCount?:number;requestedQuantity?:number;initialStep?:number;initialEditLine?:string|null;
 }){
   const available=useMemo<FamilyKey[]>(()=>{
     const out:FamilyKey[]=[];
@@ -132,6 +132,8 @@ export default function PremiumPackagingQuoteBuilderV5({
     const params=new URLSearchParams(searchParams.toString());
     params.set('quoteId',quoteId);
     params.set('step',String(safe));
+    params.delete('start');
+    if (safe !== 2) params.delete('editLine');
     router.push(pathname+'?'+params.toString(),{scroll:false});
   }
 
@@ -164,6 +166,7 @@ export default function PremiumPackagingQuoteBuilderV5({
     setIntent(null);
     setRequirementSeed(null);
     setMobileBasketOpen(false);
+    if (shortFlow) { router.refresh(); return; }
     goStep(1);
   }
   function openLinePriceEditor(line:any) {
@@ -243,6 +246,39 @@ export default function PremiumPackagingQuoteBuilderV5({
   const supSizeById=new Map<string,any>((supOptions?.sizes??[]).map((x:any):[string,any]=>[String(x.id),x]));
   const supConstructionById=new Map((supOptions?.constructions??[]).map((x:any)=>[String(x.id),x]));
 
+  function renderCommercials() { return <div className="bg-white p-4 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><p className="text-[10px] font-black uppercase tracking-[0.16em] text-blue-600">Step 3 · Commercials</p><h2 className="mt-1 text-xl font-black text-slate-950">Quote lines and customer pricing</h2><p className="mt-1 text-sm font-semibold text-slate-500">Review quantities and customer discounts. Approval rules remain enforced before sending.</p></div>
+        <button type="button" onClick={()=>goStep(1)} className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700">+ Add product</button>
+      </div>
+      {lineError?<p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-700">{lineError}</p>:null}
+      {lineNotice?<p role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-700">{lineNotice}</p>:null}
+      <div className="mt-5 space-y-3">
+        {[...supSavedLines,...frameSavedLines,...labelSavedLines].length ? [...supSavedLines,...frameSavedLines,...labelSavedLines].map((line:any)=>{
+          const lineId=String(line.lineId??'');
+          const basePrice=Number(line.baseUnitPrice??line.unitPrice??0);
+          const lineFamily:FamilyKey = labelSavedLines.some((item:any)=>String(item.lineId)===lineId)?'labels':supSavedLines.some((item:any)=>String(item.lineId)===lineId) ? 'sup' : (String(line.familySlug??line.family_slug??'').includes('3') || String(line.supplyForm??'').includes('three_side')?'3ss':'center-seal');
+          return <div key={lineId} className="rounded-2xl border border-slate-200 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div><p className="text-sm font-black text-slate-950">{String(line.label??familyMeta(lineFamily).label)}</p><p className="mt-1 text-xs font-semibold text-slate-500">{savedSizeLabel(line,lineFamily,supSizeById)} · {savedQuantityLabel(line,currency)} · {lineFamily!=='sup'&&line.customerQuoteUnit==='kg'&&Number(line.finishedWeightKg)>0?money(Number(line.displayUnitPrice),currency)+' / kg':basePrice>0?money(Number(line.unitPrice??basePrice),currency)+' / pc':'Approved pricing'}</p></div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={()=>manageLine(lineId,lineFamily,'edit')} className="min-h-11 rounded-xl border border-blue-200 px-3 text-xs font-bold text-blue-700">Edit qty / spec</button>
+                <button type="button" onClick={()=>manageLine(lineId,lineFamily,'duplicate')} className="min-h-11 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700">Duplicate</button>
+                <button type="button" disabled={pending} onClick={()=>removeLine(line)} className="min-h-11 rounded-xl border border-rose-200 px-3 text-xs font-bold text-rose-700 disabled:opacity-50">Remove</button>
+              </div>
+            </div>
+            {adjustingLineId===lineId?<div className="mt-4 rounded-xl bg-slate-50 p-3">
+              <label className="block text-xs font-bold text-slate-700">Customer price adjustment<select value={discountType} onChange={e=>setDiscountType(e.target.value as 'percent'|'amount'|'customer_price')} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3"><option value="percent">% discount</option><option value="amount">{currency} discount / {quotePriceUnit(line)}</option><option value="customer_price">Customer price / {quotePriceUnit(line)}</option></select></label>
+              <label className="mt-3 block text-xs font-bold text-slate-700">{discountType==='customer_price'?`Customer price / ${quotePriceUnit(line)}`:discountType==='amount'?`Discount / ${quotePriceUnit(line)}`:'Discount (%)'}{discountInput(starkLabelQuoteable,'mt-1 w-full rounded-lg border border-slate-300 bg-white p-3')}</label>
+              <label className="mt-3 block text-xs font-bold text-slate-700">Reason for discount / custom price (required)<input required value={discountReason} onChange={e=>setDiscountReason(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3"/></label>
+              <p className="mt-2 text-xs text-amber-700">{starkLabelQuoteable?'Stark’s self-approval limit is at most 5% below the approved price. Larger discounts require approval.':'More than 15% below approved pricing requires approval before send.'}</p>
+              <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={pending} onClick={()=>saveAdjustment(line)} className="min-h-11 rounded-xl bg-blue-600 px-4 text-xs font-bold text-white disabled:opacity-50">Save adjustment</button><button type="button" disabled={pending} onClick={()=>clearAdjustment(line)} className="min-h-11 rounded-xl border border-slate-300 px-4 text-xs font-bold text-slate-700">Remove discount</button><button type="button" onClick={()=>setAdjustingLineId('')} className="min-h-11 px-3 text-xs font-bold text-slate-600">Cancel</button></div>
+            </div>:<button type="button" onClick={()=>beginAdjust(line)} className="mt-3 min-h-11 rounded-xl border border-amber-200 bg-amber-50 px-4 text-xs font-bold text-amber-900">Adjust Price</button>}
+          </div>;
+        }):<p className="rounded-2xl border border-dashed border-slate-300 p-5 text-sm font-semibold text-slate-500">No saved packaging lines yet. Add a product before reviewing commercial terms.</p>}
+      </div>
+      {step !== 4 ? <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><a href="#quote-commercial-review" className="min-h-11 rounded-xl border border-slate-300 px-4 py-3 text-xs font-bold text-slate-700">Open payment terms and approval controls</a><button type="button" onClick={()=>goStep(4)} className="min-h-11 rounded-xl bg-blue-600 px-5 py-3 text-sm font-black text-white">Continue to Review &amp; Send →</button></div> : null}
+    </div>; }
   return <section id="packaging-quote-studio" className="mb-5 overflow-hidden rounded-[30px] border border-slate-200 bg-slate-100 shadow-[0_24px_70px_rgba(15,23,42,0.10)]">
     <div className="bg-[radial-gradient(circle_at_top_right,_rgba(45,212,191,0.20),_transparent_32%),linear-gradient(135deg,#07111f_0%,#0f2137_52%,#123c4b_100%)] px-5 py-5 text-white sm:px-6">
       <div className="flex flex-wrap items-start justify-between gap-5">
@@ -292,7 +328,7 @@ export default function PremiumPackagingQuoteBuilderV5({
         <button type="button" onClick={()=>setBasketReview(false)} className="min-h-14 rounded-2xl border-2 border-blue-200 bg-white p-4 text-left text-sm font-black text-blue-800">+ Add Another Product / Size<span className="mt-1 block text-xs font-semibold text-slate-500">Choose a family or requirement below</span></button>
       </div>:null}
       {!basketReview?<>
-      <QuoteRequirementPanel leadId={leadId} available={available} onUse={useRequirement} onStartFresh={startWithoutRequirement}/>
+      <QuoteRequirementPanel leadId={leadId} available={available} onUse={useRequirement} onStartFresh={startWithoutRequirement} autoUseSingle={shortFlow && startFromRequirement}/>
       <div className="mt-6 flex items-end justify-between gap-3"><div><div className="text-base font-black text-slate-950">+ Add another size or service family</div><div className="mt-1 text-[11px] font-semibold text-slate-500">Choose the same family for another size, or pick a different family. No need to go through commercial review first.</div></div></div>
       <div className="mt-5 grid gap-3 md:grid-cols-3">
         {available.map((key)=>{const m=familyMeta(key);return <button type="button" key={key} onClick={()=>chooseFamily(key)} className="group rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:-translate-y-0.5 hover:border-blue-400 hover:shadow-lg"><Shape kind={key}/><div className="mt-3 flex items-end justify-between gap-2"><div><div className="text-sm font-black text-slate-950">{m.label}</div><div className="mt-1 text-[11px] font-semibold text-slate-500">{m.sub}</div></div><span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-sm font-black text-white">→</span></div></button>})}
@@ -300,7 +336,7 @@ export default function PremiumPackagingQuoteBuilderV5({
       </>:null}
     </div>:null}
 
-    {step===2?<div className="p-4 sm:p-5">
+    {step===2 && !(shortFlow && basketReview && lastSavedLineId)?<div className="p-4 sm:p-5">
       <section aria-label="Product family switcher" className="mb-4 rounded-2xl border border-blue-200 bg-blue-50 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div><h3 className="text-sm font-black text-slate-950">Build your multi-product quotation</h3><p className="mt-1 text-xs font-semibold text-slate-600">Change the family or size without leaving this workspace. Every saved item stays in the quote basket.</p></div>
@@ -380,39 +416,14 @@ export default function PremiumPackagingQuoteBuilderV5({
       </div>
     </div>:null}
 
-    {step===3?<div className="bg-white p-4 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><p className="text-[10px] font-black uppercase tracking-[0.16em] text-blue-600">Step 3 · Commercials</p><h2 className="mt-1 text-xl font-black text-slate-950">Quote lines and customer pricing</h2><p className="mt-1 text-sm font-semibold text-slate-500">Review quantities and customer discounts. Approval rules remain enforced before sending.</p></div>
-        <button type="button" onClick={()=>goStep(1)} className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700">+ Add product</button>
-      </div>
-      {lineError?<p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-700">{lineError}</p>:null}
-      {lineNotice?<p role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-700">{lineNotice}</p>:null}
-      <div className="mt-5 space-y-3">
-        {[...supSavedLines,...frameSavedLines,...labelSavedLines].length ? [...supSavedLines,...frameSavedLines,...labelSavedLines].map((line:any)=>{
-          const lineId=String(line.lineId??'');
-          const basePrice=Number(line.baseUnitPrice??line.unitPrice??0);
-          const lineFamily:FamilyKey = labelSavedLines.some((item:any)=>String(item.lineId)===lineId)?'labels':supSavedLines.some((item:any)=>String(item.lineId)===lineId) ? 'sup' : (String(line.familySlug??line.family_slug??'').includes('3') || String(line.supplyForm??'').includes('three_side')?'3ss':'center-seal');
-          return <div key={lineId} className="rounded-2xl border border-slate-200 p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div><p className="text-sm font-black text-slate-950">{String(line.label??familyMeta(lineFamily).label)}</p><p className="mt-1 text-xs font-semibold text-slate-500">{savedSizeLabel(line,lineFamily,supSizeById)} · {savedQuantityLabel(line,currency)} · {lineFamily!=='sup'&&line.customerQuoteUnit==='kg'&&Number(line.finishedWeightKg)>0?money(Number(line.displayUnitPrice),currency)+' / kg':basePrice>0?money(Number(line.unitPrice??basePrice),currency)+' / pc':'Approved pricing'}</p></div>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={()=>manageLine(lineId,lineFamily,'edit')} className="min-h-11 rounded-xl border border-blue-200 px-3 text-xs font-bold text-blue-700">Edit qty / spec</button>
-                <button type="button" onClick={()=>manageLine(lineId,lineFamily,'duplicate')} className="min-h-11 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700">Duplicate</button>
-                <button type="button" disabled={pending} onClick={()=>removeLine(line)} className="min-h-11 rounded-xl border border-rose-200 px-3 text-xs font-bold text-rose-700 disabled:opacity-50">Remove</button>
-              </div>
-            </div>
-            {adjustingLineId===lineId?<div className="mt-4 rounded-xl bg-slate-50 p-3">
-              <label className="block text-xs font-bold text-slate-700">Customer price adjustment<select value={discountType} onChange={e=>setDiscountType(e.target.value as 'percent'|'amount'|'customer_price')} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3"><option value="percent">% discount</option><option value="amount">{currency} discount / {quotePriceUnit(line)}</option><option value="customer_price">Customer price / {quotePriceUnit(line)}</option></select></label>
-              <label className="mt-3 block text-xs font-bold text-slate-700">{discountType==='customer_price'?`Customer price / ${quotePriceUnit(line)}`:discountType==='amount'?`Discount / ${quotePriceUnit(line)}`:'Discount (%)'}{discountInput(starkLabelQuoteable,'mt-1 w-full rounded-lg border border-slate-300 bg-white p-3')}</label>
-              <label className="mt-3 block text-xs font-bold text-slate-700">Reason for discount / custom price (required)<input required value={discountReason} onChange={e=>setDiscountReason(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3"/></label>
-              <p className="mt-2 text-xs text-amber-700">{starkLabelQuoteable?'Stark’s self-approval limit is at most 5% below the approved price. Larger discounts require approval.':'More than 15% below approved pricing requires approval before send.'}</p>
-              <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={pending} onClick={()=>saveAdjustment(line)} className="min-h-11 rounded-xl bg-blue-600 px-4 text-xs font-bold text-white disabled:opacity-50">Save adjustment</button><button type="button" disabled={pending} onClick={()=>clearAdjustment(line)} className="min-h-11 rounded-xl border border-slate-300 px-4 text-xs font-bold text-slate-700">Remove discount</button><button type="button" onClick={()=>setAdjustingLineId('')} className="min-h-11 px-3 text-xs font-bold text-slate-600">Cancel</button></div>
-            </div>:<button type="button" onClick={()=>beginAdjust(line)} className="mt-3 min-h-11 rounded-xl border border-amber-200 bg-amber-50 px-4 text-xs font-bold text-amber-900">Adjust Price</button>}
-          </div>;
-        }):<p className="rounded-2xl border border-dashed border-slate-300 p-5 text-sm font-semibold text-slate-500">No saved packaging lines yet. Add a product before reviewing commercial terms.</p>}
-      </div>
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><a href="#quote-commercial-review" className="min-h-11 rounded-xl border border-slate-300 px-4 py-3 text-xs font-bold text-slate-700">Open payment terms and approval controls</a><button type="button" onClick={()=>goStep(4)} className="min-h-11 rounded-xl bg-blue-600 px-5 py-3 text-sm font-black text-white">Continue to Review &amp; Send →</button></div>
-    </div>:null}
+    {step===4 && shortFlow ? <details className="border-t border-line px-4 py-3"><summary className="cursor-pointer py-2 text-sm font-semibold">Adjust price or manage quote items</summary>{renderCommercials()}</details> : null}
+    {step===3?renderCommercials():null}
+    {shortFlow && step===2 && basketReview && lastSavedLineId ? <section aria-label="Next quote action" className="sticky bottom-0 z-20 flex flex-wrap items-center gap-2 border-t border-line bg-surface-1 p-3 shadow-lg">
+      <span role="status" className="mr-auto text-sm font-semibold">Item saved to this quote</span>
+      <button type="button" className="min-h-11 rounded-ctl border border-line px-4 text-sm font-semibold" onClick={()=>{setBasketReview(false);goStep(1);}}>Add another item</button>
+      <button type="button" className="min-h-11 rounded-ctl bg-brand-700 px-4 text-sm font-semibold text-white" onClick={()=>{setBasketReview(false);goStep(4);}}>Review &amp; Send</button>
+    </section> : null}
+
 
     {step===4?<div className="bg-white p-4 sm:p-6">
       <p className="text-[10px] font-black uppercase tracking-[0.16em] text-blue-600">Step 4 · Review &amp; Send</p>
@@ -423,7 +434,7 @@ export default function PremiumPackagingQuoteBuilderV5({
         <div className="rounded-xl bg-slate-50 p-4"><p className="text-xs font-bold text-slate-500">Current value</p><p className="mt-1 text-lg font-black text-slate-950">{quoteTotal>0?money(quoteTotal,currency):'—'}</p></div>
       </div>
       <div className="mt-5 flex flex-wrap gap-3">
-        <button type="button" onClick={()=>goStep(3)} className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700">← Edit commercial details</button>
+        {!shortFlow ? <button type="button" onClick={()=>goStep(3)} className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700">← Edit commercial details</button> : <a href="#quote-review-terms" className="inline-flex min-h-11 items-center rounded-ctl border border-line px-4 text-sm font-semibold">Review commercial terms</a>}
         <a href={`/api/quotes/${encodeURIComponent(quoteId)}/pdf`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-xl bg-emerald-600 px-5 text-sm font-bold text-white">Preview PDF</a>
         <a href="#quote-commercial-review" className="inline-flex min-h-11 items-center rounded-xl border border-blue-300 bg-blue-50 px-5 text-sm font-bold text-blue-700">Review &amp; Send Gate</a>
       </div>

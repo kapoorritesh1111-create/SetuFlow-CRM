@@ -1,4 +1,5 @@
 'use client';
+import { quoteWorkflowHref } from '@/features/quotes/logic/stark-quote-workflow';
 
 import { useMemo, useState, useTransition } from 'react';
 import { convertQuickQuoteDraft } from '@/features/quotes/server/quick-quote-conversion-actions';
@@ -236,7 +237,8 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies,starkSales
     start(async()=>{
       const result=await convertQuickQuoteDraft({estimateId:draftId,existingLeadId:selectedLeadId||undefined,companyName:newCompany,phone:newPhone,email:newEmail});
       if(!result.ok){setConvertError(result.error??'Conversion failed.');return;}
-      window.location.assign('/leads/'+result.leadId+'/quote?quoteId='+result.quoteId);
+      if (!result.leadId || !result.quoteId) { setConvertError('Quote details were unavailable. Retry the same estimate.'); return; }
+      window.location.assign(quoteWorkflowHref(result.leadId, result.quoteId, starkSalesQuote ? 4 : undefined));
     });
   }
   function lookupCustomers(){
@@ -390,7 +392,7 @@ export default function QuickQuoteWorkbench({sup,frame,manualFamilies,starkSales
         {!selectedLeadId?<div className="mt-3 grid gap-2 sm:grid-cols-3"><label className="text-sm">New company<input className={field} value={newCompany} onChange={e=>setNewCompany(e.target.value)}/></label><label className="text-sm">Phone<input className={field} value={newPhone} onChange={e=>setNewPhone(e.target.value)}/></label><label className="text-sm">Email<input className={field} value={newEmail} onChange={e=>setNewEmail(e.target.value)}/></label></div>:null}
         <button disabled={pending||!draftId||JSON.stringify(basket)!==savedBasketFingerprint||basket.some(item=>item.engine==='manual')} onClick={convertDraft} className="mt-3 min-h-12 w-full rounded-xl bg-emerald-700 p-3 font-bold text-white disabled:opacity-50">Create Draft for Pricing Review</button>{convertError?<p role="alert" className="mt-2 text-sm text-red-700">{convertError}</p>:null}
       </div>
-      <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">A converted draft remains internal until its product lines are recalculated and approved in the standard quote builder; unpriced lines cannot be sent.</p>
+      <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{starkSalesQuote ? 'SETU verifies and saves the prices, then opens Review & Send. Nothing is sent automatically.' : 'A converted draft remains internal until its product lines are recalculated and approved in the standard quote builder; unpriced lines cannot be sent.'}</p>
     </section>
   </div>;
 }

@@ -36,7 +36,7 @@ function familyImage(key:FamilyKey|null){
   return '/packaging/quote-stock/stark-stand-up.png';
 }
 
-export default function QuoteRequirementPanel({leadId,available,onUse,onStartFresh}:{leadId:string;available:FamilyKey[];onUse:(family:FamilyKey,requirement:Requirement)=>void;onStartFresh:()=>void}){
+export default function QuoteRequirementPanel({leadId,available,onUse,onStartFresh,autoUseSingle=false}:{leadId:string;available:FamilyKey[];onUse:(family:FamilyKey,requirement:Requirement)=>void;onStartFresh:()=>void;autoUseSingle?:boolean}){
   const [requirements,setRequirements]=useState<Requirement[]>([]);
   const [families,setFamilies]=useState<Family[]>([]);
   const [dimensionOptions,setDimensionOptions]=useState<DimensionOption[]>([]);
@@ -59,6 +59,15 @@ export default function QuoteRequirementPanel({leadId,available,onUse,onStartFre
     finally{setLoading(false);}
   }
   useEffect(()=>{void load();},[leadId]);
+
+  useEffect(()=>{
+    if (!autoUseSingle || loading || error || requirements.length !== 1) return;
+    const item = requirements[0];
+    if (!item.familyId || !families.some(family => family.id === item.familyId)) return;
+    const key = familyKeyFor(item, families);
+    // The existing label configurator cannot consume a lead requirement seed.
+    if (key && key !== 'labels' && available.includes(key)) onUse(key, item);
+  },[autoUseSingle, loading, error, requirements, families, available, onUse]);
 
   const editDimensions=useMemo(()=>{
     if(!draft)return [];

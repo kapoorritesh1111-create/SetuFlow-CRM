@@ -63,7 +63,7 @@ export default async function QuotePage({
   searchParams,
 }: {
   params: { leadId: string };
-  searchParams?: { quoteId?: string | string[]; step?: string | string[]; editLine?: string | string[]; quoteDraftError?: string | string[]; quoteActionError?: string | string[]; saved?: string | string[]; chatApproval?: string | string[] };
+  searchParams?: { quoteId?: string | string[]; step?: string | string[]; editLine?: string | string[]; quoteDraftError?: string | string[]; quoteActionError?: string | string[]; saved?: string | string[]; start?: string | string[]; chatApproval?: string | string[] };
 }) {
   let workspace: Awaited<ReturnType<typeof getWorkspaceAccess>> | null = null;
   try {
@@ -96,6 +96,11 @@ export default async function QuotePage({
 
   const quoteId = readParam(searchParams?.quoteId).trim() || null;
   const selectedQuote = quoteId ? data.quotes.find((quote: any) => quote.id === quoteId) : null;
+  const starkShortFlow = workspace.organization.id === STARK_PACKMATE_ID;
+  if (starkShortFlow && quoteId && !selectedQuote) {
+    return <><EmptyState title="This quotation is no longer available" description="No other quotation has been opened. Return to the lead to choose a draft." />
+      <Link className="inline-flex min-h-11 items-center rounded-ctl border border-line px-4 text-sm font-semibold" href={`/leads/${params.leadId}`}>Back to Lead Details</Link></>;
+  }
   if (selectedQuote && String(selectedQuote.status || '').toLowerCase() === 'sent') {
     redirect(`/quotes?status=sent&mode=buyers&quoteId=${selectedQuote.id}`);
   }
@@ -264,6 +269,8 @@ export default async function QuotePage({
           quoteLineCount={activeQuoteLineCount}
           requestedQuantity={activeRequestedQuantity}
           initialStep={workflowStep}
+          shortFlow={starkShortFlow}
+          startFromRequirement={starkShortFlow && readParam(searchParams?.start) === 'requirements'}
           initialEditLine={readParam(searchParams?.editLine).trim() || null}
         />
       ) : null}

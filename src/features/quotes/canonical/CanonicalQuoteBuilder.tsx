@@ -4,6 +4,7 @@ import StarkPackagingHsnPanel from './stark-packaging-hsn-panel';
 import { quoteLineGst, STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { summarizeStarkQuotePreview, useStarkReference } from '@/lib/quotes/stark-reference-data';
 import Link from 'next/link';
+import { createClient } from '@/lib/supabase/server';
 import { getStarkNamedDiscountReview, submitStarkNamedDiscountReview, type StarkNamedDiscountReview } from '@/features/packaging/server/stark-named-discount-actions';
 import { isSetuChatDiscountApprovalsPreview } from '@/features/setu-chat/discount-approval-contract';
 import type { LeadProfileData } from '@/lib/queries/leads';
@@ -168,6 +169,39 @@ function NamedStarkDiscountPanel({ status, quoteId, leadId, terms }: { status: S
     {status?.isApprover ? <Link href="/quotes/stark-discount-approvals" className="mt-2 inline-flex min-h-11 items-center underline">Open Stark discount approvals</Link>:null}
   </div>;
 }
+async function StarkReviewTerms({ data, quote, packaging }: { data: LeadProfileData; quote: any; packaging?: PackagingProp }) {
+  // Read only the authorized lead's current quote version with the active RLS client.
+  const current = data.quoteVersions?.find(row => row.id === quote.current_version_id && row.quote_id === quote.id);
+  const supabase = await createClient();
+  const { data: version, error } = current
+    ? await supabase.from('quote_versions').select('id, customer_message, valid_until').eq('id', current.id).eq('quote_id', quote.id).maybeSingle() as unknown as { data: { id: string; customer_message: string | null; valid_until: string | null } | null; error: unknown }
+    : { data: null, error: null };
+  const terms = String(version?.customer_message ?? '');
+  const contact = data.lead?.contact_name || data.lead?.company_name || 'Customer';
+  const phone = data.lead?.whatsapp_number || data.lead?.phone;
+  return <section id="quote-review-terms" className="scroll-mt-4 space-y-3 rounded-card border border-line bg-surface-1 p-4">
+    <h2 className="text-lg font-semibold">Recipient &amp; commercial terms</h2>
+    <p className="break-words text-sm">{contact}{data.lead?.email ? ` · ${data.lead.email}` : ''}{phone ? ` · ${phone}` : ''}</p>
+    {error ? <p role="alert" className="text-sm">Saved terms could not be loaded. Reload before sharing.</p> : terms ? <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{terms}</p> : <p className="text-sm">No custom terms saved. Check the PDF for the applicable defaults.</p>}
+    {version?.valid_until ? <p className="text-sm">Valid through {String(version.valid_until).slice(0,10)}</p> : null}
+    {version?.id && ['draft','compiled','in_review','approved'].includes(String(quote.status).toLowerCase())
+      && !quote.industry_metadata?.customer_review_token && !quote.sent_version_id ? <details>
+      <summary className="cursor-pointer py-2 text-sm font-semibold">{terms ? 'Edit saved terms' : 'Set commercial terms'}</summary>
+      {terms ? <form action={saveCanonicalQuoteTerms} className="grid gap-3">
+        <HiddenQuoteFields data={data} quote={quote} />
+        <input type="hidden" name="review_terms_version" value={version.id} />
+        <label className="grid gap-1 text-sm">Customer terms, freight and notes
+          <textarea name="review_customer_terms" required maxLength={8000} defaultValue={terms} className="min-h-32 rounded-ctl border border-line p-2" />
+        </label>
+        <label className="grid gap-1 text-sm">Valid through
+          <input type="date" name="review_valid_until" defaultValue={String(version.valid_until ?? '').slice(0,10)} className="min-h-11 rounded-ctl border border-line p-2" />
+        </label>
+        <button type="submit" className="min-h-11 justify-self-start rounded-ctl border border-line px-4 text-sm font-semibold">Save Terms</button>
+      </form> : <TermsStep data={data} quote={quote} packaging={packaging} embedded />}
+    </details> : null}
+  </section>;
+}
+
 function SendGateStep({ data, quote, embedded = false }: { data: LeadProfileData; quote: any; embedded?: boolean }) {
   const approvalRequired=quoteNeedsApproval(quote,data);
   const hasEmail=Boolean(data.lead?.email);
@@ -213,5 +247,5 @@ export default async function CanonicalQuoteBuilder({ data, quoteId, step, quote
   if(packagingStudioMode && quote && !locked){
   if(activeStep<3) return null;
   if(activeStep===3) return <div id="quote-commercial-review" className="pb-6"><div id="quote-commercial-terms"><TermsStep data={data} quote={quote} packaging={packaging} embedded /></div></div>;
-  return <div id="quote-commercial-review" className="space-y-4 pb-6">{quoteActionError ? <p role="alert" className="rounded-card border border-warning-border bg-warning-bg p-3 text-sm text-warning-fg">{quoteActionError}</p> : null}<ReviewStep data={data} quote={quote} embedded /><SendGateStep data={data} quote={quote} embedded /></div>;
+  return <div id="quote-commercial-review" className="space-y-4 pb-6">{quoteActionError ? <p role="alert" className="rounded-card border border-warning-border bg-warning-bg p-3 text-sm text-warning-fg">{quoteActionError}</p> : null}<ReviewStep data={data} quote={quote} embedded />{(quote as typeof quote & { organization_id?: string }).organization_id === STARK_PACKMATE_ID ? <StarkReviewTerms data={data} quote={quote} packaging={packaging} /> : null}<SendGateStep data={data} quote={quote} embedded /></div>;
 } return <div className="space-y-4 pb-20">{quoteDraftError ? <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-800">Quote action needs attention: {quoteDraftError}</div> : null}{quoteActionError ? <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm font-bold text-rose-800">Action could not finish: {decodeURIComponent(quoteActionError)}</div> : null}{saved ? <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-bold text-emerald-800">Saved {saved}. Continue from the next step.</div> : null}<Hero data={data} quote={quote} /><Stepper activeStep={activeStep} locked={locked} leadId={lead.id} quoteId={quote?.id} />{locked && quote ? <section className="rounded-panel border border-emerald-200 bg-emerald-50 p-6"><h2 className="text-xl font-black text-slate-950">This quote is locked.</h2><p className="mt-1 text-sm font-bold text-emerald-800">Create a new quote to continue pricing.</p><div className="mt-5"><QuoteDraftForm leadId={lead.id} sourceQuoteId={quote.id} label="Create New Quote" /></div></section> : !quote ? <section className="rounded-panel border border-slate-200 bg-white p-8 shadow-sm"><h2 className="text-xl font-black text-slate-950">Create Quote Draft</h2><p className="mt-2 text-sm font-semibold text-slate-600">Start from this lead's mapped product interests and open the five-step builder.</p><div className="mt-5"><QuoteDraftForm leadId={lead.id} label="Create Quote Draft" /></div></section> : activeStep === 1 ? <ProductStep data={data} quote={quote} packaging={packaging} /> : activeStep === 2 ? <TermsStep data={data} quote={quote} packaging={packaging} /> : activeStep === 3 ? <PricingStep data={data} quote={quote} /> : activeStep === 4 ? <ReviewStep data={data} quote={quote} /> : <SendGateStep data={data} quote={quote} />}</div>; }

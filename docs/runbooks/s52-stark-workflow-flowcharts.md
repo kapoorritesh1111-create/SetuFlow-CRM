@@ -38,3 +38,11 @@ flowchart TD
 ```
 
 Akshay checks Dashboard → Owner Brief → underlying records for the same test periods. Keep current work queues separate from date-bounded activity. Created quotes, confirmed sends and first recorded wins are distinct measures. Record tutorials only after Surbhi and Akshay validate the actual handoffs on their own permitted roles.
+
+## Sprint 52 · Short Quote Builder path
+
+**Sales:** Assigned inquiry → qualify and open buyer lead → Create Quote or Resume Quote → confirm the requirement and priced line → Review & Send. For multiple drafts, pick the exact one. An unavailable explicit draft never silently opens another offer.
+
+**Field Sales:** Permitted lead or visit → Quick Quote → save estimate → select buyer and convert → Review & Send on successful conversion. No change to how Quick Quote calculates. Changed pricing stops conversion; an interrupted transfer can be retried on the same estimate. The Basket remains available for multi-item and manual workflows.
+
+**Review & Send:** Check line prices and tax, the buyer, saved terms and the PDF. Use the existing approval and share controls. Opening WhatsApp prepares a draft; an email provider receipt is separate from inbox delivery, and buyer acceptance is separate from sending. Neither conversion nor approval automatically sends a quote.
