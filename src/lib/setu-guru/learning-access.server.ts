@@ -1,3 +1,4 @@
+import { isSetuChatPricingHelpEnabled } from '@/features/setu-chat/pilot';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
@@ -19,9 +20,21 @@ export async function getGuruLearningAccess({ reportUnavailable = false } = {}):
   // The integrated test environment uses the same database as production.
   // Production is opt-in, regardless of the contents of the preview config.
   if (process.env.VERCEL_ENV !== 'preview' && process.env.SETU_GURU_LEARNING_ENABLED !== '1') return null;
+  return loadNamedExpertAccess(reportUnavailable, false);
+}
+
+/** Chat may ask the configured expert without enabling the broader Guru learning UI. */
+export async function getChatPricingHelpAccess(): Promise<GuruLearningAccess | null> {
+  if (!isSetuChatPricingHelpEnabled()) return null;
+  return loadNamedExpertAccess(false, true);
+}
+
+async function loadNamedExpertAccess(reportUnavailable: boolean, requireOwnMembership: boolean): Promise<GuruLearningAccess | null> {
   const workspace = await getWorkspaceAccess();
   const userId = workspace.user?.id;
   if (!userId || workspace.organization?.id !== GURU_STARK_ORG || workspace.membership?.is_active !== true) return null;
+  if (requireOwnMembership && (workspace.membership.organization_id !== GURU_STARK_ORG
+    || workspace.membership.user_id !== userId)) return null;
   const service = createAdminSupabaseClient();
   if (!service) {
     if (reportUnavailable) throw new Error('Guru access unavailable');

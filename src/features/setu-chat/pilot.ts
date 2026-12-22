@@ -40,6 +40,19 @@ export function isSetuChatPricingHelpPreview(
   return isSetuChatPreview(environment, chatEnabled) && pricingHelpEnabled === '1';
 }
 
+/** Production needs a separate rollout decision; Preview variables cannot enable it. */
+export function isSetuChatPricingHelpEnabled(
+  environment = process.env.VERCEL_ENV,
+  previewChatEnabled = process.env.SETU_CHAT_PILOT_ENABLED,
+  previewPricingEnabled = process.env.SETU_CHAT_PRICING_HELP_ENABLED,
+  productionChatEnabled = process.env.SETU_CHAT_PRODUCTION_ENABLED,
+  productionPricingEnabled = process.env.SETU_CHAT_PRICING_HELP_PRODUCTION_ENABLED,
+) {
+  return isSetuChatPricingHelpPreview(environment, previewChatEnabled, previewPricingEnabled) ||
+    (environment === 'production' && isSetuChatCoreEnabled(environment, previewChatEnabled, productionChatEnabled) &&
+      productionPricingEnabled === '1');
+}
+
 export function setuChatInboxPath(conversation?: string) {
   return conversation && CHAT_CONVERSATION_ID.test(conversation)
     ? `/setu-chat/inbox?conversation=${encodeURIComponent(conversation)}` : '/setu-chat/inbox';

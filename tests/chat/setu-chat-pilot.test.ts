@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  canAccessStarkSetuChat, isSetuChatCoreEnabled, isSetuChatEntryPath, isSetuChatPricingHelpPreview,
+  canAccessStarkSetuChat, isSetuChatCoreEnabled, isSetuChatEntryPath, isSetuChatPricingHelpPreview, isSetuChatPricingHelpEnabled,
   isSetuChatPreview, setuChatApprovalInboxPath, setuChatEntryLinks, setuChatInboxPath, STARK_CHAT_ORG,
 } from '../../src/features/setu-chat/pilot';
 
@@ -70,6 +70,27 @@ test('Pricing Help stays off in the hosted core preview unless its data service 
   assert.equal(isSetuChatPricingHelpPreview('production','1','1'), false);
   assert.ok(isSetuChatPricingHelpPreview('preview','1','1'));
 });
+test('production Pricing Help takes its own explicit flag and active core', () => {
+  const cases = [
+    ['preview', '1', '1', '0', '0', true],
+    ['preview', '1', '0', '1', '1', false],
+    ['production', '1', '1', '1', '0', false],
+    ['production', '1', '1', '0', '1', false],
+    ['production', '0', '0', '1', '1', true],
+    ['production', '0', '0', '1', 'true', false],
+    ['development', '1', '1', '1', '1', false],
+  ] as const;
+  for (const [env, preview, feature, prod, prodFeature, expected] of cases)
+    assert.equal(isSetuChatPricingHelpEnabled(env, preview, feature, prod, prodFeature), expected);
+});
+
+test('Chat Pricing Help never requires switching on the broader Guru learning UI', () => {
+  const access = readFileSync('src/lib/setu-guru/learning-access.server.ts','utf8');
+  assert.match(access, /getChatPricingHelpAccess\(\)[\s\S]*!isSetuChatPricingHelpEnabled\(\)[\s\S]*loadNamedExpertAccess\(false, true\)/);
+  assert.match(access, /SETU_GURU_LEARNING_ENABLED !== '1'/);
+  assert.match(access, /requireOwnMembership && \(workspace.membership.organization_id !== GURU_STARK_ORG[\s\S]*workspace.membership.user_id !== userId/);
+});
+
 test('only a conversation ID can survive redirect or login return', () => {
   const id = '38e9e568-0d63-47d6-b8bf-c258dac8d80c';
   assert.equal(setuChatInboxPath(id), '/setu-chat/inbox?conversation=' + id);

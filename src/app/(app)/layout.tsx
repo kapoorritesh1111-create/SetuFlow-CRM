@@ -1,7 +1,7 @@
 import { getMailOnlyHost, mailOnlyReturnTo } from '@/lib/mail/mail-only-host';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { isSetuChatDiscountApprovalsPreview } from '@/features/setu-chat/discount-approval-contract';
+import { isSetuChatDiscountApprovalsEnabled } from '@/features/setu-chat/discount-approval-contract';
 import { canAccessStarkSetuChat, isSetuChatCoreEnabled } from '@/features/setu-chat/pilot';
 import { AuthenticatedShellRouter } from '@/components/layout/authenticated-shell-router';
 import { LeadCoverageRecoveryBoundary } from '@/components/shell/LeadCoverageRecoveryBoundary';
@@ -158,7 +158,7 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
     canAccessStarkSetuChat(workspace.organization.id, workspace.user.id, workspace.membership);
   const chatApprovalPilot = chatPilot &&
     (workspace.membership as { is_internal_support?: boolean }).is_internal_support === false &&
-    isSetuChatDiscountApprovalsPreview();
+    isSetuChatDiscountApprovalsEnabled();
   const shell = (
     <AuthenticatedShellRouter
       profile={workspace.profile}

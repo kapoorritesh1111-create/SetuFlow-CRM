@@ -20,7 +20,7 @@ async function main() {
     stdin: { resolveDir: cwd, loader:'tsx', contents:`
       import {createRoot} from 'react-dom/client';
       import {SetuChatInbox} from './src/features/setu-chat/inbox';
-      createRoot(document.getElementById('root')!).render(<SetuChatInbox userName="Synthetic tester" userId="${USER}" approvalsEnabled={!location.search.includes('core=1')} pricingHelpEnabled={!location.search.includes('core=1')} initialApproval={new URLSearchParams(location.search).get('approval') ?? undefined} initialConversation={new URLSearchParams(location.search).get('conversation') ?? undefined} />);
+      createRoot(document.getElementById('root')!).render(<SetuChatInbox userName="Synthetic tester" userId="${USER}" approvalsEnabled={!location.search.includes('core=1')} pricingHelpEnabled={!location.search.includes('core=1')} pushEnabled={!location.search.includes('core=1') && !location.search.includes('noPush=1')} initialApproval={new URLSearchParams(location.search).get('approval') ?? undefined} initialConversation={new URLSearchParams(location.search).get('conversation') ?? undefined} />);
     ` },
     plugins: [{ name:'no-live-realtime', setup(plugin) {
       plugin.onResolve({ filter: /^@\/lib\/supabase\/client$/ }, () => ({ path:'fake-realtime', namespace:'fixture' }));
@@ -74,8 +74,10 @@ async function main() {
     }
     if(u.pathname === '/api/setu-chat/pricing-help') {
       if(rq.method === 'POST') { let body=''; for await (const c of rq) body+=c;
-        assert.match(JSON.parse(body).question,/How do we quote rolls/);
-        return json({conversationId:AKSHAY,caseId:OUTSIDE},201);
+        const question=JSON.parse(body).question;
+        if(question==='What unit is roll form quoted in?') return json({kind:'approved_unit',unit:'roll_form_per_kg'});
+        assert.match(question,/How do we quote rolls/);
+        return json({kind:'routed',conversationId:AKSHAY,caseId:OUTSIDE},201);
       }
       return json({userId:USER,mode:'learning',isExpert:false,cases:[]});
     }
@@ -107,6 +109,9 @@ async function main() {
       await page.goto(base+'/setu-chat/inbox');
       await expect(page.getByRole('heading',{name:'SETU Chat'})).toBeVisible();
       await expect(page.getByRole('button',{name:/Sales Test update/})).toBeVisible();
+      await page.getByRole('button',{name:'Approvals',exact:true}).click();
+      await expect(page.getByRole('button',{name:/Quote QT-1042 Needs your decision/})).toBeVisible();
+      await expect(page.getByRole('button',{name:/Sales Test update/})).toHaveCount(0);
       await page.getByRole('button',{name:'Unread',exact:true}).click();
       await expect(page.getByRole('button',{name:/Test Akshay Open conversation/})).toHaveCount(0);
       await page.getByRole('button',{name:'Direct',exact:true}).click();
@@ -135,9 +140,14 @@ async function main() {
       await expect(page.getByRole('heading',{name:'Install SETU Chat'})).toBeVisible();
       await page.getByRole('button',{name:'Chats',exact:true}).click();
       await page.getByRole('button',{name:'Pricing Help',exact:true}).click();
-      await expect(page.getByText('Pricing questions go directly to Akshay.',{exact:false})).toBeVisible();
+      await expect(page.getByText('Other questions go privately to Akshay.',{exact:false})).toBeVisible();
+      await page.getByRole('textbox',{name:'Ask a pricing question'}).fill('What unit is roll form quoted in?');
+      await page.getByRole('button',{name:'Send pricing question',exact:true}).click();
+      await expect(page.getByText('Guru · Approved guidance',{exact:true})).toBeVisible();
+      await expect(page.getByText(/Quote roll form per kilogram/)).toBeVisible();
+      await expect(page.getByText('Sent to Akshay',{exact:true})).toHaveCount(0);
       await page.getByRole('textbox',{name:'Ask a pricing question'}).fill('How do we quote rolls?');
-      await page.getByRole('button',{name:'Send pricing question to Akshay',exact:true}).click();
+      await page.getByRole('button',{name:'Send pricing question',exact:true}).click();
       await expect(page.getByText('Sent to Akshay',{exact:true}).first()).toBeVisible();
       await expect(page.getByRole('button',{name:/review for guru/i})).toHaveCount(0);
       await page.goto(base+'/setu-chat/inbox?conversation='+OUTSIDE);
@@ -160,9 +170,15 @@ async function main() {
       await page.goto(base+'/setu-chat/inbox?core=1');
       await expect(page.getByRole('button',{name:/Sales Test update/})).toBeVisible();
       await expect(page.getByRole('button',{name:'Pricing Help',exact:true})).toHaveCount(0);
+      await expect(page.getByRole('button',{name:'Approvals',exact:true})).toHaveCount(0);
       await page.getByRole('button',{name:'You',exact:true}).click();
       await expect(page.getByRole('heading',{name:'Install SETU Chat'})).toBeVisible();
       assert.deepEqual(newApiCalls,[]);
+      await page.goto(base+'/setu-chat/inbox?noPush=1');
+      await expect(page.getByRole('button',{name:'Pricing Help',exact:true})).toBeVisible();
+      await page.getByRole('button',{name:'You',exact:true}).click();
+      await expect(page.getByText(/Checking alerts|Enable alerts|Device alerts|Home Screen to enable alerts|Turn off alerts|Allow SETU Chat notifications/)).toHaveCount(0);
+      assert.equal(newApiCalls.some(url=>url.includes('/push-subscription')),false);
       const back = page.getByRole('link',{name:'Back to CRM'});
       await expect(back).toBeVisible();
       await expect(back).toHaveAttribute('href','/dashboard');

@@ -75,6 +75,10 @@ test('Postgres binds Stark discount review to a designated approver and unchange
       has_table_privilege('anon','public.stark_quote_discount_decisions','select') public_read`)).rows[0];
     assert.deepEqual(privileges,{direct_rpc:false,direct_write:false,public_read:false});
     await db.exec(readFileSync('supabase/rollbacks/'+path,'utf8'));
+    // Rolling back only the named workflow must never remove the ordinary
+    // CRM approval gate. The stock issuer can resume once that gate is cleared.
+    assert.equal(await issue(),undefined);
+    await db.query('delete from approval_requests where quote_version_id=$1 and organization_id=$2',[version,org]);
     assert.ok(await issue());
   } finally { await db.close(); }
 });

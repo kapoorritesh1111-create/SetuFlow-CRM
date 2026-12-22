@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import {
-  CHAT_PUSH_BODY, CHAT_PUSH_KIND, CHAT_PUSH_TITLE, CHAT_PUSH_TABLE,
+  CHAT_PUSH_BODY, CHAT_PUSH_KIND, CHAT_PUSH_TITLE, CHAT_PUSH_TABLE, CHAT_PUSH_PRODUCTION_ORIGIN,
+  isSetuChatPushEnabled, setuChatPushOrigins,
   setuChatApprovalPayload, setuChatPreviewOrigins, setuChatPushEndpoint,
   setuChatPushKeyPair, setuChatPushRequestOrigin,
 } from '../../src/features/setu-chat/push-policy';
@@ -27,6 +28,30 @@ test('registration accepts same-origin requests on precisely authorized previews
   assert.equal(setuChatPushRequestOrigin(req(origin), []), null);
 });
 
+test('production requires all three flags and allows only the verified canonical Chat origin', () => {
+  assert.equal(isSetuChatPushEnabled('production', '1', '1', '1', '1', '1'), true);
+  for (const [core, approvals, push] of [['0', '1', '1'], ['1', '0', '1'], ['1', '1', '0']]) {
+    assert.equal(isSetuChatPushEnabled('production', '1', '1', core, approvals, push), false);
+  }
+  assert.equal(isSetuChatPushEnabled('preview', '1', '1', '0', '0', '0'), true);
+  assert.equal(isSetuChatPushEnabled('preview', '1', '0', '1', '1', '1'), false);
+  assert.equal(isSetuChatPushEnabled('development', '1', '1', '1', '1', '1'), false);
+  const prod = setuChatPushOrigins('production', host, host);
+  assert.deepEqual(prod, [CHAT_PUSH_PRODUCTION_ORIGIN]);
+  assert.deepEqual(setuChatPushOrigins('preview', host, 'www.setuflowcrm.com'), [origin]);
+  const request = (target: string, sender: string) => new Request(target + '/api/setu-chat/push-subscription', {
+    headers: { origin: sender },
+  });
+  assert.equal(setuChatPushRequestOrigin(request(CHAT_PUSH_PRODUCTION_ORIGIN, CHAT_PUSH_PRODUCTION_ORIGIN), prod), CHAT_PUSH_PRODUCTION_ORIGIN);
+  for (const foreign of [origin, 'https://mail.setuflowcrm.com', 'https://setuflowcrm.com', 'https://www.setuflowcrm.com.other.test']) {
+    assert.equal(setuChatPushRequestOrigin(request(foreign, foreign), prod), null);
+    assert.equal(setuChatPushRequestOrigin(request(CHAT_PUSH_PRODUCTION_ORIGIN, foreign), prod), null);
+  }
+  const sql = readFileSync('supabase/migrations/20261223090000_s54_setu_chat_push_production_origin.sql', 'utf8');
+  assert.match(sql, /origin = 'https:\/\/www[.]setuflowcrm[.]com'/);
+  assert.doesNotMatch(sql, /^\s*grant\b|disable row level security/im);
+});
+
 test('only recognized HTTPS push providers and valid device-key shapes pass', () => {
   for (const url of ['https://fcm.googleapis.com/fcm/send/abc', 'https://web.push.apple.com/J7p',
     'https://updates.push.services.mozilla.com/wpush/v2/abc', 'https://bn1.notify.windows.com/w/?token=x']) {
@@ -46,6 +71,8 @@ test('the declarative payload is generic and navigates only to the exact authori
   assert.equal(payload?.notification.title, CHAT_PUSH_TITLE);
   assert.equal(payload?.notification.body, CHAT_PUSH_BODY);
   assert.equal(payload?.notification.navigate, origin + destination);
+  assert.equal(setuChatApprovalPayload(CHAT_PUSH_PRODUCTION_ORIGIN, approval)?.notification.navigate, CHAT_PUSH_PRODUCTION_ORIGIN + destination);
+  assert.equal(setuChatApprovalPayload('https://mail.setuflowcrm.com', approval), null);
   assert.equal(setuChatApprovalPayload('https://outside.test', approval), null);
   assert.equal(setuChatApprovalPayload(origin, '../quote'), null);
   assert.doesNotMatch(JSON.stringify(payload), /discount|amount|quote|price|terms|customer|requester/i);
