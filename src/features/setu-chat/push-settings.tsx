@@ -7,7 +7,7 @@ import { CHAT_WORKER, CHAT_WORKER_SCOPE } from './push-policy';
 
 const VAPID_KEY = process.env.NEXT_PUBLIC_WEB_PUSH_PUBLIC_KEY || '';
 const API = '/api/setu-chat/push-subscription';
-type AlertState = 'checking' | 'off' | 'on' | 'unsupported' | 'install' | 'denied' | 'unavailable';
+type AlertState = 'checking' | 'off' | 'on' | 'approval-only' | 'unsupported' | 'install' | 'denied' | 'unavailable';
 
 function applicationKey(value: string) {
   const base64 = value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '=');
@@ -44,10 +44,10 @@ async function deviceAction(userId: string, action: 'status' | 'enable' | 'disab
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new DeviceActionError(response.status, typeof body.error === 'string' ? body.error : 'Could not update device alerts.');
-  return { enabled: body.enabled === true, configured: body.configured === true };
+  return { enabled: body.enabled === true, configured: body.configured === true, messageAlerts: body.messageAlerts === true };
 }
 
-export function SetuChatPushSettings({ userId }: { userId: string }) {
+export function SetuChatPushSettings({ userId, expanded = false }: { userId: string; expanded?: boolean }) {
   const [state, setState] = useState<AlertState>('checking');
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState('');
@@ -68,16 +68,16 @@ export function SetuChatPushSettings({ userId }: { userId: string }) {
         if (!ignore) {
           device.current = { userId, manager, subscription };
           // Keep opt-out available if delivery is temporarily unconfigured.
-          setState(status.enabled ? 'on' : status.configured ? 'off' : 'unavailable');
+          setState(status.enabled ? expanded && !status.messageAlerts ? 'approval-only' : 'on' : status.configured ? 'off' : 'unavailable');
         }
       } catch {
         if (!ignore) setState('unavailable');
       }
     })();
     return () => { ignore = true; };
-  }, [userId]);
+  }, [userId, expanded]);
 
-  async function toggle() {
+  async function toggle(disable = false) {
     if (locked.current) return;
     locked.current = true;
     setBusy(true);
@@ -86,7 +86,7 @@ export function SetuChatPushSettings({ userId }: { userId: string }) {
     try {
       const current = device.current;
       if (!current || current.userId !== userId) return;
-      if (state === 'on') {
+      if (state === 'on' || disable) {
         if (current.subscription) {
           await deviceAction(userId, 'disable', current.subscription);
           await current.subscription.unsubscribe().catch(() => false);
@@ -127,8 +127,10 @@ export function SetuChatPushSettings({ userId }: { userId: string }) {
   return <div className="flex flex-col items-start gap-1">
     <button type="button" onClick={() => void toggle()} disabled={busy} aria-pressed={state === 'on'}
       className="inline-flex min-h-11 items-center gap-2 rounded-ctl border border-line bg-surface-1 px-3 text-sm font-semibold text-content-primary hover:bg-surface-2 focus-visible:outline focus-visible:outline-2">
-      <Icon size={17} aria-hidden /> {busy ? 'Updating alerts…' : state === 'on' ? 'Turn off approval alerts' : 'Enable approval alerts'}
+      <Icon size={17} aria-hidden /> {busy ? 'Updating alerts…' : state === 'on' ? (expanded ? 'Turn off Chat alerts' : 'Turn off approval alerts') : (expanded ? 'Enable Chat alerts' : 'Enable approval alerts')}
     </button>
+    {expanded && <p className="text-xs text-content-secondary">Direct messages, mentions, replies, and activity relevant to your role. No message previews on the lock screen.</p>}
+    {state === 'approval-only' && <button type="button" disabled={busy} onClick={() => void toggle(true)} className="text-xs underline">Turn off existing approval alerts</button>}
     {info ? <span role="status" className="text-xs text-content-muted">{info}</span> : null}
   </div>;
 }

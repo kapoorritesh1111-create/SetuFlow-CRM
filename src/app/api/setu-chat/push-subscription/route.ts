@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { canUseStarkChatProductionPilot, STARK_CHAT_ORG } from '@/features/setu-chat/pilot';
 import {
-  CHAT_PUSH_TABLE, isSetuChatPushEnabled, setuChatPushEndpoint, setuChatPushKeyPair, setuChatPushRequestOrigin,
+  CHAT_PUSH_TABLE, isSetuChatMessagePushEnabled, isSetuChatPushEnabled, setuChatPushEndpoint, setuChatPushKeyPair, setuChatPushRequestOrigin,
 } from '@/features/setu-chat/push-policy';
 import { chatPushOrigins, getSetuChatPushCredentials } from '@/lib/notifications/setu-chat-push.server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -15,7 +15,8 @@ function reply(status: number, body: Record<string, unknown>) {
 }
 
 export async function POST(request: Request) {
-  if (!isSetuChatPushEnabled()) return reply(404, { error: 'Not available.' });
+  const messageAlerts = isSetuChatMessagePushEnabled();
+  if (!messageAlerts && !isSetuChatPushEnabled()) return reply(404, { error: 'Not available.' });
   const origin = setuChatPushRequestOrigin(request, chatPushOrigins());
   if (!origin || request.headers.get('content-type')?.split(';')[0] !== 'application/json') {
     return reply(403, { error: 'Open SETU Chat on the same approved site.' });
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
     const userId = workspace.user.id;
     const member = workspace.membership as typeof workspace.membership & { is_internal_support?: boolean };
     if (!canUseStarkChatProductionPilot(userId) || workspace.organization?.id !== STARK_CHAT_ORG || member?.organization_id !== STARK_CHAT_ORG ||
-        member.user_id !== userId || member.is_active !== true || member.is_internal_support !== false) {
+        member.user_id !== userId || member.is_active !== true || (!messageAlerts && member.is_internal_support !== false)) {
       return reply(403, { error: 'An active Stark Packmate membership is required.' });
     }
 
@@ -47,16 +48,16 @@ export async function POST(request: Request) {
       const { error } = await match(db.from(CHAT_PUSH_TABLE).delete());
       return error ? reply(503, { error: 'Device alerts could not be turned off.' }) : reply(200, { enabled: false });
     }
-    const { data: existing, error: readError } = await match(db.from(CHAT_PUSH_TABLE).select('id')).maybeSingle();
+    const { data: existing, error: readError } = await match(db.from(CHAT_PUSH_TABLE).select(messageAlerts ? 'id,message_alerts' : 'id')).maybeSingle();
     if (readError) return reply(503, { error: 'Device alerts are not available yet.' });
-    if (body.action === 'status') return reply(200, { enabled: Boolean(existing?.id), configured });
+    if (body.action === 'status') return reply(200, { enabled: Boolean(existing?.id), configured, ...(messageAlerts ? { messageAlerts: existing?.message_alerts === true } : {}) });
 
     if (!setuChatPushKeyPair(body.authKey, body.p256dh)) {
       return reply(400, { error: 'Invalid browser push keys.' });
     }
     if (!configured) return reply(503, { error: 'Device alerts are not configured for this deployment.' });
 
-    const keys = { auth_key: body.authKey, p256dh: body.p256dh, last_seen_at: new Date().toISOString() };
+    const keys = { ...(messageAlerts ? { message_alerts: true } : {}), auth_key: body.authKey, p256dh: body.p256dh, last_seen_at: new Date().toISOString() };
     // A unique endpoint cannot be reassigned from another account or origin.
     const result = existing?.id
       ? await match(db.from(CHAT_PUSH_TABLE).update(keys)).eq('id', existing.id).select('id').maybeSingle()

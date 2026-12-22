@@ -22,6 +22,36 @@ export function isSetuChatPushEnabled(
     || (environment === 'production' && productionChat === '1' && productionApprovals === '1' && productionPush === '1');
 }
 
+export function isSetuChatMessagePushEnabled(
+  environment = process.env.VERCEL_ENV,
+  productionCore = process.env.SETU_CHAT_PRODUCTION_ENABLED,
+  previewCore = process.env.SETU_CHAT_PILOT_ENABLED,
+  enabled = process.env.SETU_CHAT_MESSAGE_ALERTS_ENABLED,
+) {
+  return enabled === '1' && ((environment === 'production' && productionCore === '1')
+    || (environment === 'preview' && previewCore === '1'));
+}
+
+export type SetuChatActivityKind = 'message' | 'pricing' | 'pricing-monitor' | 'approval-monitor';
+export function setuChatActivityPayload(origin: string, kind: SetuChatActivityKind, alertId: string, conversationId?: string) {
+  if (!(origin === CHAT_PUSH_PRODUCTION_ORIGIN || /^https:\/\/[a-z\d][a-z\d-]*\.vercel\.app$/i.test(origin))
+      || !CHAT_CONVERSATION_ID.test(alertId)) return null;
+  const personal = kind === 'message' || kind === 'pricing';
+  if (personal && (!conversationId || !CHAT_CONVERSATION_ID.test(conversationId))) return null;
+  const actionUrl = '/setu-chat/inbox' + (personal ? '?conversation=' + encodeURIComponent(conversationId!) : '');
+  const type = 'setu_chat_' + kind.replace('-', '_');
+  const body = kind === 'message' ? 'You have new chat activity.'
+    : kind === 'pricing' ? 'A new Pricing Help question needs your attention.'
+      : kind === 'pricing-monitor' ? 'A new Pricing Help question was sent to Akshay.'
+        : 'A new quote approval request was sent to Akshay.';
+  const tag = 'setu-chat-' + kind + '-' + alertId;
+  return {
+    web_push: 8030, type, title: CHAT_PUSH_TITLE, body, action_url: actionUrl, tag,
+    notification: { title: CHAT_PUSH_TITLE, body, navigate: origin + actionUrl, icon: origin + CHAT_PUSH_ICON,
+      tag, data: { type, action_url: actionUrl } },
+  };
+}
+
 export function setuChatPreviewOrigins(deployment?: string, branch?: string) {
   const origins = [deployment, branch].flatMap(host => {
     if (!host || !/^[a-z\d][a-z\d-]*\.vercel\.app$/i.test(host)) return [];

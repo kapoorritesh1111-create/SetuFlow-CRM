@@ -13,6 +13,7 @@ import {
 } from "@/lib/chat/api-helpers";
 import { offersStarkSupportGroup, resolveStarkSupportRecipients } from "@/lib/chat/stark-support-mention";
 import { sendWebPushToUsers } from "@/lib/notifications/web-push";
+import { sendSetuChatMessagePush } from "@/lib/notifications/setu-chat-push.server";
 
 export const dynamic = "force-dynamic";
 
@@ -308,7 +309,7 @@ export async function POST(request: NextRequest) {
         const { error: notificationError } = await admin.from("chat_notifications").insert(notifs);
         if (notificationError) console.error("Chat notification record failed:", notificationError.code);
         if (!guruExpert) {
-          const pushResult = await sendWebPushToUsers(admin, recipientIds, {
+          const [pushResult] = await Promise.all([sendWebPushToUsers(admin, recipientIds, {
             id: data.id,
             type: "chat_message",
             title: notifs[0].title,
@@ -317,7 +318,7 @@ export async function POST(request: NextRequest) {
             priority: "normal",
             icon: "/icons/icon-192.png",
             badge: "/icons/icon-192.png",
-          }, orgId);
+          }, orgId), sendSetuChatMessagePush(admin, { organizationId: orgId, actorId: user.id, recipientIds, conversationId: convId, messageId: data.id }).catch(() => {})]);
           if (pushResult.sent === 0) {
             console.warn("Chat push had no device delivery", { organizationId: orgId, recipientCount: recipientIds.length, skipped: pushResult.skipped ?? null, pruned: pushResult.pruned });
           }

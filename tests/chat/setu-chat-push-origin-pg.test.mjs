@@ -15,6 +15,8 @@ test('push origin migration preserves Preview devices and still denies browser t
       create schema auth;
       create table auth.users(id uuid primary key);
       create table public.organizations(id uuid primary key);
+      create table public.chat_messages(id uuid primary key);
+      insert into public.chat_messages values ('33333333-3333-3333-3333-333333333333');
       insert into auth.users values ('11111111-1111-1111-1111-111111111111');
       insert into public.organizations values ('22222222-2222-2222-2222-222222222222');
     `);
@@ -33,7 +35,16 @@ test('push origin migration preserves Preview devices and still denies browser t
     }
     const { rows } = await db.query('select origin from public.setu_chat_push_subscriptions order by origin');
     assert.deepEqual(rows, [{ origin: 'https://setu-flow-protected-preview.vercel.app' }, { origin: 'https://www.setuflowcrm.com' }]);
+    await db.exec('RESET ROLE');
+    await db.exec(readFileSync('supabase/migrations/20261223110000_s54_chat_message_alerts.sql', 'utf8'));
+    await db.exec('SET ROLE service_role');
+    const preferences = await db.query('select message_alerts from public.setu_chat_push_subscriptions');
+    assert.deepEqual(preferences.rows, [{ message_alerts: false }, { message_alerts: false }]);
+    const claim = "insert into public.setu_chat_pricing_push_claims values ('33333333-3333-3333-3333-333333333333') on conflict do nothing returning message_id";
+    assert.equal((await db.query(claim)).rows.length,1);
+    assert.equal((await db.query(claim)).rows.length,0);
     await db.exec('RESET ROLE; SET ROLE authenticated');
+    await assert.rejects(db.query('select * from public.setu_chat_pricing_push_claims'), { code: '42501' });
     await assert.rejects(db.query('select * from public.setu_chat_push_subscriptions'), { code: '42501' });
     await db.exec('RESET ROLE; SET ROLE anon');
     await assert.rejects(db.query('select * from public.setu_chat_push_subscriptions'), { code: '42501' });

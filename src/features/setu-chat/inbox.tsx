@@ -23,8 +23,8 @@ function titleFor(row: Conversation) {
 
 const actionClass = 'inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-ctl border border-line bg-surface-1 px-3 text-sm font-semibold text-content-primary hover:bg-surface-2 focus-visible:outline focus-visible:outline-2';
 
-export function SetuChatInbox({ userId, userName, initialConversation, initialApproval, approvalsEnabled = false, pricingHelpEnabled = false, pushEnabled = false }: {
-  userId: string; userName: string; initialConversation?: string; initialApproval?: string; approvalsEnabled?: boolean; pricingHelpEnabled?: boolean; pushEnabled?: boolean;
+export function SetuChatInbox({ userId, userName, initialConversation, initialApproval, approvalsEnabled = false, pricingHelpEnabled = false, pushEnabled = false, messageAlertsEnabled = false }: {
+  userId: string; userName: string; initialConversation?: string; initialApproval?: string; approvalsEnabled?: boolean; pricingHelpEnabled?: boolean; pushEnabled?: boolean; messageAlertsEnabled?: boolean;
 }) {
   const [rows, setRows] = useState<Conversation[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -251,7 +251,7 @@ export function SetuChatInbox({ userId, userName, initialConversation, initialAp
         </div>}
         {screen === 'account' && <div className="min-h-0 flex-1 overflow-auto p-5">
           <p className="font-semibold">{userName}</p><p className="mt-1 text-sm text-content-secondary">Stark Packmate</p>
-          {approvalsEnabled && pushEnabled && <SetuChatPushSettings userId={userId} />}
+          {(messageAlertsEnabled || (approvalsEnabled && pushEnabled)) && <SetuChatPushSettings userId={userId} expanded={messageAlertsEnabled} />}
           <div className="mt-5 rounded-card border border-line p-4"><h3 className="font-semibold">Install SETU Chat</h3><p className="mt-1 text-sm text-content-secondary">On iPhone, open Share in Safari and choose Add to Home Screen. On desktop and Android, use your browser’s Install app option if available.</p></div>
         </div>}
         {pricingHelpEnabled && screen === 'pricing' && <div className="min-h-0 flex-1">

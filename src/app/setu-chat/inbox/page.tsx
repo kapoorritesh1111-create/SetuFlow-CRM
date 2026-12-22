@@ -2,7 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { canAccessStarkSetuChat, hasOwnStarkChatMembership, isSetuChatCoreEnabled, isSetuChatPricingHelpEnabled, setuChatEntryLinks, canUseStarkChatProductionPilot } from '@/features/setu-chat/pilot';
 import { isSetuChatDiscountApprovalsEnabled } from '@/features/setu-chat/discount-approval-contract';
-import { isSetuChatPushEnabled } from '@/features/setu-chat/push-policy';
+import { isSetuChatMessagePushEnabled, isSetuChatPushEnabled } from '@/features/setu-chat/push-policy';
 import { enterStarkChatWorkspace } from './workspace-action';
 import { SetuChatInbox } from '@/features/setu-chat/inbox';
 
@@ -34,5 +34,5 @@ export default async function SetuChatInboxPage({ searchParams }: { searchParams
 
   return <SetuChatInbox key={workspace.user.id} userId={workspace.user.id}
     userName={workspace.profile?.full_name || 'Team member'} pricingHelpEnabled={pilotAccess && isSetuChatPricingHelpEnabled()}
-    approvalsEnabled={approvalsEnabled} pushEnabled={pilotAccess && isSetuChatPushEnabled()} initialApproval={entry.approval} initialConversation={entry.conversation} />;
+    approvalsEnabled={approvalsEnabled} messageAlertsEnabled={pilotAccess && isSetuChatMessagePushEnabled()} pushEnabled={pilotAccess && isSetuChatPushEnabled()} initialApproval={entry.approval} initialConversation={entry.conversation} />;
 }

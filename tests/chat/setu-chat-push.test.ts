@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {
   CHAT_PUSH_BODY, CHAT_PUSH_KIND, CHAT_PUSH_TITLE, CHAT_PUSH_TABLE, CHAT_PUSH_PRODUCTION_ORIGIN,
-  isSetuChatPushEnabled, setuChatPushOrigins,
+  isSetuChatPushEnabled, isSetuChatMessagePushEnabled, setuChatActivityPayload, setuChatPushOrigins,
   setuChatApprovalPayload, setuChatPreviewOrigins, setuChatPushEndpoint,
   setuChatPushKeyPair, setuChatPushRequestOrigin,
 } from '../../src/features/setu-chat/push-policy';
@@ -121,6 +121,17 @@ test('worker renders generic notification and routes only a valid approval deep 
   await fire('notificationclick', event(destination));
   assert.deepEqual(visited, [origin + destination, 'focused']);
   assert.equal(opened.length, 1);
+  windows = [];
+  const pricing = setuChatActivityPayload(origin, 'pricing', approval, approval)!;
+  await fire('push', { data:{ json: () => pricing } });
+  await fire('notificationclick', event(pricing.action_url, pricing.type));
+  assert.equal(opened.at(-1), origin + '/setu-chat/inbox?conversation=' + approval);
+  const support = setuChatActivityPayload(origin, 'pricing-monitor', approval)!;
+  await fire('push', { data:{ json: () => support } });
+  await fire('notificationclick', event(pricing.action_url, support.type));
+  assert.equal(opened.length, 2); // Monitoring alerts can't open a private thread.
+  await fire('notificationclick', event(support.action_url, support.type));
+  assert.equal(opened.at(-1), origin + '/setu-chat/inbox');
 });
 
 test('CRM/Mail stay on their existing subscription table, while Chat is service-role scoped', () => {
@@ -133,6 +144,21 @@ test('CRM/Mail stay on their existing subscription table, while Chat is service-
   assert.match(delivery, /stark_chat_discount_cards/);
   assert.match(delivery, /stark_quote_discount_approvers/);
   assert.match(delivery, /eq\('status', 'pending'\)/);
-  assert.match(delivery, /eq\('organization_id', organizationId\)\.eq\('user_id', approverUserId\)/);
+  assert.match(delivery, /eq\('organization_id', organizationId\)\.eq\('user_id', userId\)/);
   assert.doesNotMatch(delivery, /from\(['"]push_subscriptions['"]\)/);
+});
+
+test('extra alerts are independently gated and do not reveal case identifiers to monitors', () => {
+  assert.equal(isSetuChatMessagePushEnabled('production', '1', '0', '1'), true);
+  assert.equal(isSetuChatMessagePushEnabled('production', '1', '1', '0'), false);
+  assert.equal(isSetuChatMessagePushEnabled('preview', '1', '0', '1'), false);
+  for (const kind of ['pricing-monitor', 'approval-monitor'] as const) {
+    const eventId = '72633b81-8654-43e0-871a-ce626950c3e1';
+    const payload = setuChatActivityPayload(origin, kind, eventId, approval);
+    assert.equal(payload?.notification.navigate, origin + '/setu-chat/inbox');
+    assert.equal(JSON.stringify(payload).includes(approval), false);
+    assert.equal(setuChatActivityPayload('https://outside.example', kind, eventId), null);
+  }
+  assert.equal(setuChatActivityPayload(origin, 'message', approval, approval)?.action_url, '/setu-chat/inbox?conversation=' + approval);
+  assert.equal(setuChatActivityPayload(origin, 'pricing', approval, '//outside.example'), null);
 });

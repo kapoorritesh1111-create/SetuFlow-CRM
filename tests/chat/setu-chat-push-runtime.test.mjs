@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
@@ -18,6 +19,10 @@ const production = 'https://www.setuflowcrm.com';
 const previewHost = 'setu-flow-protected-test.vercel.app';
 const preview = 'https://' + previewHost;
 const userId = '018e97d5-5b1b-4e39-a221-298cbfa23044';
+const supportId = 'a4328a92-6b99-4168-80e1-c4d995d24259';
+const otherId = '897eb487-ee71-424a-ba3d-2624de42e150';
+const conversationId = '8563d601-61db-45dc-9af6-b142da8768c1';
+const messageId = 'fe9e42e5-6f5e-48be-9a8b-cbac01191a06';
 const approvalId = '38e9e568-0d63-47d6-b8bf-c258dac8d80c';
 const endpoint = 'https://web.push.apple.com/fake-production-device';
 const mockKeys = { auth_key: 'A'.repeat(22), p256dh: 'B'.repeat(87) };
@@ -34,7 +39,7 @@ const baseline = {
 const PROD = { id: 'prod-device', origin: production, endpoint, last_seen_at: 'test-revision', ...mockKeys };
 const PREVIEW = { ...PROD, id: 'preview-device', origin: preview, endpoint: 'https://web.push.apple.com/fake-preview-device' };
 
-function setup({ env: overrides = {}, member: memberOverrides = {}, missing, devices = [PROD], providerStatus, dbError } = {}) {
+function setup({ env: overrides = {}, member: memberOverrides = {}, missing, devices = [PROD], providerStatus, dbError, recipientRows, muted = false } = {}) {
   const env = { ...baseline, ...overrides };
   const pilot = load('src/features/setu-chat/pilot.ts', {}, env);
   const { STARK_CHAT_ORG } = pilot;
@@ -47,6 +52,7 @@ function setup({ env: overrides = {}, member: memberOverrides = {}, missing, dev
     ['stark_quote_discount_approvers', { user_id: userId }],
     ['stark_quote_discount_decisions', { id: approvalId }],
   ]);
+  const claims = new Set();
   const db = {
     from(table) {
       const q = { table, action: 'select', eq: [], list: [] };
@@ -54,6 +60,17 @@ function setup({ env: overrides = {}, member: memberOverrides = {}, missing, dev
       const response = () => {
         if (missing === table) return { data: null };
         if (dbError === table) return { error: { code: '23505' } };
+        if (table === 'organization_members' && q.list.length) {
+          return { data: q.eq.some(([key]) => key === 'is_internal_support')
+            ? [{user_id:supportId}, {user_id:otherId}] : (recipientRows ?? [{user_id:userId}]) };
+        }
+        if (table === 'chat_participants') return {data:[{user_id:userId,muted}]};
+        if (table === 'chat_messages') return {data:{id:messageId}};
+        if (table === 'setu_chat_pricing_push_claims') {
+          if (claims.has(q.values.message_id)) return {data:null};
+          claims.add(q.values.message_id);
+          return {data:q.values};
+        }
         if (table !== policy.CHAT_PUSH_TABLE) return { data: rows.get(table) };
         if (q.action === 'insert' || q.action === 'update') return { data: { id: PROD.id } };
         return { data: devices.find(d => q.eq.every(([k, v]) => (d[k] ?? (k === 'organization_id' ? STARK_CHAT_ORG : k === 'user_id' ? userId : undefined)) === v)) };
@@ -63,13 +80,20 @@ function setup({ env: overrides = {}, member: memberOverrides = {}, missing, dev
         eq(k, val) { q.eq.push([k, val]); return b; },
         in(k, val) { q.list.push([k, val]); return b; },
         order() { return b; },
+        gte(k,val) { q.eq.push([k,val]); return b; },
+        upsert(values) { q.values = values; return b; },
         delete() { q.action = 'delete'; return b; },
         update(values) { q.action = 'update'; q.values = values; return b; },
         insert(values) { q.action = 'insert'; q.values = values; return b; },
         maybeSingle() { return Promise.resolve(response()); },
         // Intentionally return every mocked subscription, including any foreign origin,
         // to test the dispatcher's second per-row environment check.
-        limit() { return Promise.resolve({ data: devices }); },
+        limit() {
+          const byUser = q.eq.find(([k]) => k === 'user_id')?.[1];
+          const needsExpanded = q.eq.some(([k, v]) => k === 'message_alerts' && v);
+          return Promise.resolve({ data: devices.filter(d => (!d.user_id ? byUser === userId : d.user_id === byUser)
+            && (!needsExpanded || d.message_alerts === true)) });
+        },
         then(ok, fail) { return Promise.resolve(response()).then(ok, fail); },
       };
       return b;
@@ -77,6 +101,8 @@ function setup({ env: overrides = {}, member: memberOverrides = {}, missing, dev
   };
   const push = load('src/lib/notifications/setu-chat-push.server.ts', {
     'server-only': {},
+    'node:crypto': { randomUUID },
+    '@/lib/chat/stark-support-mention': load('src/lib/chat/stark-support-mention.ts', {}, env),
     'web-push': { default: { async sendNotification(device, data, options) {
       sent.push({ device, data: JSON.parse(data), options: { TTL: options.TTL, timeout: options.timeout } });
       if (providerStatus) throw { statusCode: providerStatus };
@@ -176,4 +202,57 @@ test('disabled gate, stale or unassigned approval and gone provider never fail t
   const transient = setup({ providerStatus: 503 });
   assert.deepEqual(await transient.send(), { sent: 0 });
   assert.equal(transient.calls.some(q => q.action === 'delete'), false);
+});
+
+const expanded = { SETU_CHAT_MESSAGE_ALERTS_ENABLED:'1', SETU_CHAT_SUPPORT_MONITOR_ALERTS:'1',
+  SETU_CHAT_PRODUCTION_PILOT_USER_IDS:[userId,supportId,otherId].join(',') };
+const EXPERT_DEVICE = {...PROD, user_id:userId, message_alerts:true};
+const MONITOR_DEVICE = {...PROD, user_id:supportId, id:'monitor-device',
+  endpoint:'https://web.push.apple.com/fake-monitor-device', message_alerts:true};
+
+test('Support may opt in separately; old approval-only subscriptions do not opt themselves into more categories', async () => {
+  const legacy = setup({env:expanded});
+  const status = await legacy.device({action:'status', endpoint});
+  assert.deepEqual(status.data, {enabled:true,configured:true,messageAlerts:false});
+  const f = setup({env:expanded, member:{is_internal_support:true}, devices:[]});
+  const enrolled = await f.device({action:'enable',endpoint,authKey:mockKeys.auth_key,p256dh:mockKeys.p256dh});
+  assert.equal(enrolled.status,200);
+  assert.equal(f.calls.at(-1).values.message_alerts,true);
+});
+
+test('normal Chat alerts honor active participants, mute and independent opt-in', async () => {
+  const run = (fixture) => fixture.push.sendSetuChatMessagePush(fixture.db, {
+    organizationId:fixture.org, actorId:otherId, recipientIds:[userId,supportId,otherId],
+    conversationId, messageId,
+  });
+  const f = setup({env:expanded, devices:[EXPERT_DEVICE,MONITOR_DEVICE]});
+  await run(f);
+  assert.deepEqual(f.sent.map(s=>s.device.endpoint),[EXPERT_DEVICE.endpoint]);
+  assert.equal(f.sent[0].data.notification.navigate,production+'/setu-chat/inbox?conversation='+conversationId);
+  for (const opts of [{devices:[PROD]}, {muted:true}, {recipientRows:[]}, {env:{}}]) {
+    const blocked = setup({env:expanded, devices:[EXPERT_DEVICE], ...opts});
+    await run(blocked);
+    assert.equal(blocked.sent.length,0);
+  }
+});
+
+test('Pricing Help alerts the assigned expert and named opted-in Support exactly once', async () => {
+  const f=setup({env:expanded, devices:[EXPERT_DEVICE,MONITOR_DEVICE]});
+  const input={organizationId:f.org, actorId:otherId, expertId:userId, conversationId,messageId};
+  await f.push.sendSetuChatPricingPush(f.db,input);
+  await f.push.sendSetuChatPricingPush(f.db,input);
+  assert.deepEqual(f.sent.map(s=>s.data.type).sort(), ['setu_chat_pricing','setu_chat_pricing_monitor']);
+  const monitor=f.sent.find(s=>s.device.endpoint===MONITOR_DEVICE.endpoint).data;
+  assert.equal(monitor.notification.navigate,production+'/setu-chat/inbox');
+  assert.equal(JSON.stringify(monitor).includes(messageId) || JSON.stringify(monitor).includes(conversationId),false);
+});
+
+test('Support can receive a generic quote monitor alert even without an expert device, never a card', async () => {
+  const f=setup({env:expanded, devices:[MONITOR_DEVICE]});
+  assert.deepEqual(await f.send(),{sent:1});
+  assert.equal(f.sent[0].data.type,'setu_chat_approval_monitor');
+  assert.equal(f.sent[0].data.notification.navigate,production+'/setu-chat/inbox');
+  assert.equal(JSON.stringify(f.sent[0].data).includes(approvalId),false);
+  const off=setup({env:{...expanded,SETU_CHAT_SUPPORT_MONITOR_ALERTS:'0'},devices:[MONITOR_DEVICE]});
+  assert.deepEqual(await off.send(),{sent:0});
 });

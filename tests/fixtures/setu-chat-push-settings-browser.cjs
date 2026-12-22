@@ -13,12 +13,13 @@ async function main() {
     stdin: { resolveDir: root, loader: 'tsx', contents: `
       import { createRoot } from 'react-dom/client';
       import { SetuChatPushSettings } from './src/features/setu-chat/push-settings';
-      createRoot(document.getElementById('app')).render(<SetuChatPushSettings userId="fixture-user" />);
+      createRoot(document.getElementById('app')).render(<SetuChatPushSettings userId="fixture-user" expanded={location.search.includes("expanded")} />);
     ` },
   });
   const requests = [];
   let enabled = false;
   let configured = true;
+  let messageAlerts = false;
   let simulateEnableFailure = 0;
   const server = http.createServer(async (req, res) => {
     if (req.url === '/bundle.js') {
@@ -44,16 +45,17 @@ async function main() {
       assert.equal(data.authKey, 'fixture-auth');
       assert.equal(data.p256dh, 'fixture-public');
       enabled = true;
+      messageAlerts = true;
     }
-    if (data.action === 'disable') enabled = false;
-    return res.end(JSON.stringify({ enabled, configured }));
+    if (data.action === 'disable') { enabled = false; messageAlerts = false; }
+    return res.end(JSON.stringify({ enabled, configured, messageAlerts }));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   let browser;
   try {
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH, args: ['--no-sandbox'] });
     const url = `http://127.0.0.1:${server.address().port}/`;
-    const init = async (name, installed) => {
+    const init = async (name, installed, expanded = false) => {
       const context = await browser.newContext(devices[name]);
       await context.addInitScript(standalone => {
         Object.defineProperty(navigator, 'standalone', { value: standalone });
@@ -83,7 +85,7 @@ async function main() {
         Object.defineProperty(navigator, 'serviceWorker', { value: worker });
       }, installed);
       const page = await context.newPage();
-      await page.goto(url);
+      await page.goto(url + (expanded ? "?expanded=1" : ""));
       return { context, page };
     };
     for (const name of ['iPhone 13','Pixel 7','Desktop Chrome']) {
@@ -102,6 +104,14 @@ async function main() {
       await context.close();
       console.log('PASS', name, 'explicit opt-in and per-device opt-out');
     }
+    let upgraded = await init('iPhone 13', true, true);
+    await upgraded.page.getByRole('button', { name: 'Enable Chat alerts' }).click();
+    await expect(upgraded.page.getByRole('button', { name: 'Turn off Chat alerts' })).toBeVisible();
+    assert.equal(await upgraded.page.evaluate(() => window.fixture.userActivation), true);
+    await upgraded.page.getByRole('button', { name: 'Turn off Chat alerts' }).click();
+    await expect(upgraded.page.getByRole('button', { name: 'Enable Chat alerts' })).toBeVisible();
+    await upgraded.context.close();
+    console.log('PASS iPhone Home Screen expanded Chat alert opt-in');
     let fixture = await init('iPhone 13', false);
     await expect(fixture.page.getByText(/Add SETU Chat to your Home Screen/)).toBeVisible();
     await fixture.context.close();

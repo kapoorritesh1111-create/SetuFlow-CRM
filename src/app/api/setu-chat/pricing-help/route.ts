@@ -72,5 +72,8 @@ export async function POST(request: Request) {
     || !row.message_id || !CHAT_CONVERSATION_ID.test(row.message_id)) {
     return json({ error: 'Your question could not be confirmed. Please retry.' }, 503);
   }
+  await import('@/lib/notifications/setu-chat-push.server').then(({ sendSetuChatPricingPush }) =>
+    sendSetuChatPricingPush(access.service, { organizationId: access.organizationId, actorId: access.userId,
+      expertId: access.expertUserId, conversationId: row.conversation_id!, messageId: row.message_id! })).catch(() => {});
   return json({ kind: 'routed', caseId: row.case_id, conversationId: row.conversation_id, messageId: row.message_id }, 201);
 }
