@@ -215,6 +215,31 @@ export default async function QuotePage({
   const manualPackagingLines = activeQuote ? (activeQuote.lineItems as any[]).filter((line:any)=>line.line_type==='packaging' && manualPricingFamilies.some((family:any)=>family.id===line.packaging_family_id) && line.input_snapshot_json?.source==='manual_packaging_price') : [];
   const showStarkDesignHandoff = String((workspace.organization as any)?.slug ?? '').toLowerCase() === 'starkpackmate';
 
+  const compactStarkReview = starkShortFlow && workflowStep >= 4 && Boolean(activeQuote && (pricingV5Options || pricingV5FrameOptions));
+  const quoteStudio = (pricingV5Options || pricingV5FrameOptions) && activeQuote ? (
+        <PremiumPackagingQuoteBuilderV5
+          quoteId={activeQuote.id}
+          leadId={params.leadId}
+          buyerName={String(data.lead.company_name || data.lead.contact_name || 'Buyer quote')}
+          quoteNumber={String(activeQuote.quote_number || ('Q-'+activeQuote.id.slice(0,8).toUpperCase()))}
+          status={String(activeQuote.status || 'draft').replaceAll('_',' ')}
+          currency={quoteCurrency}
+          supOptions={pricingV5Options}
+          starkLabelQuoteable={workspace.organization.id==='b97913cb-3b95-4247-8ced-ffdc0d392d2a'}
+          frameOptions={pricingV5FrameOptions}
+          supSavedLines={savedPricingV5Lines}
+          frameSavedLines={savedPricingV5FrameLines}
+          labelSavedLines={savedLabelLines}
+          quoteTotal={liveQuoteTotal}
+          quoteLineCount={activeQuoteLineCount}
+          requestedQuantity={activeRequestedQuantity}
+          initialStep={workflowStep}
+          shortFlow={starkShortFlow}
+          startFromRequirement={starkShortFlow && readParam(searchParams?.start) === 'requirements'}
+          initialEditLine={readParam(searchParams?.editLine).trim() || null}
+        />
+      ) : null;
+
   return (
     <>
       {feedback ? <WorkflowToast kind={feedback.kind} message={feedback.message} /> : null}
@@ -251,29 +276,7 @@ export default async function QuotePage({
           </div>
         </section>
       ) : null}
-      {(pricingV5Options || pricingV5FrameOptions) && activeQuote ? (
-        <PremiumPackagingQuoteBuilderV5
-          quoteId={activeQuote.id}
-          leadId={params.leadId}
-          buyerName={String(data.lead.company_name || data.lead.contact_name || 'Buyer quote')}
-          quoteNumber={String(activeQuote.quote_number || ('Q-'+activeQuote.id.slice(0,8).toUpperCase()))}
-          status={String(activeQuote.status || 'draft').replaceAll('_',' ')}
-          currency={quoteCurrency}
-          supOptions={pricingV5Options}
-          starkLabelQuoteable={workspace.organization.id==='b97913cb-3b95-4247-8ced-ffdc0d392d2a'}
-          frameOptions={pricingV5FrameOptions}
-          supSavedLines={savedPricingV5Lines}
-          frameSavedLines={savedPricingV5FrameLines}
-          labelSavedLines={savedLabelLines}
-          quoteTotal={liveQuoteTotal}
-          quoteLineCount={activeQuoteLineCount}
-          requestedQuantity={activeRequestedQuantity}
-          initialStep={workflowStep}
-          shortFlow={starkShortFlow}
-          startFromRequirement={starkShortFlow && readParam(searchParams?.start) === 'requirements'}
-          initialEditLine={readParam(searchParams?.editLine).trim() || null}
-        />
-      ) : null}
+      {!compactStarkReview ? quoteStudio : null}
 
       {!pricingV5Options && !pricingV5FrameOptions && pricingV4Options && activeQuote ? (
         <div className="mb-4">
@@ -296,6 +299,11 @@ export default async function QuotePage({
         packagingStudioMode={Boolean((pricingV5Options || pricingV5FrameOptions) && activeQuote)}
       />
       </div>
+
+      {compactStarkReview ? <details id="packaging-quote-tools" className="scroll-mt-24 rounded-card border border-line bg-surface-1 p-3">
+        <summary className="cursor-pointer py-2 text-sm font-semibold">Edit prices or manage quote items</summary>
+        {quoteStudio}
+      </details> : null}
 
       {(activeQuote && manualPricingFamilies.length) || showStarkDesignHandoff ? (
         <details className="mb-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">

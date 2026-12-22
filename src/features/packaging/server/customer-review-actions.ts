@@ -127,7 +127,7 @@ function requireTestStarkPackage(quoteNumber: unknown, companyName: unknown) {
 async function sendStarkQuoteEmail(
   {workspace, supabase, organizationId, userId}: Awaited<ReturnType<typeof context>>,
   quote: { id: string; quote_number?: string | null },
-  lead: { id: string; company_name?: string | null; contact_name?: string | null },
+  lead: { id: string; company_name?: string | null; contact_name?: string | null; email?: string | null; phone?: string | null; whatsapp_number?: string | null },
   email: string,
 ): Promise<PackageEmailResult> {
   requireTestStarkPackage(quote.quote_number, lead.company_name);
@@ -140,7 +140,7 @@ async function sendStarkQuoteEmail(
   }
   const admin = createAdminSupabaseClient();
   const issued = await issueStarkQuoteCustomerPackage({
-    admin, organizationId, quoteId: quote.id, leadId: lead.id, actorId: userId,
+    admin, organizationId, quoteId: quote.id, leadId: lead.id, actorId: userId, buyer: lead,
   });
   const testPrefix = isStarkCommercialPreview() ? 'TEST: ' : '';
   const subject = `${testPrefix}Stark Packmate quote ${quote.quote_number ?? ''} | review package`;
@@ -205,12 +205,12 @@ export async function preparePackagingQuoteCustomerShare(input: { leadId: string
       }
       // Always verify lead visibility with the caller's session before issuing
       // with the admin client. Field Sales lead assignment remains enforced by RLS.
-      const { data: lead, error: leadError } = await supabase.from('leads').select('company_name')
+      const { data: lead, error: leadError } = await supabase.from('leads').select('company_name,contact_name,email,phone,whatsapp_number')
         .eq('organization_id', organizationId).eq('id', input.leadId).maybeSingle();
       if (leadError || !lead) return { ok: false, error: 'Quote lead is not available.' };
       requireTestStarkPackage(quote.quote_number, lead.company_name);
       const issued = await issueStarkQuoteCustomerPackage({
-        admin: createAdminSupabaseClient(), organizationId, quoteId: quote.id, leadId: input.leadId, actorId: userId,
+        admin: createAdminSupabaseClient(), organizationId, quoteId: quote.id, leadId: input.leadId, actorId: userId, buyer: lead,
       });
       // Issuance does not mark the quote or a timeline communication as sent.
       return {
@@ -305,7 +305,7 @@ export async function sendPackagingQuoteCustomerPackage(input: { leadId: string;
 
     const { data: lead, error: leadError } = await supabase
       .from('leads')
-      .select('id,company_name,contact_name,email')
+      .select('id,company_name,contact_name,email,phone,whatsapp_number')
       .eq('organization_id', organizationId)
       .eq('id', input.leadId)
       .maybeSingle();

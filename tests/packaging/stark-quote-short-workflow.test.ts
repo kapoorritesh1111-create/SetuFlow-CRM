@@ -74,5 +74,6 @@ test('the exact approved gate is still rendered and stale Stark targets stop at 
   const workbench=fs.readFileSync('src/features/quotes/components/quick-quote-workbench.tsx','utf8');
   assert.match(workbench,/if\(!result\.ok\)[^\n]+return;[^\n]*\n(?:[^\n]*\n)?\s*window\.location\.assign\(quoteWorkflowHref\(result\.leadId, result\.quoteId, starkSalesQuote \? 4/);
   const review=fs.readFileSync('src/features/quotes/canonical/CanonicalQuoteBuilder.tsx','utf8');
-  assert.match(review,/<StarkReviewTerms[^\n]+<SendGateStep/);
+  assert.match(review,/<StarkReviewPanel data=/);
+  assert.match(review,/<SendGateStep data=.*embedded commercialBlockers=/);
 });

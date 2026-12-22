@@ -79,7 +79,7 @@ before(() => {
       case '@/lib/workspace/auth': return { requireWorkspace: async () => state.workspace };
       case '@/lib/verticals/capability': return { isPackagingOrganization: async () => true };
       case '@/lib/quotes/stark-quote-package.server': return { issueStarkQuoteCustomerPackage: async (input) => {
-        assert.deepEqual(input, { admin: scopedAdmin, quoteId, leadId, organizationId: stark, actorId: 'actor-fixture' });
+        assert.deepEqual(input, { admin: scopedAdmin, quoteId, leadId, organizationId: stark, actorId: 'actor-fixture', buyer: persisted.lead });
         state.events.push(['issue', input]); return issued;
       } };
       case '@/lib/quotes/stark-quote-issuance': {

@@ -1064,7 +1064,13 @@ export async function GET(request: Request, { params }: { params: { quoteId: str
   const isStark = isStarkPackmateOrganization(org);
   const paymentTerms = commercialValue(currentCustomerMessage, 'Payment terms') || (isStark && domesticQuote ? '50% Advance, 50% Before Dispatch' : '');
   const leadTime = commercialValue(currentCustomerMessage, 'Lead time') || (isStark && domesticQuote ? '15 working days after advance payment, final artwork approval and technical inputs' : '');
-  const deliveryTerms = [commercialValue(currentCustomerMessage, 'Delivery'), commercialValue(currentCustomerMessage, 'Dispatch')].filter(Boolean).join(' - ');
+  const shippingDetails = isStark ? commercialValue(currentCustomerMessage, 'Shipping details') : '';
+  const freightSelection = isStark ? commercialValue(currentCustomerMessage, 'Freight') : '';
+  const deliveryTerms = [
+    shippingDetails || commercialValue(currentCustomerMessage, 'Delivery'),
+    freightSelection === 'Customer pickup' ? 'Customer pickup' : commercialValue(currentCustomerMessage, 'Dispatch'),
+    freightSelection === 'Included' ? 'Freight included' : '',
+  ].filter(Boolean).join(' - ');
   const taxNote = commercialValue(currentCustomerMessage, 'Tax') || commercialValue(currentCustomerMessage, 'GST') || (domesticQuote ? 'GST as shown' : '');
 
   const legacyData: PdfData = {

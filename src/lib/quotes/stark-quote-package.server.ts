@@ -1,3 +1,4 @@
+import { starkReviewChecks } from './stark-review-readiness';
 import { createHash } from 'node:crypto';
 import { GET as renderQuotePdf } from '@/app/api/quotes/[quoteId]/pdf/route';
 import { withFrozenStarkRender, type StarkPrintedItemCodes } from './stark-quote-render-context.server';
@@ -18,11 +19,18 @@ const packageOrigin = () => {
 
 export async function issueStarkQuoteCustomerPackage(input: {
   admin: any; organizationId: string; quoteId: string; leadId: string; actorId: string;
+  buyer: { company_name?: unknown; contact_name?: unknown; email?: unknown; phone?: unknown; whatsapp_number?: unknown };
 }): Promise<{ token: string; reviewUrl: string; bytes: Uint8Array; issuanceId: string; quoteVersionId: string }> {
-  const { admin, ...scope } = input;
+  const { admin, buyer, ...scope } = input;
   if (!admin) throw new Error('Quotation package service unavailable.');
   const context = await loadStarkQuoteIssueContext(admin, scope);
   if (!context) throw new Error('Quotation is not ready to share. Confirm pricing approval, valid-until date and saved quote lines.');
+  const required = starkReviewChecks({
+    company: buyer.company_name, contact: buyer.contact_name, email: buyer.email,
+    phone: buyer.whatsapp_number || buyer.phone,
+    customerMessage: context.source.version.customer_message, validUntil: context.validUntil,
+  });
+  if (required.missing.length) throw new Error('Before sharing, complete: ' + required.missing.join(', ') + '.');
   const origin = packageOrigin();
   // PDF bytes contain the online-review origin. Never reuse bytes rendered
   // for a different host (including a preview sharing the live database).

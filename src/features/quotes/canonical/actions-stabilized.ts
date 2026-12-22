@@ -1,5 +1,6 @@
 "use server";
 
+import { assembleStarkCommercialTerms, validStarkDate } from '@/lib/quotes/stark-review-readiness';
 import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
@@ -123,14 +124,24 @@ export async function saveCanonicalQuoteTerms(formData: FormData) {
         || quote.sent_version_id || quote.industry_metadata?.customer_review_token) {
         throw new Error('The quote version changed. Reopen the exact quote before editing terms.');
       }
-      const customerMessage = text(formData.get('review_customer_terms'));
       const validUntil = text(formData.get('review_valid_until'));
-      if (!customerMessage || customerMessage.length > 8000 || (validUntil && !/^\d{4}-\d{2}-\d{2}$/.test(validUntil))) {
-        throw new Error('Enter the customer terms and a valid date.');
-      }
-      const { data: savedVersion, error } = await supabase.from('quote_versions').update({
-        customer_message: customerMessage, valid_until: validUntil || null, updated_at: new Date().toISOString(),
-      }).eq('quote_id', quoteId).eq('id', reviewTermsVersion).in('status', ['draft','compiled','in_review','approved']).select('id').maybeSingle();
+      if (!validStarkDate(validUntil)) throw new Error('Enter a valid-until date that is not in the past.');
+      const { data: previous, error: readError } = await supabase.from('quote_versions')
+        .select('id, customer_message, updated_at').eq('quote_id', quoteId).eq('id', reviewTermsVersion).maybeSingle();
+      if (readError || !previous) throw new Error('Saved terms could not be loaded. Reload the quote.');
+      const expected = text(formData.get('review_terms_updated_at'));
+      if (String(previous.updated_at ?? '') !== expected) throw new Error('The quote changed. Review the latest information before saving.');
+      const customerMessage = assembleStarkCommercialTerms(previous.customer_message, {
+        payment: text(formData.get('review_payment')),
+        shipping: text(formData.get('review_shipping')),
+        freight: text(formData.get('review_freight')),
+      });
+      if (customerMessage.length > 8000) throw new Error('The saved terms are too long. Review the existing notes.');
+      const update = supabase.from('quote_versions').update({
+        customer_message: customerMessage, valid_until: validUntil, updated_at: new Date().toISOString(),
+      }).eq('quote_id', quoteId).eq('id', reviewTermsVersion).in('status', ['draft','compiled','in_review','approved']);
+      const matched = expected ? update.eq('updated_at', expected) : update.is('updated_at', null);
+      const { data: savedVersion, error } = await matched.select('id').maybeSingle();
       if (error || !savedVersion) throw new Error(error?.message ?? 'The quote version is no longer editable.');
       await activity(supabase, workspace.organization!.id, leadId, workspace.user!.id, 'Quote terms saved from Review & Send.');
       finish(leadId, quoteId, 4, 'terms');
