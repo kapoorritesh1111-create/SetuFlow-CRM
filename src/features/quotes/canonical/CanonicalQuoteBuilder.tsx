@@ -131,7 +131,7 @@ function ReviewStep({ data, quote, embedded = false }: { data: LeadProfileData; 
       {approvalRequired?<div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-800">Pricing requires approval before the quote can be shared.</div>:null}
       <div className="mt-5 flex flex-wrap justify-between gap-2">
         {embedded?<Link href={`/leads/${data.lead!.id}/quote?quoteId=${quote.id}&step=3`} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-black text-slate-700">← Commercials</Link>:<Link href={`/leads/${data.lead!.id}/quote?quoteId=${quote.id}&step=3`} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-black text-slate-700">Back to Pricing</Link>}
-        <a href="#quote-send-gate" className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-black text-white">Share / Send Quote ↓</a>
+        <a href="#quote-send-gate" className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-black text-white">Go to sharing options ↓</a>
       </div>
     </div>
     {embedded?null:<GuruCard title="Review tips" body="Check products, variants, terms, currency, FX, price basis, discounts, and approval state before the send gate." />}

@@ -32,7 +32,7 @@ const quoteInput = { quoteId, leadId };
 const missing = new Error('notFound fixture');
 let actions, publicPdf, buyerPage, realFetch, savedReact;
 let leadVisible = true, platformSupport = false;
-const envKeys = ['VERCEL_ENV', 'RESEND_API_KEY', 'RESEND_FROM_EMAIL', 'STARK_QUOTE_PREVIEW_EMAIL_ALLOWLIST'];
+const envKeys = ['VERCEL_ENV', 'VERCEL_GIT_COMMIT_REF', 'RESEND_API_KEY', 'RESEND_FROM_EMAIL', 'STARK_QUOTE_PREVIEW_EMAIL_ALLOWLIST'];
 const oldEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 
 function mockFrom(table) {
@@ -215,6 +215,49 @@ test('Stark Field Sales can send and share only for a lead their session can see
     leadVisible = true;
     platformSupport = false;
     state.workspace.currentRoles = ['sales'];
+  }
+});
+
+test('active Support can prepare and email TEST quotes only on the Sprint 52 protected branch', async () => {
+  const previous = [process.env.VERCEL_ENV, process.env.VERCEL_GIT_COMMIT_REF, persisted.lead.email,
+    persisted.lead.company_name, state.workspace.currentRoles, platformSupport, state.workspace.membership];
+  const branch = 'feature/s52-packaging-business-intelligence';
+  try {
+    platformSupport = true;
+    state.workspace.currentRoles = ['support'];
+    process.env.VERCEL_ENV = 'preview';
+    process.env.VERCEL_GIT_COMMIT_REF = branch;
+    state.events = [];
+    assert.equal((await actions.preparePackagingQuoteCustomerShare(quoteInput)).ok, true);
+    assert.equal((await actions.sendPackagingQuoteCustomerPackage(quoteInput)).ok, true);
+    assert.deepEqual(state.events.map(([kind]) => kind).sort(), ['communication','evidence','issue','issue','provider']);
+    state.events = [];
+    persisted.lead.company_name = 'Not a test company';
+    assert.match((await actions.preparePackagingQuoteCustomerShare(quoteInput)).error, /TEST-prefixed/);
+    assert.match((await actions.sendPackagingQuoteCustomerPackage(quoteInput)).error, /TEST-prefixed/);
+    persisted.lead.company_name = previous[3];
+    persisted.lead.email = 'real-customer@example.com';
+    assert.match((await actions.sendPackagingQuoteCustomerPackage(quoteInput)).error, /internal test recipients/);
+    persisted.lead.email = previous[2];
+
+    state.workspace.currentRoles = ['sales']; // Even an eligible role cannot override Support outside the pilot.
+    for (const [environment, ref] of [['production', branch], ['preview', 'different-branch'], ['development', branch]]) {
+      process.env.VERCEL_ENV = environment;
+      process.env.VERCEL_GIT_COMMIT_REF = ref;
+      assert.match((await actions.preparePackagingQuoteCustomerShare(quoteInput)).error, /Platform Support cannot share/);
+      assert.match((await actions.sendPackagingQuoteCustomerPackage(quoteInput)).error, /Platform Support cannot share/);
+    }
+    process.env.VERCEL_ENV = 'preview'; process.env.VERCEL_GIT_COMMIT_REF = branch;
+    state.workspace.membership = {...state.workspace.membership, is_active:false};
+    assert.match((await actions.preparePackagingQuoteCustomerShare(quoteInput)).error, /role cannot share/);
+    assert.deepEqual(state.events, []);
+  } finally {
+    const [env, ref, email, company, roles, support, membership] = previous;
+    process.env.VERCEL_ENV = env;
+    if (ref === undefined) delete process.env.VERCEL_GIT_COMMIT_REF;
+    else process.env.VERCEL_GIT_COMMIT_REF = ref;
+    persisted.lead.email=email; persisted.lead.company_name=company;
+    state.workspace.currentRoles=roles; platformSupport=support; state.workspace.membership=membership;
   }
 });
 

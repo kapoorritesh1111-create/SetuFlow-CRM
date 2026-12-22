@@ -87,19 +87,34 @@ function quoteEmailFilename(quoteNumber: unknown) {
   return `Stark-Packmate-${safe || 'Quotation'}.pdf`;
 }
 
+// Only the existing protected Sprint 52 deployment admits active platform
+// support as a test sender. This does not grant a role or change lead routing.
+function isSprint52SupportQuoteTest() {
+  return process.env.VERCEL_ENV === 'preview' &&
+    process.env.VERCEL_GIT_COMMIT_REF === 'feature/s52-packaging-business-intelligence';
+}
+
 async function requireStarkQuoteSendAccess(workspace: Awaited<ReturnType<typeof context>>['workspace']) {
-  if (!canShareStarkCustomerQuote(workspace.organization?.id, workspace.currentRoles)
-    || workspace.membership?.organization_id !== workspace.organization?.id
-    || workspace.membership?.user_id !== workspace.user?.id
+  if (workspace.organization?.id !== STARK_PACKMATE_ID || !workspace.user?.id
+    || workspace.membership?.organization_id !== workspace.organization.id
+    || workspace.membership?.user_id !== workspace.user.id
     || workspace.membership?.is_active !== true) {
     throw new Error('Your role cannot share Stark Packmate commercial quotes.');
   }
+  const canShare = canShareStarkCustomerQuote(workspace.organization.id, workspace.currentRoles);
+  // Outside the pilot, retain the existing early denial for other roles.
+  const supportTest = isSprint52SupportQuoteTest();
+  if (!canShare && !supportTest) throw new Error('Your role cannot share Stark Packmate commercial quotes.');
   const admin = createAdminSupabaseClient();
   if (!admin) throw new Error('Quote membership could not be verified.');
   const { data: support, error } = await (admin as any).from('platform_support_users').select('user_id')
-    .eq('user_id', workspace.user!.id).eq('is_active', true).maybeSingle();
+    .eq('user_id', workspace.user.id).eq('is_active', true).maybeSingle();
   if (error) throw new Error('Quote membership could not be verified.');
-  if (support) throw new Error('Platform Support cannot share Stark Packmate commercial quotes.');
+  if (support) {
+    if (supportTest) return; // Existing TEST-only record and mailbox checks run before issuing.
+    throw new Error('Platform Support cannot share Stark Packmate commercial quotes outside the Sprint 52 test preview.');
+  }
+  if (!canShare) throw new Error('Your role cannot share Stark Packmate commercial quotes.');
 }
 
 function requireTestStarkPackage(quoteNumber: unknown, companyName: unknown) {
