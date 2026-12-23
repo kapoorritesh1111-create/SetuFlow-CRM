@@ -254,5 +254,5 @@ export async function requestPasswordReset(email: string) {
   });
 
   if (error) return { error: error.message };
-  return { success: 'Password reset email sent.' };
+  return { success: 'If your email is registered, reset instructions will arrive shortly.' };
 }

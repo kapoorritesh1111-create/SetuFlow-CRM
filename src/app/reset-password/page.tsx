@@ -1,9 +1,11 @@
 import { Suspense } from "react";
 import ResetPasswordClient from "./reset-password-client";
+import RecoveryCodeForm from "./recovery-code-form";
 
 export const dynamic = 'force-dynamic';
 
-export default function ResetPasswordPage() {
+export default function ResetPasswordPage({ searchParams }: { searchParams?: { mode?: string; reason?: string } }) {
+  if (searchParams?.mode === "recovery") return <RecoveryCodeForm invalidLink={searchParams.reason === "invalid_link"} />;
   return (
     <Suspense fallback={<ResetPasswordLoading />}>
       <ResetPasswordClient />

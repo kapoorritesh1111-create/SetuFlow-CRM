@@ -99,6 +99,16 @@ export async function GET(request: NextRequest) {
   const redirectTo = new URL(nextPath, mailHost ? `https://${mailHost}` : request.url);
   const credentialSetupFlow = isCredentialSetupFlow(nextPath);
 
+  // Recovery emails may link here without a token. Merely opening the email
+  // link (including scanner/prefetch GETs) must never verify a credential.
+  const recoveryPage = () => {
+    const page = new URL('/reset-password', mailHost ? `https://${mailHost}` : request.url);
+    page.searchParams.set('mode', 'recovery');
+    if (token_hash || code || requestUrl.searchParams.has('error')) page.searchParams.set('reason', 'invalid_link');
+    return NextResponse.redirect(page, { headers: { 'Cache-Control': 'no-store' } });
+  };
+  if (credentialSetupFlow && !token_hash && !code) return recoveryPage();
+
   const supabase = await createClient();
 
   if (token_hash && type) {
@@ -129,5 +139,6 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  if (credentialSetupFlow) return recoveryPage();
   return errorRedirect(request, 'The account access link is invalid or expired.');
 }

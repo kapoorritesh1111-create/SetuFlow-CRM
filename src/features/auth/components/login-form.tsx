@@ -112,7 +112,7 @@ export function LoginForm({ next = '' }: { next?: string }) {
         <button type="button" onClick={() => setResetOpen((v) => !v)} className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left" aria-expanded={resetOpen}>
           <div className="flex items-center gap-3">
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-teal-50 text-accent-700"><Mail className="h-5 w-5" /></span>
-            <div><p className="text-sm font-bold text-slate-900">Password help</p><p className="mt-1 text-xs text-slate-500">Send a secure reset link to your account email.</p></div>
+            <div><p className="text-sm font-bold text-slate-900">Password help</p><p className="mt-1 text-xs text-slate-500">Send password reset instructions to your account email.</p></div>
           </div>
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-700/5 text-brand-700">{resetOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}</span>
         </button>
@@ -128,7 +128,8 @@ export function LoginForm({ next = '' }: { next?: string }) {
                 <input id="resetEmail" type="email" name="resetEmail" placeholder="you@example.com" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} required autoComplete="email" className="min-h-12 w-full rounded-2xl border border-slate-200 bg-white py-3 pl-12 pr-4 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-accent-500 focus:ring-4 focus:ring-accent-500/10" />
               </div>
             </div>
-            <button type="submit" disabled={isResetPending} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-brand-700/15 bg-white px-4 py-3 text-sm font-bold text-brand-700 transition hover:bg-brand-700/5 disabled:opacity-60">{isResetPending ? 'Sending reset link...' : 'Send reset link'}<ArrowRight className="h-4 w-4" /></button>
+            <button type="submit" disabled={isResetPending} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-brand-700/15 bg-white px-4 py-3 text-sm font-bold text-brand-700 transition hover:bg-brand-700/5 disabled:opacity-60">{isResetPending ? 'Sending instructions...' : 'Send reset instructions'}<ArrowRight className="h-4 w-4" /></button>
+            <a href="/reset-password?mode=recovery" className="block text-center text-sm font-semibold text-brand-700">Already have a security code?</a>
           </form>
         ) : null}
       </div>
