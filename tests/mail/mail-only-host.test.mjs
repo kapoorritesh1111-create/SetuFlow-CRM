@@ -52,3 +52,15 @@ test('standalone Mail checks the active tenant on the server and never calls the
   assert.doesNotMatch(mailBranch, /ModuleAccessGuard/);
   assert.match(layout.slice(layout.indexOf('  const supabase = await createClient();')), /<ModuleAccessGuard>\{children\}<\/ModuleAccessGuard>/);
 });
+
+test('standalone inbox bootstrap allows only authenticated-handler read methods at the exact /api/mail path',()=>{
+  assert.equal(getMailOnlyRoute('/api/mail','GET'),'allow');
+  assert.equal(getMailOnlyRoute('/api/mail','HEAD'),'allow');
+  for(const method of ['POST','PUT','PATCH','DELETE']) assert.equal(getMailOnlyRoute('/api/mail',method),'not-found');
+  const route=readFileSync(new URL('../../src/app/api/mail/route.ts',import.meta.url),'utf8');
+  assert.match(route,/if \(!workspace.user\)/);
+  assert.match(route,/if \(!workspace.organization \|\| !workspace.membership\)/);
+  assert.match(route,/module_key', 'setu_mail'/);
+  assert.match(route,/resolveUserMailbox\(supabase, organizationId, userId\)/);
+  for(const path of ['/api/modules/grants','/api/mail/admin','/api/mail/webhooks/resend','/api/mail/crm-links','/api/leads','/mail/workspace/drive']) assert.equal(getMailOnlyRoute(path,'GET'),'not-found',path);
+});

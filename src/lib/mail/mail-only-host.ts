@@ -13,6 +13,8 @@ export function getMailOnlyHost(authority: string | null): string | null {
 
 export function getMailOnlyRoute(path: string, method: string): 'allow' | 'inbox' | 'not-found' {
   if ((method === 'GET' || method === 'HEAD') && (path === '/' || path === '/dashboard')) return 'inbox';
+  // The inbox bootstrap is /api/mail (no trailing slash). Keep only its read method.
+  if (path === '/api/mail') return method === 'GET' || method === 'HEAD' ? 'allow' : 'not-found';
   if (MAIL_PAGES.has(path) || MAIL_PLATFORM_ENDPOINTS.has(path) || /^\/mail\/message\/[a-z0-9-]+$/i.test(path)) return 'allow';
   if (/^\/api\/mail\//.test(path) && !/^\/api\/mail\/(?:admin|webhooks|crm-links)(?:\/|$)/.test(path)) return 'allow';
   if (method !== 'GET' && method !== 'HEAD') return 'not-found';
