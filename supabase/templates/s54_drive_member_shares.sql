@@ -35,8 +35,11 @@ create function public.workspace_drive_member_gate(p_org uuid,p_user uuid) retur
 language sql stable set search_path='' as $$
 select exists(select 1 from public.organization_members where organization_id=p_org and user_id=p_user and is_active)
   and exists(select 1 from public.org_module_grants where organization_id=p_org and module_key='setu_mail' and enabled)
-  and exists(select 1 from public.mail_entitlements where organization_id=p_org and status='active')
-  and not exists(select 1 from public.organization_member_product_access where organization_id=p_org and user_id=p_user and mail_enabled=false);
+  and exists(select 1 from public.mail_entitlements where organization_id=p_org and status='active' and storage_limit_bytes>0)
+  and not exists(select 1 from public.organization_member_product_access where organization_id=p_org and user_id=p_user and mail_enabled=false)
+  and (exists(select 1 from public.organization_member_product_access where organization_id=p_org and user_id=p_user and mail_enabled=true)
+  or exists(select 1 from public.mail_mailbox_access a join public.mail_mailboxes b on b.id=a.mailbox_id and b.organization_id=a.organization_id and b.status='active'
+    where a.organization_id=p_org and a.user_id=p_user and a.can_read));
 $$;
 create function public.workspace_drive_member_share(p_org uuid,p_owner uuid,p_recipient uuid,p_email text,p_kind text,p_target uuid,p_days integer) returns jsonb
 language plpgsql set search_path='' as $$

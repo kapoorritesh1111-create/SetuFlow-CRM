@@ -21,7 +21,7 @@ export async function POST(request:Request){
     const body=await request.text();if(body.length>4096)return json({error:'Request too large.'},413);
     let input:unknown;try{input=JSON.parse(body);}catch{return json({error:'Invalid Drive request.'},400);}
     const parsed=parseDriveRequest(input);if(!parsed)return json({error:'Invalid Drive request.'},400);
-    const c=await getDriveAccess(new URL(request.url).host);if(!c)return hidden();
+    const c=await getDriveAccess(new URL(request.url).host,{provision:true});if(!c)return hidden();
     switch(parsed.action){
       case 'capabilities':return json({canOwn:c.canOwn,sharingEnabled:process.env.SETU_WORKSPACE_DRIVE_MEMBER_SHARES_ENABLED==='true'});
       case 'list':{const data=await listDrive(c,parsed.query);return data?json(data):hidden();}

@@ -5,7 +5,7 @@ import type { DriveRequest } from '@/lib/workspace/drive/library-http';
 
 type FolderRow={id:string;name:string};
 type FileRow={id:string;filename:string;size_bytes:number;folder_id:string|null;created_at:string};
-type Personal={files:FileRow[];folders:FolderRow[];hasMore:boolean;quota:{used_bytes:number;reserved_bytes:number;limit_bytes:number}};
+type Personal={files:FileRow[];folders:FolderRow[];hasMore:boolean;sharedOrganizationPool?:boolean;quota:{used_bytes:number;reserved_bytes:number;limit_bytes:number}};
 type Incoming={grantId:string;fileId:string;filename:string;sizeBytes:number;folderName:string|null;expiresAt:string};
 type Outgoing={grantId:string;name:string;target:'file'|'folder';recipientEmail:string;expiresAt:string;revokedAt:string|null};
 type Tab='personal'|'shared'|'outgoing'|'trash'|'meetings';
@@ -13,7 +13,7 @@ type Dialog={kind:'folder'}|{kind:'share';target:'file'|'folder';id:string;name:
 const ctl='min-h-11 rounded-ctl border border-line bg-surface-1 px-3 py-2 text-sm font-medium text-content-primary hover:bg-surface-2 disabled:opacity-50';
 const primary='min-h-11 rounded-ctl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50';
 const field='min-h-11 w-full rounded-ctl border border-line bg-surface-1 px-3 text-sm text-content-primary';
-const size=(n:number)=>n>=1048576?`${(n/1048576).toFixed(1)} MB`:`${Math.max(1,Math.ceil(n/1024))} KB`;
+const size=(n:number)=>n<=0?'0 B':n>=1e9?`${(n/1e9).toFixed(1)} GB`:n>=1e6?`${(n/1e6).toFixed(1)} MB`:`${Math.max(1,Math.ceil(n/1e3))} KB`;
 async function call<T>(body:DriveRequest,signal?:AbortSignal):Promise<T>{
   const res=await fetch('/api/workspace/drive/library',{method:'POST',cache:'no-store',credentials:'same-origin',
     headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
@@ -81,7 +81,7 @@ export function WorkspaceDriveLibrary({canOwn,sharingEnabled,meetings}:{canOwn:b
       </nav>
       {data?.quota&&<div className="rounded-card border border-line bg-surface-1 p-3 text-sm"><p className="font-semibold">Storage</p>
         <progress className="my-2 w-full" max={data.quota.limit_bytes} value={Math.min(data.quota.limit_bytes,data.quota.used_bytes+data.quota.reserved_bytes)} />
-        <p className="text-content-secondary">{size(data.quota.used_bytes)} used of {size(data.quota.limit_bytes)}</p></div>}
+        <p className="text-content-secondary">{size(data.quota.used_bytes)} used of {size(data.quota.limit_bytes)}</p>{data.sharedOrganizationPool&&<p className="mt-1 text-xs text-content-secondary">Your private usage is part of the shared 1 GB organization Drive pool. Saving additional files depends on available pool capacity.</p>}</div>}
       <div className="rounded-card border border-line bg-surface-2 p-3 text-xs text-content-secondary">
         You can save verified Mail attachments to Drive. Direct file upload and external sharing are not available yet.
       </div>

@@ -19,7 +19,7 @@ function api(){
   const body=JSON.parse(options.body);window.calls.push(body);
   const {action}=body;let data={};
   switch(action){
-   case 'list': data={folders,files:files.filter(f=>!f.trashed&&f.folder_id===body.query.folderId),quota:{used_bytes:1024,reserved_bytes:0,limit_bytes:1048576},hasMore:false};break;
+   case 'list': data={folders,files:files.filter(f=>!f.trashed&&f.folder_id===body.query.folderId),quota:{used_bytes:1024,reserved_bytes:0,limit_bytes:1000000000},sharedOrganizationPool:true,hasMore:false};break;
    case 'create-folder':folders.push({id:'new-folder',name:body.name});data={status:'created'};break;
    case 'move':files[0].folder_id=body.folderId;data={status:'moved'};break;
    case 'share':grants.push({grantId:'g1',name:'Contracts',target:'folder',recipientEmail:body.email,expiresAt:'2027-01-23',revokedAt:null});data={status:'shared',files:1};break;
@@ -45,7 +45,7 @@ test('desktop and mobile Drive route fixture exercises real controls for folders
  try{
   for(const width of [1440,390]){
    const page=await browser.newPage();await page.setViewport({width,height:900,deviceScaleFactor:1,isMobile:width===390,hasTouch:width===390});
-   await page.goto(origin+'/mail/workspace/drive',{waitUntil:'networkidle0'});await visible(page,'Proposal.pdf');
+   await page.goto(origin+'/mail/workspace/drive',{waitUntil:'networkidle0'});await visible(page,'Proposal.pdf');await visible(page,'shared 1 GB organization Drive pool');
    await button(page,'New folder');await page.type('form input[required]','Contracts');await button(page,'Save');await visible(page,'Folder created.');
    await button(page,'Move');await page.select('form select','new-folder');await button(page,'Save');await visible(page,'File moved.');
    await button(page,'Contracts');await visible(page,'Proposal.pdf');

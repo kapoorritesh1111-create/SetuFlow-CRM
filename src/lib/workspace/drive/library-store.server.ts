@@ -40,7 +40,7 @@ export async function listDrive(c: DriveAccess, q: DriveLibraryQuery) {
   const range = driveLibraryRange(q.page);
   const result=await files.range(range.from,range.to);
   if (result.error) throw Error('Drive unavailable');
-  return {folders:folders.data,quota:quota.data,files:result.data.slice(0,DRIVE_LIBRARY_PAGE_SIZE),hasMore:result.data.length>DRIVE_LIBRARY_PAGE_SIZE};
+  return {folders:folders.data,quota:quota.data,sharedOrganizationPool:process.env.SETU_WORKSPACE_DRIVE_MULTIUSER_ENABLED==='true',files:result.data.slice(0,DRIVE_LIBRARY_PAGE_SIZE),hasMore:result.data.length>DRIVE_LIBRARY_PAGE_SIZE};
 }
 export async function ownerRpc(c: DriveAccess, fn: 'workspace_drive_pilot_folder_create'|'workspace_drive_pilot_folder_move'|'workspace_drive_pilot_lifecycle', params: {p_file?: string; p_name?: string | null; p_folder?: string | null; p_action?: string}) {
   if (!c.canOwn || !await activeDriveMember(c.db,c.organizationId,c.userId)) return {status:'hidden'};

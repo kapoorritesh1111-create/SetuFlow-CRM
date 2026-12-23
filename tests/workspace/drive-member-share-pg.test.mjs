@@ -11,7 +11,9 @@ test('the additive SQL candidate enforces snapshots, tenants, identity, expiry a
    create role anon;create role authenticated;create role service_role bypassrls;
    create table public.organization_members(organization_id uuid,user_id uuid,is_active bool);
    create table public.org_module_grants(organization_id uuid,module_key text,enabled bool);
-   create table public.mail_entitlements(organization_id uuid,status text);
+   create table public.mail_entitlements(organization_id uuid,status text,storage_limit_bytes bigint);
+   create table public.mail_mailboxes(id uuid,organization_id uuid,status text);
+   create table public.mail_mailbox_access(mailbox_id uuid,organization_id uuid,user_id uuid,can_read bool);
    create table public.organization_member_product_access(organization_id uuid,user_id uuid,mail_enabled bool);
    create table public.workspace_drive_pilot_quota(organization_id uuid,owner_user_id uuid,singleton bool);
    create table public.workspace_drive_pilot_folders(id uuid primary key,organization_id uuid,owner_user_id uuid,name text);
@@ -20,10 +22,13 @@ test('the additive SQL candidate enforces snapshots, tenants, identity, expiry a
   await pg.exec('grant select on all tables in schema public to service_role');
   await pg.exec(readFileSync('supabase/templates/s54_drive_member_shares.sql','utf8'));
   const u=n=>`00000000-0000-4000-8000-0000000000${String(n).padStart(2,'0')}`;
-  const [org,org2,owner,member,other,support,folder,f1,f2,f3]=Array.from({length:10},(_,i)=>u(i+1));
-  await pg.query('insert into public.organization_members values ($1,$2,true),($1,$3,true),($1,$4,true),($5,$6,true)',[org,owner,member,support,org2,other]);
+  const [org,org2,owner,member,other,support,folder,f1,f2,f3,unlicensed,mailbox]=Array.from({length:12},(_,i)=>u(i+1));
+  await pg.query('insert into public.organization_members values ($1,$2,true),($1,$3,true),($1,$4,true),($5,$6,true),($1,$7,true)',[org,owner,member,support,org2,other,unlicensed]);
   await pg.query("insert into public.org_module_grants values ($1,'setu_mail',true),($2,'setu_mail',true)",[org,org2]);
-  await pg.query("insert into public.mail_entitlements values ($1,'active'),($2,'active')",[org,org2]);
+  await pg.query("insert into public.mail_entitlements values ($1,'active',1000000000),($2,'active',1000000000)",[org,org2]);
+  await pg.query('insert into public.organization_member_product_access values ($1,$2,true),($1,$3,true)',[org,owner,member]);
+  await pg.query("insert into public.mail_mailboxes values ($1,$2,'active')",[mailbox,org]);
+  await pg.query('insert into public.mail_mailbox_access values ($1,$2,$3,true)',[mailbox,org,support]);
   await pg.query('insert into public.workspace_drive_pilot_quota values ($1,$2,true)',[org,owner]);
   await pg.query("insert into public.workspace_drive_pilot_folders values ($1,$2,$3,'Contracts')",[folder,org,owner]);
   const add=async id=>await pg.query("insert into public.workspace_drive_pilot_files values ($1,$2,$3,$4,'Test.pdf','application/pdf',5,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','ready',null,'supabase',0)",[id,org,owner,folder]);
@@ -32,6 +37,7 @@ test('the additive SQL candidate enforces snapshots, tenants, identity, expiry a
   const list=async(user,o=org)=>(await pg.query('select public.workspace_drive_member_shared_list($1,$2,0) result',[o,user])).rows[0].result;
   const read=async(user,g,f,o=org)=>(await pg.query('select public.workspace_drive_member_shared_read($1,$2,$3,$4) result',[o,user,g,f])).rows[0].result;
   assert.equal((await grant(other)).status,'hidden');
+  assert.equal((await grant(unlicensed)).status,'hidden','org-only member has no Mail license');
   const g=await grant(member);assert.equal(g.status,'shared');assert.equal(g.files,2);
   assert.equal((await list(member)).length,2);assert.equal((await list(support)).length,0);
   assert.equal(await read(support,g.grantId,f1),null);
