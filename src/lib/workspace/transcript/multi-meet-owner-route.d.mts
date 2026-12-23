@@ -1,0 +1,1 @@
+export function makeMultiMeetOwnerPost(ports:{env:NodeJS.ProcessEnv;getCurrentWorkspace:()=>Promise<any>;verifyPilotSession:(id:string)=>Promise<boolean>;createAdminSupabaseClient:()=>any;getAiProvider:()=>any}):(request:Request)=>Promise<Response>;

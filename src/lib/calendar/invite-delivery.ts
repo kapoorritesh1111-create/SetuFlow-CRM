@@ -1,4 +1,4 @@
-import {calendarGuestEmailLinkWithShare} from './calendar-guest-email-link';
+import {calendarGuestEmailLink,calendarGuestEmailLinkWithShare} from './calendar-guest-email-link';
 import { buildIcs, type IcsAttendee, type IcsPartStat } from '@/lib/calendar/ics';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 
@@ -192,7 +192,8 @@ export async function deliverCalendarInvitations(options: {
   // flag. Existing Calendar sender and provider allowance checks still apply.
   outsideMeet?: {
     approvedGuestOrigin:string;
-    verifiedGuestPreviewShare:URL;
+    verifiedGuestPreviewShare?:URL;
+    productionMultiMeet?:true;
     outsideAttendeeIds:ReadonlySet<string>;
     clickTrackingDisabled:(senderAddress:string)=>Promise<boolean>;
     perRecipientLink:(eventId:string,recipient:string)=>Promise<string|null>;
@@ -216,11 +217,15 @@ export async function deliverCalendarInvitations(options: {
     return { ok: false, sent: 0, skipped: 0, failed: attendees.length, partial: false, error: 'Create the Zoom meeting before sending invitations.' };
   }
 
-  const scoped=event.meeting_metadata?.external_guest_email_pilot===true;
+  const pilot=event.meeting_metadata?.external_guest_email_pilot===true;
+  const multi=event.meeting_metadata?.setu_meet_v3===true;
+  const scoped=pilot||multi;
   // No generic invite/re-send/cancel path may email an ordinary Workspace
   // link for this special event, or send to a different recipient set.
   if(scoped!==Boolean(options.outsideMeet)||scoped&&(method!=='REQUEST'||action!=='request'||
-    attendees.length!==1||!options.outsideMeet?.outsideAttendeeIds.has(String(attendees[0].id)))){
+    (pilot&&(multi||options.outsideMeet?.productionMultiMeet===true||attendees.length!==1||!options.outsideMeet?.verifiedGuestPreviewShare))||
+    (multi&&(options.outsideMeet?.productionMultiMeet!==true||attendees.length<1||attendees.length>4))||
+    attendees.some((a:any)=>!options.outsideMeet?.outsideAttendeeIds.has(String(a.id))))){
     return {ok:false,sent:0,skipped:0,failed:attendees.length,partial:false,error:'This protected meeting can only be sent through its Calendar guest invitation.'};
   }
   const admin = createAdminSupabaseClient() as any;
@@ -279,7 +284,8 @@ export async function deliverCalendarInvitations(options: {
         if(outside){
           if(!sender.address||!await outside.clickTrackingDisabled(sender.address))return {ok:false};
           const raw=await outside.perRecipientLink(String(event.id),email);
-          const meetingUrl=calendarGuestEmailLinkWithShare(raw,outside.approvedGuestOrigin,String(event.id),outside.verifiedGuestPreviewShare);
+          const meetingUrl=multi?calendarGuestEmailLink(raw,outside.approvedGuestOrigin,String(event.id)):
+            outside.verifiedGuestPreviewShare?calendarGuestEmailLinkWithShare(raw,outside.approvedGuestOrigin,String(event.id),outside.verifiedGuestPreviewShare):null;
           if(!meetingUrl)return {ok:false};
           mailEvent={...event,meeting_url:meetingUrl};
           // Keep the bearer at the direct email action. A forwarded event

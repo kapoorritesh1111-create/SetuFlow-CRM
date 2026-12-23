@@ -110,3 +110,23 @@ test('standalone inbox bootstrap allows only authenticated-handler read methods 
   assert.match(route,/resolveUserMailbox\(supabase, organizationId, userId\)/);
   for(const path of ['/api/modules/grants','/api/mail/admin','/api/mail/webhooks/resend','/api/mail/crm-links','/api/leads','/mail/workspace/drive']) assert.equal(getMailOnlyRoute(path,'GET'),'not-found',path);
 });
+
+test('multi-room Meet exposes only exact event and API operations with the verified production gate',()=>{
+  const id='00000000-0000-4000-8000-000000000000';
+  const page='/meet/event/'+id,room='/api/workspace/meet-rooms/'+id,schedule='/api/workspace/calendar/meet-v3';
+  for(const path of [page,room,schedule]) for(const method of ['GET','POST']) assert.equal(getMailOnlyRoute(path,method,true,false),'not-found');
+  assert.equal(getMailOnlyRoute(page,'GET',true,true),'allow');
+  assert.equal(getMailOnlyRoute(page,'POST',true,true),'not-found');
+  for(const path of [room,schedule]){
+    assert.equal(getMailOnlyRoute(path,'POST',true,true),'allow');
+    assert.equal(getMailOnlyRoute(path,'GET',true,true),'not-found');
+  }
+  for(const path of ['/meet/event/invalid','/meet/event/'+id+'/other','/meet-pilot/event/'+id,'/api/workspace/meet-guest/'+id,'/api/leads'])for(const method of ['GET','POST'])assert.equal(getMailOnlyRoute(path,method,true,true),'not-found');
+});
+test('standalone private transcript route is separately gated and never exposes the old pilot',()=>{
+  const route='/api/workspace/drive/meeting-transcripts-v3';
+  assert.equal(getMailOnlyRoute(route,'POST',true,true,false),'not-found');
+  assert.equal(getMailOnlyRoute(route,'POST',true,true,true),'allow');
+  assert.equal(getMailOnlyRoute(route,'GET',true,true,true),'not-found');
+  assert.equal(getMailOnlyRoute('/api/workspace/drive/meeting-transcripts','POST',true,true,true),'not-found');
+});

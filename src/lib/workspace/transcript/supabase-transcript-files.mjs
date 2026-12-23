@@ -38,13 +38,19 @@ async function download(bucket, path, size, digest) {
   }
 }
 function createSupabaseTranscriptDrive({ admin, gate }) {
-  if (gate?.protectedPreview !== true || !uuid(gate.organizationId) || !uuid(gate.ownerId)) return null;
+  if ((gate?.protectedPreview !== true && gate?.productionMeetVerified !== true) || !uuid(gate.organizationId) || !uuid(gate.ownerId)) return null;
   gate = Object.freeze({ ...gate });
   const bucket = admin.storage.from(bucketName);
   const scope = (org, owner) => org === gate.organizationId && owner === gate.ownerId ? { p_org: org, p_owner: owner } : null;
   const authorize = async (org, owner) => {
     const key = scope(org, owner);
     if (!key) return false;
+    if (gate.productionMeetVerified === true) {
+      // The additive Drive multi-user migration provisions quota only for
+      // current Mail-entitled organizers; no guest ever constructs this gate.
+      const quota = await admin.rpc("workspace_drive_ensure_owner_quota", key);
+      if (quota.error || quota.data !== true) return false;
+    }
     const { data, error } = await admin.rpc("workspace_drive_transcript_owner_ok", key);
     return !error && data === true;
   };
@@ -108,7 +114,7 @@ function createSupabaseTranscriptDrive({ admin, gate }) {
       };
     }
   };
-  const drive = createTranscriptDrive({ files, ownerEntitled: authorize });
+  const drive = createTranscriptDrive({ files, ownerEntitled: authorize, maxEndMs: gate.productionMeetVerified===true?30*60*1000:85e3 });
   return { ...drive, async listPrivate(actor, offset = 0) {
     if (actor?.guest !== false || !Number.isSafeInteger(offset) || offset < 0 || offset > 500) return null;
     const s = scope(actor.organizationId, actor.userId);

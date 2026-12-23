@@ -15,6 +15,7 @@ export type CapturePhase='idle'|'starting'|'included'|'unavailable';
 type CapturePorts={
   issue:(scope:NoticeBinding,signal:AbortSignal)=>Promise<TranscriptLease|null>;
   bind:(scope:NoticeBinding,name:string,sid:string,signal:AbortSignal)=>Promise<{bound:true;expiresAt?:number}|null>;
+  renew?:(scope:NoticeBinding,name:string,sid:string,signal:AbortSignal)=>Promise<{expiresAt:number}|null>;
   mute:(scope:NoticeBinding)=>Promise<boolean>;
   open:()=>Promise<MediaStreamTrack>;
   publish:(track:MediaStreamTrack,lease:TranscriptLease,signal:AbortSignal)=>Promise<Publication>;
@@ -32,7 +33,7 @@ export function organizerTranscriptCapture(ports:CapturePorts){
   let notice:OrganizerTranscriptNotice|null=null,mic:CallMicrophone=noMic,wanted=false;
   let attemptedKey:string|null=null,retiredNotice:string|null=null,muting:Promise<boolean>|null=null;
   let active:{scope:NoticeBinding;controller:AbortController;track?:MediaStreamTrack;publication?:Publication;
-    timer?:ReturnType<typeof setTimeout>;issued:boolean}|null=null;
+    timer?:ReturnType<typeof setTimeout>;renewTimer?:ReturnType<typeof setTimeout>;issued:boolean}|null=null;
   let reported:CapturePhase='idle';
   const report=(phase:CapturePhase)=>{if(reported!==phase){reported=phase;ports.observe(phase);}};
   function stop(phase:CapturePhase='idle',retainForStop=false){
@@ -41,7 +42,7 @@ export function organizerTranscriptCapture(ports:CapturePorts){
     report(phase);
     if(!previous)return;
     previous.controller.abort();
-    clearTimeout(previous.timer);
+    clearTimeout(previous.timer);clearTimeout(previous.renewTimer);
     previous.track?.stop();
     if(previous.publication)void previous.publication.close().catch(()=>{});
     // Local release is synchronous and never waits for the server marker.
@@ -86,6 +87,24 @@ export function organizerTranscriptCapture(ports:CapturePorts){
       if(bound.expiresAt!==undefined&&Number.isSafeInteger(bound.expiresAt)&&bound.expiresAt>now()&&bound.expiresAt<=now()+90_000){
         clearTimeout(entry.timer);
         entry.timer=setTimeout(fail,bound.expiresAt-now());
+      }
+      if(ports.renew){
+        let expires=bound.expiresAt??lease.expiresAt;
+        // Renewable short-lived publication authority. Never keep using an
+        // input while a heartbeat is unconfirmed; local expiry timer remains.
+        const schedule=()=>{
+          if(!valid())return;
+          clearTimeout(entry.timer);clearTimeout(entry.renewTimer);
+          entry.timer=setTimeout(fail,Math.max(0,expires-now()));
+          entry.renewTimer=setTimeout(async()=>{
+            try{
+              const next=await ports.renew!(scope,lease.publicationName,publication.sid,signal);
+              if(!valid())return;
+              if(!next||!Number.isSafeInteger(next.expiresAt)||next.expiresAt<=now()||next.expiresAt>now()+20000){fail();return;}
+              expires=next.expiresAt;schedule();
+            }catch{fail();}
+          },Math.max(1000,Math.min(8000,expires-now()-4000)));
+        };schedule();
       }
       report('included');
     }catch{fail();}

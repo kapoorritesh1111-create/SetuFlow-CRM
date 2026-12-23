@@ -35,12 +35,23 @@ export function getMailOnlyHost(authority: string | null, env: NodeJS.ProcessEnv
   return enabled && host===alias ? host : null;
 }
 
-export function getMailOnlyRoute(path: string, method: string, driveEnabled = process.env.SETU_WORKSPACE_DRIVE_ENABLED === 'true'): 'allow' | 'inbox' | 'not-found' {
+const MEET_EVENT_PATH = /^\/meet\/event\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const MEET_API_PATH = /^\/api\/workspace\/meet-rooms\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+export function productionMeetRoutesEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.VERCEL_ENV==='production' && env.SETU_WORKSPACE_MEET_ROOMS_ENABLED==='true' && env.SETU_WORKSPACE_MEET_PROVIDER_VERIFIED==='true';
+}
+export function productionTranscriptRoutesEnabled(env: NodeJS.ProcessEnv=process.env) {
+  return productionMeetRoutesEnabled(env) && env.SETU_WORKSPACE_DRIVE_ENABLED==='true' && env.SETU_WORKSPACE_DRIVE_MULTIUSER_ENABLED==='true' && env.SETU_WORKSPACE_TRANSCRIBE_V3_ENABLED==='true' && env.SETU_WORKSPACE_TRANSCRIBE_V3_WORKER_VERIFIED==='true';
+}
+export function getMailOnlyRoute(path: string, method: string, driveEnabled = process.env.SETU_WORKSPACE_DRIVE_ENABLED === 'true', meetEnabled = productionMeetRoutesEnabled(), transcriptEnabled = productionTranscriptRoutesEnabled()): 'allow' | 'inbox' | 'not-found' {
   if ((method === 'GET' || method === 'HEAD') && (path === '/' || path === '/dashboard')) return 'inbox';
   // The inbox bootstrap is /api/mail (no trailing slash). Keep only its read method.
   if (path === '/api/mail') return method === 'GET' || method === 'HEAD' ? 'allow' : 'not-found';
   if (path === '/mail/workspace/drive') return driveEnabled && ['GET','HEAD'].includes(method) ? 'allow' : 'not-found';
+  if (path === '/api/workspace/drive/meeting-transcripts-v3') return transcriptEnabled && method === 'POST' ? 'allow' : 'not-found';
   if (path === '/api/workspace/drive/library') return driveEnabled && method === 'POST' ? 'allow' : 'not-found';
+  if (MEET_EVENT_PATH.test(path)) return meetEnabled && ['GET','HEAD'].includes(method) ? 'allow' : 'not-found';
+  if (MEET_API_PATH.test(path) || path === '/api/workspace/calendar/meet-v3') return meetEnabled && method === 'POST' ? 'allow' : 'not-found';
   if (path === '/calendar' || path === '/calendar/settings' || path === '/contacts') return method === 'GET' || method === 'HEAD' ? 'allow' : 'not-found';
   if (path === '/api/calendar') return ['GET','HEAD','POST','PATCH','DELETE'].includes(method) ? 'allow' : 'not-found';
   if (path === '/api/calendar/preferences' || path === '/api/calendar/availability') return ['GET','HEAD','PUT'].includes(method) ? 'allow' : 'not-found';
@@ -59,6 +70,6 @@ export function getMailOnlyRoute(path: string, method: string, driveEnabled = pr
 export function mailOnlyReturnTo(raw: string | null | undefined): string {
   if (!raw || !raw.startsWith('/') || /[\\\r\n]/.test(raw) || raw.startsWith('//')) return '/mail';
   const url = new URL(raw, 'https://mail.setuflowcrm.com');
-  return (process.env.SETU_WORKSPACE_DRIVE_ENABLED === 'true' && url.pathname === '/mail/workspace/drive') || ['/mail','/calendar','/calendar/settings','/contacts'].includes(url.pathname) || /^\/mail\/message\/[a-z0-9-]+$/i.test(url.pathname)
+  return (productionMeetRoutesEnabled() && MEET_EVENT_PATH.test(url.pathname) && !url.search) || (process.env.SETU_WORKSPACE_DRIVE_ENABLED === 'true' && url.pathname === '/mail/workspace/drive') || ['/mail','/calendar','/calendar/settings','/contacts'].includes(url.pathname) || /^\/mail\/message\/[a-z0-9-]+$/i.test(url.pathname)
     ? url.pathname + url.search : '/mail';
 }

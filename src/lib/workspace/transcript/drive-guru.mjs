@@ -13,12 +13,12 @@ var shape2 = (x, keys2) => !!x && typeof x === "object" && !Array.isArray(x) && 
 function field(x, n) {
   return typeof x === "string" && !!x.trim() && x.length <= n && !/[\u0000-\u001f\u007f]/u.test(x);
 }
-function canonicalTranscript(document) {
+function canonicalTranscript(document, { maxEndMs = 85e3 } = {}) {
   if (!shape2(document, ["format", "language", "timing", "lines"]) || document?.format !== "setu-transcript-v1" || document.language !== "en" || document.timing !== "estimated" || !Array.isArray(document.lines) || document.lines.length < 1 || document.lines.length > 1e3) return null;
   let prior = -1;
   const lines = [];
   for (const x of document.lines) {
-    if (!shape2(x, ["speaker", "text", "startMs", "endMs"]) || !field(x?.speaker, 100) || !field(x.text, 4e3) || !Number.isSafeInteger(x.startMs) || !Number.isSafeInteger(x.endMs) || x.startMs < 0 || x.endMs <= x.startMs || x.endMs > 85e3 || x.startMs < prior) return null;
+    if (!shape2(x, ["speaker", "text", "startMs", "endMs"]) || !field(x?.speaker, 100) || !field(x.text, 4e3) || !Number.isSafeInteger(x.startMs) || !Number.isSafeInteger(x.endMs) || x.startMs < 0 || x.endMs <= x.startMs || x.endMs > maxEndMs || x.startMs < prior) return null;
     lines.push({ speaker: x.speaker, text: x.text, startMs: x.startMs, endMs: x.endMs });
     prior = x.startMs;
   }
@@ -28,10 +28,10 @@ function canonicalTranscript(document) {
 function matchesDocument(row, expected) {
   return same(row, expected, keyFields) && row.kind === "meeting-transcript" && row.permission === "owner-only" && row.folder === "Meetings" && row.privateNamespace === true && safeKey(row.objectId) && row.sha256 === expected.sha256 && typeof row.text === "string" && hash(row.text) === row.sha256;
 }
-function createTranscriptDrive({ files, ownerEntitled }) {
+function createTranscriptDrive({ files, ownerEntitled, maxEndMs=85e3 }) {
   return {
     async saveVerified(reservation, document) {
-      const body = canonicalTranscript(document);
+      const body = canonicalTranscript(document,{maxEndMs});
       if (!body || reservation?.phase !== "reserved" || reservation.sha256 !== body.sha256 || !keyFields.slice(0, -1).every((k) => safeKey(reservation[k])) || !Number.isSafeInteger(reservation.stopRevision) || reservation.stopRevision < 1 || !await ownerEntitled(reservation.organizationId, reservation.organizerId)) return null;
       const scope = Object.fromEntries(keyFields.map((k) => [k, reservation[k]]));
       const stableKey = hash(JSON.stringify(keyFields.map((k) => scope[k])));
@@ -48,7 +48,7 @@ function createTranscriptDrive({ files, ownerEntitled }) {
       const row = await files.readPrivate({ organizationId: actor.organizationId, organizerId: actor.userId, objectId });
       if (!row || row.objectId !== objectId || row.organizationId !== actor.organizationId || row.organizerId !== actor.userId || !matchesDocument(row, row)) return null;
       try {
-        const body = canonicalTranscript(JSON.parse(row.text));
+        const body = canonicalTranscript(JSON.parse(row.text),{maxEndMs});
         return body?.sha256 === row.sha256 ? { row, body } : null;
       } catch {
         return null;

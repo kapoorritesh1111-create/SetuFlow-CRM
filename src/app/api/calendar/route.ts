@@ -508,7 +508,9 @@ export async function PATCH(req: NextRequest) {
   // Only the meeting service may change an event coupled to a guest room.
   // Editing ordinary Calendar metadata would leave the invite/room out of sync.
   if (target.root?.meeting_metadata?.crm_guest_meeting_preview === true ||
-      target.existing?.meeting_metadata?.crm_guest_meeting_preview === true)
+      target.existing?.meeting_metadata?.crm_guest_meeting_preview === true ||
+      target.root?.meeting_metadata?.setu_meet_v3 === true ||
+      target.existing?.meeting_metadata?.setu_meet_v3 === true)
     return NextResponse.json({ error: 'Manage this protected guest meeting from SETU Meet.' }, { status: 409 });
 
   if (target.kind === 'occurrence') {
@@ -659,7 +661,9 @@ export async function DELETE(req: NextRequest) {
   // Only the meeting service may change an event coupled to a guest room.
   // Editing ordinary Calendar metadata would leave the invite/room out of sync.
   if (target.root?.meeting_metadata?.crm_guest_meeting_preview === true ||
-      target.existing?.meeting_metadata?.crm_guest_meeting_preview === true)
+      target.existing?.meeting_metadata?.crm_guest_meeting_preview === true ||
+      target.root?.meeting_metadata?.setu_meet_v3 === true ||
+      target.existing?.meeting_metadata?.setu_meet_v3 === true)
     return NextResponse.json({ error: 'Manage this protected guest meeting from SETU Meet.' }, { status: 409 });
 
   if (target.kind === 'occurrence') {

@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {existsSync} from 'node:fs';
+import {build} from 'esbuild';
+import {chromium} from 'playwright';
+const executable=process.env.SETU_TEST_CHROMIUM||(existsSync(chromium.executablePath())?chromium.executablePath():existsSync('/tmp/chromium')?'/tmp/chromium':'/usr/lib/chromium/chromium');
+test('visible organizer and fresh guest browser: schedule, lobby, admit, transcript notice, stop/leave', {skip:!existsSync(executable)},async()=>{
+ const event='8a9e0841-f90a-4a5d-8bba-a1f986720641',guest='86ce0685-928b-4c41-a9c3-879a995b7359',attempt='abcfc79a-25c3-426f-8aa6-87e296d22302',invite='a'.repeat(43);
+ let hostJoined=false,guestPhase=null,notice=false,transcript='off',closed=false;
+ const bundle=await build({stdin:{contents:`
+ import React from 'react';import{createRoot}from'react-dom/client';
+ import{MultiMeetRoom}from'./src/components/workspace/multi-meet-room';
+ import{MultiMeetScheduler}from'./src/features/calendar/components/multi-meet-scheduler';
+ const role=location.pathname.startsWith('/join/')?'guest':'host';
+ createRoot(document.getElementById('root')).render(location.pathname==='/calendar'?<MultiMeetScheduler/>:<MultiMeetRoom eventId="${event}" role={role} providerOrigin="wss://synthetic.livekit.cloud" endsAt={Date.now()+100000} name="Host" transcriptionEnabled={true}/>);
+ `,resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'browser',jsx:'automatic',write:false,tsconfig:'tsconfig.json',
+ plugins:[{name:'local-fixture-media-only',setup(b){
+  b.onResolve({filter:/external-guest-media$/},()=>({path:'media',namespace:'fixture'}));
+  b.onResolve({filter:/multi-meet-capture-port$/},()=>({path:'capture',namespace:'fixture'}));
+  b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({loader:'js',contents:path==='media'?`
+    export function externalGuestMedia({onParticipants}){return{subscribeAudioBlocked(){return()=>{}},async enableSound(){},async join(){onParticipants([{id:'local',name:'You',local:true,camera:false,speaking:false}]);return()=>onParticipants([])},async setSource(){return true}}}
+  `:`export function multiMeetCapturePort(){return{microphone(){},async update(){},finish(){},stop(){}}}`}));
+ }}]});
+ const server=createServer(async(req,res)=>{
+   if(req.url==='/bundle.js'){res.setHeader('content-type','application/javascript');res.end(bundle.outputFiles[0].text);return;}
+   if(req.url?.startsWith('/api/')){
+    let body='';for await(const c of req)body+=c;
+    const b=JSON.parse(body),host=req.url.includes('/workspace/');
+    let result=null;
+    if(req.url.includes('calendar/meet-v3')){
+     assert.equal(b.guests.length,1);result={event:{meeting_url:'/meet/event/'+event},invitation:{status:'accepted'}};
+    }else if(host){
+     if(['status','open'].includes(b.operation))result={phase:closed?'closed':'open',guests:guestPhase?[{guestId:guest,name:'Guest',phase:guestPhase}]:[]};
+     if(b.operation==='join'){hostJoined=true;result={token:'synthetic',providerOrigin:'wss://synthetic.livekit.cloud'};}
+     if(b.operation==='admit'){guestPhase='admitted';result={admitted:true};}
+     if(b.operation==='transcript_start'){transcript='capturing';notice=true;result={attemptId:attempt,phase:'awaiting'};}
+     if(b.operation==='transcript_status')result={attemptId:attempt,phase:transcript};
+     if(b.operation==='transcript_stop'){transcript='saved';result={phase:'stopping'};}
+     if(b.operation==='close'){closed=true;result={closed:true,mediaClosed:true};}
+    }else{
+     if(b.operation==='redeem'&&b.invite===invite){guestPhase='waiting';result={guestId:guest,phase:'waiting'};}
+     if(b.operation==='status'&&guestPhase&&!closed)result={guestId:guest,phase:guestPhase,attemptId:transcript==='capturing'?attempt:null,noticeRequired:notice,transcriptPhase:transcript};
+     if(b.operation==='join'&&guestPhase==='admitted')result={token:'synthetic',providerOrigin:'wss://synthetic.livekit.cloud'};
+     if(b.operation==='ack'){notice=false;result={guestId:guest,phase:'admitted',attemptId:attempt,noticeRequired:false,transcriptPhase:'capturing'};}
+     if(b.operation==='leave'){result={left:true};guestPhase=null;}
+    }
+    res.statusCode=result?200:404;res.setHeader('content-type','application/json');res.end(result?JSON.stringify(result):'{}');return;
+   }
+   res.setHeader('content-type','text/html');res.end('<!doctype html><div id="root"></div><script src="/bundle.js"></script>');
+ });
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ let browser;
+ try{
+  browser=await chromium.launch({executablePath:executable,args:['--no-sandbox','--disable-dev-shm-usage']});
+  const url='http://127.0.0.1:'+server.address().port;
+  // Desktop host and independent mobile browser profile; no shared cookies.
+  const owner=await browser.newContext({viewport:{width:1280,height:800}}),outside=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const hp=await owner.newPage(),gp=await outside.newPage();
+  await hp.goto(url+'/calendar');await hp.getByRole('button',{name:'Meet now'}).click();
+  await hp.getByLabel('Meeting title').fill('QA test call');await hp.getByLabel('Guest 1 email').fill('guest@example.invalid');
+  await hp.getByRole('button',{name:'Save meeting and send invitations'}).click();
+  await hp.getByRole('link',{name:'Open meeting in new tab'}).waitFor();
+  await hp.goto(url+'/meet/event/'+event);await hp.getByRole('button',{name:'Join meeting'}).click();assert.equal(hostJoined,true);
+  await gp.goto(url+'/join/'+event+'#invite='+invite);
+  await gp.getByLabel('Your name').fill('Guest');assert.ok(!gp.url().includes(invite));
+  await gp.getByRole('button',{name:'Enter waiting room'}).click();
+  await gp.getByText('Waiting for the organizer to admit you.').waitFor();
+  assert.equal(await gp.getByRole('button',{name:'Join meeting'}).count(),0);
+  await hp.getByRole('button',{name:'Admit'}).click();
+  await gp.getByRole('button',{name:'Join meeting'}).click();
+  await hp.getByRole('button',{name:'Start transcript'}).click();
+  await gp.getByRole('heading',{name:'This meeting is being transcribed'}).waitFor();
+  await gp.getByRole('button',{name:'OK, understood'}).click();
+  await hp.getByRole('button',{name:'Stop transcript'}).click();
+  await hp.getByText(/saved ·/).waitFor();
+  await gp.getByRole('button',{name:'Leave',exact:true}).click();await gp.getByText('Meeting ended').waitFor();
+  await hp.getByRole('button',{name:'End meeting'}).click();await hp.getByText('Meeting ended').waitFor();
+  assert.equal(closed,true);
+ }finally{await browser?.close();await new Promise(r=>server.close(r));}
+});

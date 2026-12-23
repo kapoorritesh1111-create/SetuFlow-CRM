@@ -1,0 +1,112 @@
+'use client';
+import {useEffect,useMemo,useRef,useState} from 'react';
+import {externalGuestMedia} from '@/lib/workspace/meet-recovery/external-guest-media';
+import type {MeetPerson} from '@/lib/workspace/meet-recovery/livekit-transport';
+import {multiMeetCapturePort} from './multi-meet-capture-port';
+const btn='rounded-lg border px-4 py-3 text-sm font-semibold disabled:opacity-50';
+type Scope={eventId:string;role:'host'|'guest';providerOrigin:string;endsAt:number;name?:string;title?:string;transcriptionEnabled:boolean};
+type LobbyGuest={guestId:string;name:string|null;phase:string};
+type Status={phase:string;guestId?:string;attemptId?:string|null;noticeRequired?:boolean;transcriptPhase?:string;guests?:LobbyGuest[]};
+export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialName,title,transcriptionEnabled}:Scope){
+ const path=role==='host'?'/api/workspace/meet-rooms/'+eventId:'/api/meet/'+eventId;
+ const [name,setName]=useState(initialName??''),[status,setStatus]=useState<Status|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[joined,setJoined]=useState(false),[ended,setEnded]=useState(false);
+ const [attempt,setAttempt]=useState<string|null>(null),[capturePhase,setCapturePhase]=useState('off'),[inputPhase,setInputPhase]=useState('idle');
+ const [mic,setMic]=useState(false),[camera,setCamera]=useState(false),[sharing,setSharing]=useState(false),[blocked,setBlocked]=useState(false),[people,setPeople]=useState<MeetPerson[]>([]);
+ const [preview,setPreview]=useState(false);
+ const invitation=useRef<string|null>(null),previewRef=useRef<HTMLVideoElement|null>(null),previewStream=useRef<MediaStream|null>(null),audio=useRef<HTMLDivElement|null>(null),video=useRef<HTMLDivElement|null>(null),self=useRef<HTMLDivElement|null>(null),leave=useRef<(()=>void)|null>(null);
+ const call=async(operation:string,input:object={})=>{
+  const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,input})});
+  return r.ok?await r.json():null;
+ };
+ const capture=useMemo(()=>transcriptionEnabled?multiMeetCapturePort(path,providerOrigin,setInputPhase):null,[path,providerOrigin,transcriptionEnabled]);
+ const transport=useMemo(()=>externalGuestMedia({providerOrigin,endsAt,mounts:()=>audio.current&&video.current?{audioMount:audio.current,videoMount:video.current,selfMount:self.current??undefined}:null,
+  onParticipants:setPeople,onLocalMicrophone:capture?.microphone,onJoinFailure:()=>setMessage('Could not connect. Check your browser or network and try again.')}),[providerOrigin,endsAt,capture]);
+ const stopPreview=()=>{previewStream.current?.getTracks().forEach(t=>t.stop());previewStream.current=null;setPreview(false);};
+ async function testCamera(){try{if(preview){stopPreview();return;}const stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});previewStream.current=stream;if(previewRef.current)previewRef.current.srcObject=stream;setPreview(true);}catch{setMessage('Camera preview unavailable. You can still join with camera off.');}}
+ useEffect(()=>{
+  if(role==='guest'){
+    const hash=window.location.hash.match(/^#invite=([A-Za-z0-9_-]{43})$/);
+    invitation.current=hash?.[1]??null;
+    // Scrub one-use proof immediately; only explicit Join lobby sends it.
+    if(window.location.hash)window.history.replaceState(null,'',window.location.pathname);
+  }else void call('open').then(setStatus).catch(()=>setMessage('Meeting unavailable.'));
+  return()=>{capture?.stop();leave.current?.();previewStream.current?.getTracks().forEach(t=>t.stop());};
+ // Each route creates one room instance; credentials remain in closure only.
+ },[path]);
+ useEffect(()=>{
+  if(ended)return;
+  let alive=true,running=false;
+  const tick=async()=>{
+   if(running)return;running=true;
+   try{
+    const result:Status|null=await call('status');if(!alive)return;
+    if(result)setStatus(result);
+    if(joined&&(!result||result.phase==='closed')){capture?.finish();leave.current?.();leave.current=null;setJoined(false);setEnded(true);return;}
+    if(role==='guest'&&result){
+     await capture?.update(result.attemptId??null,result.attemptId&&!result.noticeRequired&&result.phase==='admitted'&&result.transcriptPhase==='capturing'?'capturing':'off');
+    }else if(role==='host'&&attempt){
+     const t=await call('transcript_status',{attemptId:attempt});
+     if(alive&&t){setCapturePhase(t.phase);await capture?.update(attempt,t.phase);}
+    }
+   }catch{}finally{running=false;}
+  };
+  void tick();const timer=setInterval(tick,1200);
+  return()=>{alive=false;clearInterval(timer);};
+ },[path,role,joined,ended,attempt,capture]);
+ async function redeem(){
+  if(!invitation.current||!name.trim())return;
+  setBusy(true);setMessage('');
+  try{const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'redeem',invite:invitation.current,name:name.trim()})});
+    if(!r.ok)throw Error();setStatus(await r.json());invitation.current=null;
+  }catch{setMessage('Invitation could not be confirmed. Ask the host for a new link.');}finally{setBusy(false);}
+ }
+ async function join(){
+  setBusy(true);setMessage('');stopPreview();
+  try{
+    const grant=await call('join',role==='host'?{name}:{});if(!grant?.token||grant.providerOrigin!==providerOrigin)throw Error();
+    const disconnect=await transport.join(grant.providerOrigin,grant.token),off=transport.subscribeAudioBlocked(setBlocked);leave.current=()=>{off();disconnect();setBlocked(false);};setJoined(true);
+  }catch{setMessage('Unable to join the meeting.');}finally{setBusy(false);}
+ }
+ async function leaveMeeting(){
+  setBusy(true);
+  try{
+   capture?.finish();
+   if(role==='host'){const r=await call('close');if(!r?.closed){setMessage('Unable to confirm room closure. Try again.');return;}if(!r.mediaClosed)setMessage('Room closed in SETU; media cleanup is pending.');}
+   else await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'leave'})});
+   leave.current?.();leave.current=null;setJoined(false);setEnded(true);
+  }finally{setBusy(false);}
+ }
+ async function toggle(source:'microphone'|'camera'|'screen',value:boolean){
+  try{if(!await transport.setSource(source,value))throw Error();(source==='microphone'?setMic:source==='camera'?setCamera:setSharing)(value);}
+  catch{setMessage('Unable to change device. Check permissions.');}
+ }
+ async function startTranscript(){
+  const r=await call('transcript_start');if(r?.attemptId){setAttempt(r.attemptId);setCapturePhase('awaiting');}else setMessage('Transcript could not start. Your call is unaffected.');
+ }
+ async function stopTranscript(){
+  if(!attempt)return;capture?.finish();
+  const r=await call('transcript_stop',{attemptId:attempt});if(r){setCapturePhase('stopping');}else setMessage('Transcript stop not confirmed; retry.');
+ }
+ return <main className="mx-auto max-w-6xl space-y-4 p-4 text-slate-900">
+  <header><h1 className="text-2xl font-semibold">{title||'SETU Meet'}</h1><p className="text-sm">{joined?people.length+' in meeting':ended?'Meeting ended':role==='host'?'Organizer':'Guest access'}</p></header>
+  {message&&<p role="status" className="rounded-lg bg-slate-100 p-3">{message}</p>}
+  {!joined&&!ended&&<section className="mx-auto max-w-xl space-y-3 rounded-xl border p-4">
+   <div className="aspect-video rounded-lg bg-slate-900 grid place-items-center text-white"><video ref={previewRef} autoPlay playsInline muted hidden={!preview} className="h-full w-full object-cover"/>{!preview&&<span>Camera off</span>}</div>
+   <button className={btn} onClick={()=>void testCamera()}>{preview?'Turn camera preview off':'Check camera'}</button>
+   {role==='guest'&&!status&&<><label className="block">Your name<input className="w-full rounded-lg border p-3" maxLength={64} value={name} onChange={e=>setName(e.target.value)}/></label><button className={btn} disabled={busy||!name.trim()} onClick={()=>void redeem()}>Enter waiting room</button></>}
+   {role==='guest'&&status?.phase==='waiting'&&<p role="status">Waiting for the organizer to admit you.</p>}
+   {(role==='host'&&status?.phase==='open'||role==='guest'&&status?.phase==='admitted')&&<button className={btn} disabled={busy} onClick={()=>void join()}>Join meeting</button>}
+  </section>}
+  <section hidden={!joined} className="rounded-xl bg-slate-900 text-white p-3">
+   <div ref={audio}/><div className="grid gap-2 sm:grid-cols-2">
+    <div className="aspect-video rounded-lg bg-slate-800 relative"><div ref={self} className="absolute inset-0 [&>video]:h-full [&>video]:w-full"/><span className="absolute bottom-2 left-2">You</span></div>
+    <div ref={video} className="grid gap-2 [&>div]:relative [&>div]:aspect-video [&_video]:h-full [&_video]:w-full"/>
+   </div><div className="flex flex-wrap gap-2 pt-3">{people.filter(p=>!p.local).map(p=><span key={p.id}>{p.name}{p.speaking?' · speaking':''}</span>)}</div>
+  </section>
+  {joined&&<div className="flex flex-wrap gap-2">{blocked&&<button className={btn} onClick={()=>void transport.enableSound().catch(()=>setMessage('Sound is blocked; check browser settings.'))}>Enable sound</button>}<button className={btn} onClick={()=>void toggle('microphone',!mic)}>{mic?'Mute':'Unmute'}</button><button className={btn} onClick={()=>void toggle('camera',!camera)}>{camera?'Camera off':'Camera on'}</button><button className={btn} onClick={()=>void toggle('screen',!sharing)}>{sharing?'Stop sharing':'Share screen'}</button><button className={btn+' bg-red-700 text-white'} disabled={busy} onClick={()=>void leaveMeeting()}>{role==='host'?'End meeting':'Leave'}</button></div>}
+  {role==='host'&&!ended&&<section className="rounded-xl border p-4"><h2 className="font-semibold">Waiting room and participants</h2>{status?.guests?.filter(g=>g.phase==='waiting'||g.phase==='admitted').map(g=><div key={g.guestId} className="flex justify-between items-center gap-2 py-2"><span>{g.name||'Guest'} · {g.phase}</span><button className={btn} onClick={()=>void call(g.phase==='waiting'?'admit':'revoke',{guestId:g.guestId})}>{g.phase==='waiting'?'Admit':'Remove'}</button></div>)}</section>}
+  {joined&&transcriptionEnabled&&role==='host'&&<section className="rounded-xl border p-4"><h2 className="font-semibold">SETU Transcribe</h2><p className="text-sm">Transcript only. No audio or video recording is saved.</p><p aria-live="polite">{capturePhase} · {inputPhase}</p>{['off','saved','failed'].includes(capturePhase)?<button className={btn} onClick={()=>void startTranscript()}>Start transcript</button>:<button disabled={capturePhase==='stopping'} className={btn} onClick={()=>void stopTranscript()}>Stop transcript</button>}</section>}
+  {joined&&role==='guest'&&status?.noticeRequired&&<section className="rounded-xl border p-4" role="alert"><h2 className="font-semibold">This meeting is being transcribed</h2><p>SETU creates a text transcript. No audio or video file is saved.</p><button className={btn} onClick={()=>void call('ack',{attemptId:status.attemptId,noticeVersion:'transcription-notice-v1'}).then(setStatus)}>OK, understood</button></section>}
+  {ended&&<p>You may close this tab. {role==='host'?'The transcript is saved privately when processing completes.':''}</p>}
+ </main>;
+}

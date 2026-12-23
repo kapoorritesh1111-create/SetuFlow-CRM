@@ -1,0 +1,1 @@
+export default function Home(){return <main className="mx-auto max-w-lg p-8"><h1 className="text-2xl font-semibold">SETU Meet</h1><p>Open the invitation link sent by your meeting organizer to join.</p></main>;}

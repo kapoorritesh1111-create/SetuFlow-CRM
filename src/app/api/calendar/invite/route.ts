@@ -30,6 +30,7 @@ export async function POST(req: NextRequest) {
     .single();
   if (error || !event || (standalone && event.owner_user_id !== workspace.user.id)) return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
 
+  if (event.meeting_metadata?.setu_meet_v3 === true) return privateJson({error:'Manage SETU Meet guest invitations from the meeting service.'},409);
   if (standalone && !standaloneCalendarEditable(event)) return privateJson({error:'Manage this event in its original invitation or CRM.'},403);
   const organizerEmail = standalone?.mailbox.address || String(workspace.profile?.email ?? workspace.user.email ?? '').trim();
   const organizerName = String(workspace.profile?.full_name ?? workspace.profile?.username ?? 'Setu Flow').trim();

@@ -7,7 +7,7 @@ const noAdmin={roomAdmin:false,roomRecord:false,roomCreate:false,roomList:false,
   canPublishData:false,canUpdateOwnMetadata:false};
 // Use an independent, short-lived, audio-only room on the existing project.
 // Ordinary call participants never receive its identifier or a subscriber JWT.
-export function createPrivateTranscriptLiveKit({env,sdk,now=Date.now}){
+export function createPrivateTranscriptLiveKit({env,sdk,now=Date.now,authorizedMode='protected-preview'}){
  const origin=env?.LIVEKIT_URL?.replace(/\/$/,'');
  const key=env?.LIVEKIT_API_KEY,secret=env?.LIVEKIT_API_SECRET;
  if(!originPattern.test(origin??'')||!key||!secret||!sdk?.RoomServiceClient||!sdk?.AccessToken||
@@ -16,9 +16,9 @@ export function createPrivateTranscriptLiveKit({env,sdk,now=Date.now}){
  const hmac=(value)=>createHmac('sha256',secret).update(value).digest('hex');
  function scopeOf(p){
   const at=now();
-  if(p?.mode!=='protected-preview'||!id(p.rehearsalId)||!id(p.meetingId)||!id(p.attemptId)||
+  if(p?.mode!==authorizedMode||!id(p.rehearsalId)||!id(p.meetingId)||!id(p.attemptId)||
    !id(p.organizationId)||!id(p.workerId)||!id(p.normalRoomName)||!Number.isSafeInteger(p.endsAt)||
-   p.endsAt-at<5000||p.endsAt-at>120_000)return null;
+   p.endsAt-at<5000||p.endsAt-at>(authorizedMode==='multi-meet-v3'?30*60_000:120_000))return null;
   const scope=JSON.stringify([p.rehearsalId,p.organizationId,p.meetingId,p.attemptId,p.workerId,p.normalRoomName,p.endsAt]);
   const name='setu-xcv-'+hmac('room:'+scope).slice(0,40);
   return {name,tag:'setu-transcribe:'+hmac('metadata:'+scope)};
@@ -51,6 +51,7 @@ export function createPrivateTranscriptLiveKit({env,sdk,now=Date.now}){
     s.acknowledged===true&&s.current===true;
  }
  return {
+  providerOrigin:origin,
   async observeCallMicrophone(binding,identity){
    if(!id(binding?.normalRoomName)||!id(identity))return null;
    try{

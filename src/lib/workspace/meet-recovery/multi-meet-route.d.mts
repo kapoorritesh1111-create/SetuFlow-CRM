@@ -1,0 +1,2 @@
+export function productionMultiMeetEnabled(env:NodeJS.ProcessEnv,url:URL):boolean;
+export function multiMeetHostRoute(ports:{env:NodeJS.ProcessEnv;loadWorkspace:()=>Promise<any>;verifySession:(id:string)=>Promise<boolean>;gateway?:(req:Request,args:object)=>Promise<any>;rpc:(args:{ev:string;org:string;actor:string;op:string;data:object})=>Promise<any>}):(req:Request,eventId:string)=>Promise<Response>;

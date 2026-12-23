@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID,randomBytes} from 'node:crypto';
+import {build} from 'esbuild';
+const stubs={'@/lib/mail/resolve-user-mailbox':'resolveUserMailbox','@/lib/supabase/server':'createClient','@/lib/supabase/admin':'createAdminSupabaseClient','@/lib/workspace/auth':'getCurrentWorkspace','@/lib/workspace/transcript/owner-session':'verifyPilotSession'};
+const bundle=await build({entryPoints:['src/app/api/workspace/calendar/meet-v3/route.ts'],bundle:true,write:false,platform:'node',format:'esm',plugins:[{name:'fixtures-only',setup(b){b.onResolve({filter:/^@\//},({path})=>stubs[path]?{path:stubs[path],namespace:'fixture'}:undefined);b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:'export const '+path+' = (...a)=>globalThis.__meetV3Fixture.'+path+'(...a)'}));}}]});
+const {POST}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const [owner,org,domain]=Array.from({length:3},randomUUID),origin='https://mail.setuflowcrm.com',guestOrigin='https://guest.example.invalid';
+const start=new Date(Date.now()+5*60_000).toISOString().slice(0,16),end=new Date(Date.now()+35*60_000).toISOString().slice(0,16);
+test('actual production Calendar route uses four distinct fragment-only emails, no bearer in stored Calendar or ICS, entitlement denied before delivery',async t=>{
+ const settings={VERCEL_ENV:'production',SETU_WORKSPACE_MEET_ROOMS_ENABLED:'true',SETU_WORKSPACE_MEET_PROVIDER_VERIFIED:'true',SETU_WORKSPACE_MEET_GUEST_ORIGIN:guestOrigin,SETU_WORKSPACE_MEET_RESEND_DOMAIN_IDS:JSON.stringify({'setuflowcrm.com':domain}),RESEND_API_KEY:'synthetic-key'};
+ const previous=Object.fromEntries(Object.keys(settings).map(k=>[k,process.env[k]]));
+ Object.assign(process.env,settings);const prior=globalThis.fetch;
+ const state={event:null,attendees:[],mail:[],proofs:new Map(),enabled:true};
+ t.after(()=>{globalThis.fetch=prior;for(const [k,v] of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;delete globalThis.__meetV3Fixture;});
+ const db={from(table){return {filters:{},op:null,value:null,eq(k,v){this.filters[k]=v;return this;},select(){return this;},in(){return this;},order(){return this;},limit(){return this;},insert(v){this.op='insert';this.value=v;return this;},update(v){this.op='update';this.value=v;return this;},single(){return this.result();},maybeSingle(){return this.result();},then(a,b){return Promise.resolve(this.result()).then(a,b);},result(){
+  if(table==='organization_member_product_access')return {data:{mail_enabled:state.enabled}};
+  if(table==='org_module_grants')return {data:{enabled:true}};
+  if(table==='calendar_events'){
+   if(this.op==='insert'){state.event=this.value;assert.equal(state.event.mail_private,true);return {data:{id:state.event.id}};}
+   assert.equal(this.filters.organization_id,org);assert.equal(this.filters.owner_user_id,owner);
+   return {data:{...state.event,calendar_attendees:state.attendees}};
+  }
+  if(table==='calendar_attendees'){if(this.op==='insert')state.attendees=this.value.map(x=>({...x,id:randomUUID(),response_token:randomUUID()}));return {};}
+  if(table==='mail_mailbox_access')return {data:[{mailbox_id:'mailbox'}]};
+  if(table==='mail_mailboxes')return {data:[{id:'mailbox',address:'owner@setuflowcrm.com'}]};
+  if(table==='mail_entitlements')return {data:{status:'active',monthly_message_limit:100,current_period_messages:0}};
+  if(table==='mail_usage_monthly_rollups')return {data:{resend_inbound_messages:0,resend_outbound_messages:0}};
+  if(table==='mail_usage_events')return {};
+  throw Error('Unexpected '+table);
+ }};}};
+ globalThis.__meetV3Fixture={getCurrentWorkspace:async()=>({user:{id:owner},organization:{id:org},membership:{user_id:owner,organization_id:org,is_active:true}}),verifyPilotSession:async()=>true,resolveUserMailbox:async()=>({id:'fixture'}),createClient:async()=>db,createAdminSupabaseClient:()=>db};
+ globalThis.fetch=async(url,req)=>{
+  if(String(url).endsWith('setu-workspace-meet-v3')){
+   const b=JSON.parse(req.body);assert.equal(b.ownerId,owner);assert.equal(b.organizationId,org);assert.equal(b.eventId,state.event.id);
+   if(b.operation==='open')return Response.json({eventId:b.eventId,ownerId:owner,organizationId:org});
+   assert.equal(b.operation,'invite');const id=b.input.attendeeId;assert.ok(state.attendees.some(a=>a.id===id));const p=randomBytes(32).toString('base64url');state.proofs.set(id,p);return Response.json({invitation:p,guestId:randomUUID()});
+  }
+  if(String(url).endsWith('/domains/'+domain))return Response.json({id:domain,name:'setuflowcrm.com',status:'verified',capabilities:{sending:'enabled'},click_tracking:false});
+  if(String(url).endsWith('/emails')){state.mail.push(JSON.parse(req.body));return Response.json({id:randomUUID()});}
+  throw Error('Unexpected external route');
+ };
+ const guests=Array.from({length:4},(_,i)=>'guest'+i+'@example.invalid');
+ const req=()=>new Request(origin+'/api/workspace/calendar/meet-v3',{method:'POST',headers:{origin,'sec-fetch-site':'same-origin','content-type':'application/json','x-vercel-oidc-token':'fake.workload.token'},body:JSON.stringify({title:'Synthetic meeting',guests,timezone:'UTC',localStartsAt:start,localEndsAt:end})});
+ state.enabled=false;assert.equal((await POST(req())).status,404);assert.equal(state.event,null);
+ state.enabled=true;const r=await POST(req());const data=await r.json();assert.equal(r.status,201);assert.equal(data.invitation.status,'accepted');assert.equal(state.mail.length,4);
+ assert.equal(state.proofs.size,4);assert.equal(new Set(state.proofs.values()).size,4);
+ for(const m of state.mail){
+  const a=state.attendees.find(x=>x.email===m.to[0]),p=state.proofs.get(a.id);
+  assert.match(m.html,new RegExp(guestOrigin+'/join/'+state.event.id+'#invite='+p));
+  for(const [id,proof] of state.proofs){if(id!==a.id)assert.ok(!m.html.includes(proof));assert.ok(!Buffer.from(m.attachments[0].content,'base64').toString().includes(proof));assert.ok(!JSON.stringify(state.event).includes(proof));assert.ok(!JSON.stringify(data).includes(proof));}
+ }
+});

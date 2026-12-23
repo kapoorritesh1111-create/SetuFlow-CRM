@@ -10,12 +10,12 @@ const same=(a,b,keys)=>a&&b&&keys.every(k=>a[k]===b[k]);
 // worker before constructing it. readStopped and reserve must select the
 // immutable dispatcher claim and stop revision even if the live room is gone;
 // browser data is never used to choose a Drive owner.
-export function finalizeWorkerTranscript({readStopped,reserve,commit,drive,now=Date.now}){
+export function finalizeWorkerTranscript({readStopped,reserve,commit,drive,now=Date.now,maxEndMs=85e3}){
  return async (identity,document)=>{
   try{
    if(!id(identity?.attemptId)||!id(identity?.providerRun)||!positive(identity.stopRevision))return null;
    const key={attemptId:identity.attemptId,providerRun:identity.providerRun,stopRevision:identity.stopRevision};
-   const body=canonicalTranscript(document);
+   const body=canonicalTranscript(document,{maxEndMs});
    if(!body)return null;
    const stopped=await readStopped(key);
    if(!same(stopped,key,Object.keys(key))||!['stopped','reserved','saved'].includes(stopped.phase)||
