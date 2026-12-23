@@ -320,6 +320,7 @@ export default async function QuotePage({
                 families={manualPricingFamilies}
                 canAdjustPrice={canShareStarkCustomerQuote(workspace.organization?.id, workspace.currentRoles)}
                 lines={manualPackagingLines}
+                starkQuote={starkShortFlow}
               />
             ) : null}
             {showStarkDesignHandoff ? (

@@ -3,7 +3,7 @@ import { quoteLineGst, STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { isStarkProofServiceLine } from '@/lib/quotes/stark-proof-estimate';
 import StarkProofDiscount from './stark-proof-discount';
 
-const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
+const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export default function StarkProofEstimateSummary({ quote, version, leadId, canAdjust }: { quote: any; version?: any; leadId: string; canAdjust: boolean }) {
   const rows = (quote.lineItems ?? []).filter(isStarkProofServiceLine);
   const net = rows.reduce((n: number, row: any) => n + Number(row.quantity) * Number(row.unit_price), 0);

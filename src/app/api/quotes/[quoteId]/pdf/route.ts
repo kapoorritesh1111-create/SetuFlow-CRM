@@ -8,6 +8,7 @@ import { allocateStarkItemCodes, readStarkHsnReviews } from '@/lib/quotes/stark-
 import { getFrozenStarkRender } from '@/lib/quotes/stark-quote-render-context.server';
 import { isStarkQuoteIssuanceToken, readLatestStarkQuotePdf, readStarkQuotePdf } from '@/lib/quotes/stark-quote-issuance';
 import { illustratedStarkCreator } from '@/lib/quotes/stark-brand-assets';
+import { formatStarkQuotePdfMoney } from '@/lib/quotes/stark-quote-money';
 import { renderStarkReferencePdf, type StarkReferencePdfData } from '@/lib/quotes/stark-packmate-reference-pdf';
 import { starkAmountInWords, starkFreightNote, summarizeStarkQuote, useStarkReference } from '@/lib/quotes/stark-reference-data';
 import { quoteLineGst, STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
@@ -702,12 +703,7 @@ async function buildStarkReferenceData(input: {
   const paymentQrImage = !proofEstimate && bankMatchesCurrency ? readStarkPaymentQr(settings.payment_qr_png, currency) : null;
   const storedTerms = readStarkCommercialTerms(input.currentCustomerMessage).payment || (proofEstimate ? '' : input.paymentTerms);
   const totals = summarizeStarkQuote(currency, input.lines, input.charges, input.tax);
-  const fraction = new Intl.NumberFormat('en', {style:'currency',currency}).resolvedOptions().maximumFractionDigits ?? 2;
-  const formatMoney = (value: number, isRate = false) => (currency === 'INR' ? '₹' : currency + ' ') +
-    new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-GB', {
-      minimumFractionDigits: currency === 'INR' && Number.isInteger(value) ? 0 : fraction,
-      maximumFractionDigits: isRate ? Math.max(6, fraction) : fraction,
-    }).format(value);
+  const formatMoney = (value: number) => formatStarkQuotePdfMoney(value, currency);
   const amountDate = new Date(quote.created_at);
   const createdAt = Number.isNaN(amountDate.getTime()) ? '' : new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -731,7 +727,7 @@ async function buildStarkReferenceData(input: {
       itemCode: row.itemCode, hsn: row.hsn,
       quantity: row.qty.toLocaleString(currency === 'INR' ? 'en-IN' : 'en-GB', { maximumFractionDigits: 6 }) +
         (['pcs','kg','pc','job','sheet','block','shipment'].includes(row.basis) ? ' ' + row.basis : ''),
-      rate: formatMoney(row.casePrice, true) + (['pcs','kg','pc','job','sheet','block','shipment'].includes(row.basis) ? '/' + row.basis : ''),
+      rate: formatMoney(row.casePrice) + (['pcs','kg','pc','job','sheet','block','shipment'].includes(row.basis) ? '/' + row.basis : ''),
       total: formatMoney(row.total),
     })),
     alternatives: input.volumeSuggestions,

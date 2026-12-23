@@ -6,7 +6,7 @@ import { previewPackagingFramePricingV5, savePackagingFramePricingV5QuoteLine } 
 
 function money(value:any,currency='INR'){
   const n=Number(value??0);
-  try{return new Intl.NumberFormat('en-IN',{style:'currency',currency,maximumFractionDigits:2}).format(n);}catch{return `${currency} ${n.toFixed(2)}`;}
+  try{return new Intl.NumberFormat('en-IN',{style:'currency',currency,minimumFractionDigits:2,maximumFractionDigits:2}).format(n);}catch{return `${currency} ${n.toFixed(2)}`;}
 }
 
 export default function PricingV5FrameSalesConfigurator({

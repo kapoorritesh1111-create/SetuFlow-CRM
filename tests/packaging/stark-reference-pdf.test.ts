@@ -5,12 +5,13 @@ import { packagingQuantityDisplay } from '../../src/features/quotes/logic/packag
 import { buildQuotesPageViewModel } from '../../src/features/quotes/logic/build-quotes-page-view-model';
 import { parsePdfImage } from '../../src/lib/pdf/organization-logo';
 import { renderStarkReferencePdf, type StarkReferencePdfData } from '../../src/lib/quotes/stark-packmate-reference-pdf';
+import { formatStarkQuotePdfMoney } from '../../src/lib/quotes/stark-quote-money';
 import { starkAmountInWords, starkFreightNote, summarizeStarkQuote, summarizeStarkQuotePreview, useStarkReference } from '../../src/lib/quotes/stark-reference-data';
 import { STARK_PACKMATE_ID, quoteLineGst } from '../../src/lib/quotes/stark-label-gst';
 
 const row = { product: 'TEST Centre Seal Roll', size: '300 × 200 mm',
   details: ['SKU - 2 | Qty per SKU - 250', '18 Matt BOPP / 12 MetPET / 60 PE', 'Finish: Matte'],
-  itemCode: 'TEST-CS', hsn: '3920 9999', quantity: '500 kg', rate: '₹125/kg', total: '₹62,500' };
+  itemCode: 'TEST-CS', hsn: '3920 9999', quantity: '500 kg', rate: formatStarkQuotePdfMoney(125, 'INR')+'/kg', total: formatStarkQuotePdfMoney(62500, 'INR') };
 const base: StarkReferencePdfData = {
   quoteNo: 'TEST-S52-001', quoteDate: '07/12/2026', createdAt: '07/12/2026, 15:00 IST',
   seller: ['Stark Packmate'], creator: ['TEST Representative'], billedTo: ['TEST Buyer'],
@@ -42,6 +43,27 @@ test('reconciles persisted pieces, rolls, fee, and GST; does not infer payable a
   assert.throws(() => summarizeStarkQuote('INR',[{quantity:1,unit_price:'x'}],[],0), /invalid amount/);
   assert.equal(starkAmountInWords(1_23_456.78,'INR'),'One lakh twenty-three thousand four hundred fifty-six rupees and seventy-eight paise only');
 });
+test('Stark quote presentation uses exactly two decimals without repricing the line', () => {
+  const storedUnitPrice = 17.497559;
+  assert.equal(formatStarkQuotePdfMoney(storedUnitPrice, 'INR'), '₹17.50');
+  assert.equal(formatStarkQuotePdfMoney(1234, 'INR'), '₹1,234.00');
+  assert.equal(formatStarkQuotePdfMoney(125.125555, 'USD'), 'USD 125.13');
+  const priced = [{quantity:5000,unit_price:storedUnitPrice,currency:'INR'}];
+  const subtotal = summarizeStarkQuote('INR', priced, [], 0).subtotal;
+  assert.equal(subtotal, 87487.8);
+  assert.notEqual(subtotal, priced[0].quantity * 17.50);
+  assert.equal(priced[0].unit_price, storedUnitPrice);
+  assert.equal(row.rate, '₹125.00/kg');
+  const document = renderStarkReferencePdf({...base,rows:[row,{
+    ...row, rate:formatStarkQuotePdfMoney(storedUnitPrice,'INR')+'/pcs',
+    total:formatStarkQuotePdfMoney(subtotal,'INR'),
+  }]}).toString('latin1');
+  assert.doesNotMatch(document,/17\.497559/);
+  assert.match(document,/17\.50\/pcs/);
+  assert.match(document,/125\.00\/kg/);
+  assert.match(document,/87,487\.80/);
+});
+
 test('only explicitly unpriced freight prints; priced, included, pickup, and unknown terms take precedence', () => {
   const base = {customerMessage:'Freight: Additional, as per actual', charges:[], versionLines:[]};
   assert.equal(starkFreightNote(base), 'Freight charges as per actuals');
@@ -186,7 +208,7 @@ test('live-shaped three-item pouch quote keeps all nine volume offers on the com
   // Same line lengths and layout as the reported split, without buyer PII.
   const rows = ['185mm x 270mm (50mm + 50mm bg)', '200mm x 300mm (55mm + 55mm bg)', '260mm x 340mm (60mm + 60mm bg)'].map((size, i) => ({
     product:'Stand Up Pouches', size, itemCode:'SUP-185X270G50-'+i, quantity:'5,000 pcs',
-    rate:'₹17.497559/pcs', total:'₹1,42,649.09',
+    rate:formatStarkQuotePdfMoney(17.497559, 'INR')+'/pcs', total:'₹1,42,649.09',
     details:['Matt Finish With Metpet (Silver film) / PE95','18μ Matt BOPP / 12μ MetPET / 95μ PE 95μ','Finish: Matte | Print: CMYK/W'],
   }));
   const alternatives = [0,1,2].map((_, i) => `Item ${i+1}: 10,000 pcs @ INR 27.31/pc · INR 273,116.73 order (4.3% lower/pc) | 20,000 pcs @ INR 26.81/pc · INR 536,437.33 order (6.0% lower/pc) | 30,000 pcs @ INR 25.83/pc · INR 774,828.03 order (9.5% lower/pc)`);

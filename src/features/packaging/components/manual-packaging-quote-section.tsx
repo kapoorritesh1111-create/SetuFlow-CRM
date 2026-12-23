@@ -24,6 +24,7 @@ export default function ManualPackagingQuoteSection({
   families,
   lines,
   canAdjustPrice = false,
+  starkQuote = false,
 }: {
   quoteId: string;
   leadId: string;
@@ -31,6 +32,7 @@ export default function ManualPackagingQuoteSection({
   families: Family[];
   lines: Line[];
   canAdjustPrice?: boolean;
+  starkQuote?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -46,7 +48,7 @@ export default function ManualPackagingQuoteSection({
 
   if (!families.length) return null;
 
-  const money = (value: number, code = currency) => `${code} ${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+  const money = (value: number, code = currency) => `${code} ${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: starkQuote ? 2 : 4 })}`;
 
   const save = () => {
     setError('');

@@ -10,7 +10,7 @@ const itemOptions = Object.entries(STARK_PROOF_ESTIMATE_ITEMS);
 const newRow = (id: number): EditableLine => ({ id, kind: 'mockup', detail: '', quantity: '', rate: '', gst: '' });
 const inputClass = 'mt-1 w-full min-w-0 rounded-ctl border border-line bg-surface-1 px-3 py-2 font-normal text-content-primary';
 const labelClass = 'block min-w-0 text-sm font-semibold text-content-primary';
-const format = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
+const format = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function StarkProofEstimateEditor({ leadId }: { leadId: string }) {
   const router = useRouter();

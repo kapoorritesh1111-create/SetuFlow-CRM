@@ -16,7 +16,7 @@ type Result = { quantity:number; unit:number; total:number; currency:string; wei
 type BasketItem = QuickQuoteItem & { rollDisplay?: QuickQuoteRollDisplay };
 type Props = { sup:any; frame:any; manualFamilies:any[]; starkSalesQuote?:boolean };
 const LADDER=[1000,2000,3000,5000,10000,20000,30000,50000];
-const money=(n:number,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency:c,maximumFractionDigits:2}).format(n);
+const money=(n:number,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency:c,minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
 
 export default function QuickQuoteWorkbench({sup,frame,manualFamilies,starkSalesQuote=false}:Props){
   const [mode,setMode]=useState('');

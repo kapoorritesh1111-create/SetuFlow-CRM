@@ -53,10 +53,10 @@ function formatNumber(value: number | null) {
 function formatPrice(value: number | null, currency: string) {
   if (value === null) return 'Not shown';
   if (/^[A-Z]{3}$/.test(currency)) {
-    try { return Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: 4 }).format(value); }
+    try { return Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value); }
     catch { /* fall through to a numeric amount */ }
   }
-  return [currency, formatNumber(value)].filter(Boolean).join(' ');
+  return [currency, value.toFixed(2)].filter(Boolean).join(' ');
 }
 
 async function change(id: string, command: 'approve' | 'reject' | 'read') {

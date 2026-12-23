@@ -13,9 +13,9 @@ import { isStarkPackmateOrganization, STARK_PACKMATE_POLICY, STARK_PACKMATE_POLI
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { robots: { index: false, follow: false }, referrer: 'no-referrer' };
 
-function money(value: unknown, currency: string) {
+function formatReviewMoney(value: unknown, currency: string, twoDecimals: boolean) {
   const amount = Number(value ?? 0);
-  try { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: currency || 'INR', maximumFractionDigits: 2 }).format(amount); }
+  try { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: currency || 'INR', ...(twoDecimals ? { minimumFractionDigits: 2 } : {}), maximumFractionDigits: 2 }).format(amount); }
   catch { return `${currency || ''} ${amount.toFixed(2)}`.trim(); }
 }
 
@@ -189,6 +189,7 @@ export default async function PublicQuoteReviewPage({ params }: { params: { toke
   const imageArtwork = artworkAttachments.find((a:any)=>String(a.mime_type||'').startsWith('image/')) ?? null;
   const sellerName = org?.legal_name || org?.name || 'Stark Packmate';
   const starkQuote = isStarkPackmateOrganization(org);
+  const money = (value: unknown, currency: string) => formatReviewMoney(value, currency, starkQuote);
   const customerMessage = quoteVersion?.customer_message ?? '';
   const paymentTerms = commercialValue(customerMessage, 'Payment terms') || (starkQuote ? '50% Advance, 50% Before Dispatch' : 'As agreed');
   const leadTime = commercialValue(customerMessage, 'Lead time') || (starkQuote ? '15 working days after advance payment, final artwork approval and technical inputs' : 'As agreed');

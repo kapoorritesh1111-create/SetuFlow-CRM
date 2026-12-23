@@ -1,5 +1,6 @@
 'use server';
 
+import { STARK_PACKMATE_ID } from '@/lib/quotes/stark-label-gst';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
 import { requireWorkspace } from '@/lib/workspace/auth';
@@ -121,7 +122,7 @@ export async function saveManualPackagingQuoteLine(params: ManualPackagingLineIn
       lead_id: params.leadId,
       actor_user_id: workspace.user.id,
       kind: 'quote_updated',
-      message: `Manual packaging line saved: ${specSummary} · ${currency} ${unitPrice.toFixed(4)} / pc`,
+      message: `Manual packaging line saved: ${specSummary} · ${currency} ${unitPrice.toFixed(organizationId === STARK_PACKMATE_ID ? 2 : 4)} / pc`,
       occurred_at: now,
     });
 
