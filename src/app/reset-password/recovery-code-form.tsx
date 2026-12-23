@@ -2,11 +2,15 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import { PasswordCreationFields } from '@/components/ui/password-creation-fields';
+import { passwordValidationError } from '@/lib/security/password-policy';
 import { requestPasswordReset } from '@/features/auth/server/actions';
 import { resetPasswordWithCode } from '@/features/auth/server/password-recovery-action';
 
 export default function RecoveryCodeForm({ invalidLink = false }: { invalidLink?: boolean }) {
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
   const [notice, setNotice] = useState(invalidLink ? 'This link could not be verified. If you are resetting your password, request a fresh code. If this was a new-account invitation, ask your administrator to resend it.' : '');
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
@@ -34,10 +38,10 @@ export default function RecoveryCodeForm({ invalidLink = false }: { invalidLink?
               try {
                 const result = await resetPasswordWithCode({
                   email, code: String(form.get('code') ?? ''),
-                  password: String(form.get('password') ?? ''), confirm: String(form.get('confirm') ?? ''),
+                  password, confirm,
                 });
                 if ('error' in result) setError(result.error);
-                else { setNotice(result.success); setDone(true); }
+                else { setPassword(''); setConfirm(''); setNotice(result.success); setDone(true); }
               } catch { setError('Unable to complete recovery. Please try again.'); }
               finally { setPending(false); }
             })();
@@ -61,13 +65,8 @@ export default function RecoveryCodeForm({ invalidLink = false }: { invalidLink?
               }}>Request new code</button>
             </div>
             <input id="recovery-code" name="code" className={inputClass} type="text" inputMode="numeric" pattern="[0-9]{6,10}" maxLength={10} autoComplete="one-time-code" required />
-            <div><label htmlFor="recovery-password" className="text-sm font-semibold text-slate-800">New password</label>
-              <input id="recovery-password" name="password" className={inputClass} type="password" minLength={8} maxLength={128} autoComplete="new-password" required />
-            </div>
-            <div><label htmlFor="recovery-confirm" className="text-sm font-semibold text-slate-800">Confirm new password</label>
-              <input id="recovery-confirm" name="confirm" className={inputClass} type="password" minLength={8} maxLength={128} autoComplete="new-password" required />
-            </div>
-            <button disabled={pending} type="submit" className="w-full rounded-ctl bg-brand-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{pending ? 'Please wait…' : 'Reset password'}</button>
+            <PasswordCreationFields prefix="recovery" password={password} confirm={confirm} onPassword={setPassword} onConfirm={setConfirm} disabled={pending} />
+            <button disabled={pending || Boolean(passwordValidationError(password, confirm))} type="submit" className="w-full rounded-ctl bg-brand-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{pending ? 'Please wait…' : 'Reset password'}</button>
           </form>
           <Link href="/client-login" className="mt-5 block text-center text-sm font-semibold text-brand-700">Back to sign in</Link>
         </>}

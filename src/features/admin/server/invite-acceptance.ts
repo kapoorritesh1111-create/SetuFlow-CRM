@@ -8,6 +8,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { hashInvitationToken } from '@/lib/invitationTokens';
 import { isInvitationToken, isOpenInvitation } from '@/lib/invitation-route';
 import { createInvitedAccount } from './invite-account';
+import { passwordValidationError } from '@/lib/security/password-policy';
 
 function normalizeEmail(value?: string | null) {
   return String(value ?? '').trim().toLowerCase();
@@ -86,6 +87,7 @@ export async function registerAndAcceptInvitation(formData: FormData): Promise<v
 
   if (!isInvitationToken(token)) inviteRedirect('invalid', 'invite-not-found');
   if (!username || !password) inviteRedirect(token, 'missing-required');
+  if (passwordValidationError(password, String(formData.get('confirm') ?? ''))) inviteRedirect(token, 'password-mismatch');
 
   const admin = createAdminSupabaseClient() as any;
   if (!admin) inviteRedirect(token, 'service-role-missing');

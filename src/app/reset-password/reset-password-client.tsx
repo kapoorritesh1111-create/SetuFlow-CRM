@@ -3,6 +3,8 @@
 import { FormEvent, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { PasswordCreationFields } from "@/components/ui/password-creation-fields";
+import { passwordValidationError } from "@/lib/security/password-policy";
 
 function safeNextPath(value: string | null) {
   if (!value || !value.startsWith('/') || value.startsWith('//')) return '/login';
@@ -27,18 +29,9 @@ export default function ResetPasswordClient() {
     setError(null);
     setMessage(null);
 
-    if (!newSecret || !confirmSecret) {
-      setError("Please enter and confirm your new credential.");
-      return;
-    }
-
-    if (newSecret !== confirmSecret) {
-      setError("The two entries do not match.");
-      return;
-    }
-
-    if (newSecret.length < 8) {
-      setError("The new credential must be at least 8 characters long.");
+    const validationError = passwordValidationError(newSecret, confirmSecret);
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
@@ -101,47 +94,9 @@ export default function ResetPasswordClient() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4" autoComplete="off">
-          <div>
-            <label
-              htmlFor="newSecret"
-              className="mb-2 block text-sm font-medium text-neutral-800"
-            >
-              New account credential
-            </label>
-            <input
-              id="newSecret"
-              name="newSecret"
-              type="password"
-              value={newSecret}
-              onChange={(event) => setNewSecret(event.target.value)}
-              className="w-full rounded-xl border px-4 py-3 outline-none ring-0"
-              placeholder="Enter new credential"
-              autoComplete="new-password"
-              minLength={8}
-              required
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="confirmSecret"
-              className="mb-2 block text-sm font-medium text-neutral-800"
-            >
-              Confirm account credential
-            </label>
-            <input
-              id="confirmSecret"
-              name="confirmSecret"
-              type="password"
-              value={confirmSecret}
-              onChange={(event) => setConfirmSecret(event.target.value)}
-              className="w-full rounded-xl border px-4 py-3 outline-none ring-0"
-              placeholder="Confirm new credential"
-              autoComplete="new-password"
-              minLength={8}
-              required
-            />
-          </div>
+          <PasswordCreationFields prefix="setup" password={newSecret} confirm={confirmSecret}
+            onPassword={setNewSecret} onConfirm={setConfirmSecret} disabled={submitting}
+            passwordName="newSecret" confirmName="confirmSecret" />
 
           {error ? (
             <p className="text-sm text-red-600">{error}</p>
@@ -153,7 +108,7 @@ export default function ResetPasswordClient() {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || Boolean(passwordValidationError(newSecret, confirmSecret))}
             className="w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60"
           >
             {submitting ? "Updating access..." : "Set account access"}

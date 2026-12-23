@@ -79,3 +79,33 @@ test('login reset request feedback stays in the password-help form with a clear 
   assert.match(panel, /Continue to reset password/);
   assert.doesNotMatch(panel, /\bsetState\(\(await requestPasswordReset/);
 });
+
+import { passwordChecks, passwordValidationError } from '../src/lib/security/password-policy';
+test('password requirements and confirmation update consistently across setup and recovery', () => {
+  assert.deepEqual(passwordChecks('', ''), {minLength:false,maxLength:false,matches:false});
+  assert.deepEqual(passwordChecks('1234567','1234567'), {minLength:false,maxLength:true,matches:true});
+  assert.equal(passwordValidationError('short', 'short'), 'Choose a password of 8–128 characters.');
+  assert.equal(passwordValidationError('a'.repeat(129),'a'.repeat(129)), 'Choose a password of 8–128 characters.');
+  assert.equal(passwordValidationError('Strong-long-phrase!', 'Other-passphrase!'), 'Passwords do not match.');
+  assert.equal(passwordValidationError('Strong-long-phrase!', 'Strong-long-phrase!'), null);
+  const fields = readFileSync('src/components/ui/password-creation-fields.tsx','utf8');
+  for (const fragment of ['Show new password', 'Show confirmation password', 'Password requirements', 'Passwords match', 'Passwords do not match']) assert.ok(fields.includes(fragment));
+  for (const path of ['src/app/reset-password/recovery-code-form.tsx','src/app/reset-password/reset-password-client.tsx','src/app/invite/[token]/invitation-password-fields.tsx']) {
+    const source = readFileSync(path,'utf8');
+    assert.match(source, /PasswordCreationFields/);
+    assert.match(source, /passwordValidationError/);
+  }
+});
+
+test('native password strength rejection gives actionable guidance without exposing secrets', async () => {
+  const { auth, clear, events } = factory();
+  const result = await completeRecoveryByCode(valid, {
+    ...auth,
+    updateUser: async () => ({ data: { user: null }, error: { code:'weak_password', reasons:['pwned'] } })
+  }, clear);
+  assert.ok('error' in result);
+  assert.match(result.error, /not appeared in a data breach/);
+  assert.match(result.error, /fresh security code/);
+  assert.doesNotMatch(result.error, /Synthetic-password/);
+  assert.deepEqual(events, ['verify', 'signout:local']);
+});

@@ -2,6 +2,8 @@
  * Recovery must prove ownership via Supabase's native recovery OTP, not
  * whichever account happens to have a session cookie in this browser.
  */
+import { passwordValidationError } from './password-policy';
+
 export type RecoveryResult = { error: string } | { success: string };
 
 type RecoveryUser = { id: string; email?: string; app_metadata?: Record<string, unknown> };
@@ -16,8 +18,8 @@ export function recoveryInput(input: { email: string; code: string; password: st
   const code = input.code.trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return { error: 'Enter your registered email address.' } as const;
   if (!/^\d{6,10}$/.test(code)) return { error: 'Enter the security code from your latest reset email.' } as const;
-  if (input.password.length < 8 || input.password.length > 128) return { error: 'Choose a password of 8–128 characters.' } as const;
-  if (input.password !== input.confirm) return { error: 'Passwords do not match.' } as const;
+  const passwordError = passwordValidationError(input.password, input.confirm);
+  if (passwordError) return { error: passwordError } as const;
   return { email, code, password: input.password } as const;
 }
 
@@ -40,6 +42,16 @@ export async function completeRecoveryByCode(
   try {
     const updated = await auth.updateUser({ password: parsed.password });
     if (updated.error || updated.data.user?.id !== user.id) {
+      const error = updated.error as { code?: string; reasons?: unknown } | null;
+      if (error?.code === 'weak_password') {
+        const reasons = Array.isArray(error.reasons) ? error.reasons : [];
+        const guidance = [
+          reasons.includes('length') && 'Choose a longer password.',
+          reasons.includes('characters') && 'Use a mix of upper- and lowercase letters, numbers and symbols.',
+          reasons.includes('pwned') && 'Choose a unique password that has not appeared in a data breach.'
+        ].filter(Boolean).join(' ');
+        return { error: 'The password did not meet the authentication security checks. ' + (guidance || 'Choose a stronger, unique password.') + ' Request a fresh security code before trying again.' };
+      }
       return { error: 'Password could not be changed. Choose a different strong password and request a new code. If your account uses additional verification, contact your administrator.' };
     }
     passwordChanged = true;

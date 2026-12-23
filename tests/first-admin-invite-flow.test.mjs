@@ -74,8 +74,13 @@ test('first admin invite email uses secure tenant invite link and account creati
   // rather than accepting an unrelated implementation in the admin module.
   assert.match(invitePage, /from '@\/features\/admin\/server\/invite-acceptance'/);
   assert.match(invitePage, /<form action=\{registerAndAcceptInvitation\}/);
-  assert.match(invitePage, /name="password" type="password"/);
-  assert.match(invitePage, /Create password and enter workspace/);
+  assert.match(invitePage, /<InvitationPasswordFields \/>/);
+  const passwordFields = readFileSync('src/components/ui/password-creation-fields.tsx', 'utf8');
+  const setupFields = readFileSync('src/app/invite/[token]/invitation-password-fields.tsx', 'utf8');
+  assert.match(passwordFields, /passwordName = 'password'/);
+  assert.match(passwordFields, /type=\{showPassword \? 'text' : 'password'\}/);
+  assert.match(passwordFields, /useState\(false\)/);
+  assert.match(setupFields, /Create password and enter workspace/);
   assert.match(acceptance, /createInvitedAccount\(admin\.auth\.admin,/);
   assert.match(acceptance, /app_finalize_invitation_acceptance_tx/);
 });
@@ -150,6 +155,7 @@ test('first-time and existing invitees reach the dashboard through their intende
     form.set('username', 'fixture_owner');
     form.set('full_name', 'Fixture Owner');
     form.set('password', 'Fictional-passphrase-only-1234');
+    form.set('confirm', 'Fictional-passphrase-only-1234');
     return form;
   }
   async function expectRedirect(pending, href) {
@@ -163,6 +169,13 @@ test('first-time and existing invitees reach the dashboard through their intende
     assert.ok(cookie?.httpOnly);
     assert.deepEqual(JSON.parse(decodeURIComponent(cookie.value)), { userId: account.id, organizationId: invitation.organization_id });
   }
+
+  const badInput = requestContext();
+  const invalidForm = setupForm();
+  invalidForm.set('confirm','wrong');
+  await expectRedirect(badInput.run(() => registerAndAcceptInvitation(invalidForm)), `/invite/${token}?notice=password-mismatch`);
+  assert.equal(profileChanges.length, 0);
+  assert.equal(payloads.length, 0);
 
   const firstTime = requestContext();
   await expectRedirect(firstTime.run(() => registerAndAcceptInvitation(setupForm())), '/dashboard?notice=invite-accepted');
