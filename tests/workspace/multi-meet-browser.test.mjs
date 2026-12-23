@@ -19,7 +19,7 @@ test('visible organizer and fresh guest browser: schedule, lobby, admit, transcr
   b.onResolve({filter:/external-guest-media$/},()=>({path:'media',namespace:'fixture'}));
   b.onResolve({filter:/multi-meet-capture-port$/},()=>({path:'capture',namespace:'fixture'}));
   b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({loader:'js',contents:path==='media'?`
-    export function externalGuestMedia({onParticipants}){return{subscribeAudioBlocked(){return()=>{}},async enableSound(){},async join(){onParticipants([{id:'local',name:'You',local:true,camera:false,speaking:false}]);return()=>onParticipants([])},async setSource(){return true}}}
+    export function externalGuestMedia({onParticipants,onActivity}){let a={raised:[],reactions:[],messages:[]};return{subscribeAudioBlocked(){return()=>{}},async enableSound(){},async join(){onParticipants([{id:'local',name:'You',local:true,camera:false,speaking:false}]);return()=>onParticipants([])},async setSource(){return true},async sendActivity(p){if(p.kind==='hand')a={...a,raised:p.raised?['local']:[]};if(p.kind==='chat')a={...a,messages:[{id:'1',name:'You',text:p.text,local:true}]};if(p.kind==='reaction')a={...a,reactions:[{id:'2',name:'You',reaction:p.reaction,until:Date.now()+2000}]};onActivity(a);return true}}}
   `:`export function multiMeetCapturePort(){return{microphone(){},async update(){},finish(){},stop(){}}}`}));
  }}]});
  const server=createServer(async(req,res)=>{
@@ -69,6 +69,14 @@ test('visible organizer and fresh guest browser: schedule, lobby, admit, transcr
   assert.equal(await gp.getByRole('button',{name:'Join meeting'}).count(),0);
   await hp.getByRole('button',{name:'Admit'}).click();
   await gp.getByRole('button',{name:'Join meeting'}).click();
+  await hp.getByRole('button',{name:'Raise hand'}).click();
+  await hp.getByRole('button',{name:'Lower hand'}).waitFor();
+  await hp.getByRole('button',{name:'React clap'}).click();
+  await hp.getByText('You 👏').waitFor();
+  await gp.getByRole('button',{name:'Chat',exact:true}).click();
+  await gp.getByLabel('Chat message').fill('Test from guest');
+  await gp.getByRole('button',{name:'Send',exact:true}).click();
+  await gp.getByText('Test from guest',{exact:true}).waitFor();
   await hp.getByRole('button',{name:'Start transcript'}).click();
   await gp.getByRole('heading',{name:'This meeting is being transcribed'}).waitFor();
   await gp.getByRole('button',{name:'OK, understood'}).click();

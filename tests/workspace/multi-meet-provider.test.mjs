@@ -48,7 +48,7 @@ test('actual gateway, PostgreSQL and LiveKit JWTs: two concurrent rooms of five,
   const verify=async token=>await new sdk.TokenVerifier(keys.LIVEKIT_API_KEY,keys.LIVEKIT_API_SECRET).verify(token);
   const jwt=await verify(hostGrant.token);
   assert.equal(jwt.sub,u);assert.equal(jwt.video.room,hostGrant.roomName);
-  assert.equal(jwt.video.roomRecord,false);assert.equal(jwt.video.roomAdmin,false);
+  assert.equal(jwt.video.canPublishData,true);assert.equal(jwt.video.roomRecord,false);assert.equal(jwt.video.roomAdmin,false);
   const people=[jwt.sub],sessions=[];
   for(let i=0;i<5;i++){
    const invite=await host(f,'invite',{attendeeId:attendees[i]});
@@ -60,7 +60,7 @@ test('actual gateway, PostgreSQL and LiveKit JWTs: two concurrent rooms of five,
    assert.equal((await host(f,'admit',{guestId})).status,200);
    const grant=await (await guest(e,redeemed.session,'join')).json();
    const payload=await verify(grant.token);
-   assert.equal(payload.video.room,hostGrant.roomName);assert.equal(payload.video.roomRecord,false);assert.equal(payload.video.roomAdmin,false);
+   assert.equal(payload.video.room,hostGrant.roomName);assert.equal(payload.video.canPublishData,true);assert.equal(payload.video.roomRecord,false);assert.equal(payload.video.roomAdmin,false);
    assert.equal(payload.sub,'guest-'+guestId);people.push(payload.sub);sessions.push({guestId,session:redeemed.session});
   }
   assert.equal(new Set(people).size,5);assert.equal(live.get(hostGrant.roomName).maxParticipants,5);

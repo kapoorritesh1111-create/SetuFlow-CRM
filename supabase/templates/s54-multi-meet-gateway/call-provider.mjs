@@ -30,7 +30,7 @@ export function multiMeetCallProvider({env,sdk,rooms,now=Date.now}){
   if(ttl<5||host&&participant!==s.ownerId||!host&&!/^guest-[0-9a-f-]{36}$/.test(participant))return null;
   const room=host?await ensure(s):await existing(s);if(!room)return null;
   const access=new sdk.AccessToken(key,secret,{identity:participant,name:display(name,host?'Organizer':'Guest'),ttl});
-  access.addGrant({room:room.name,roomJoin:true,canPublish:true,canSubscribe:true,canPublishData:false,
+  access.addGrant({room:room.name,roomJoin:true,canPublish:true,canSubscribe:true,canPublishData:true,
    roomAdmin:false,roomRecord:false,roomCreate:false,ingressAdmin:false,canUpdateOwnMetadata:false,
    canPublishSources:[sdk.TrackSource.MICROPHONE,sdk.TrackSource.CAMERA,sdk.TrackSource.SCREEN_SHARE]});
   return {providerOrigin:origin,roomName:room.name,roomSid:room.sid,token:await access.toJwt(),expiresAt:now()+ttl*1000};

@@ -2,13 +2,14 @@
 
 import type {Room} from 'livekit-client';
 import type {CallMicrophone} from './organizer-transcript-capture';
+import type {MeetActivity} from './room-activity';
 import type {CallSource} from './call-controls';
 import {createLiveKitTransport,parseLiveKitConnection,type JoinFailure,type MeetPerson} from './livekit-transport';
 
 // Shared by the organizer and the standalone accountless guest page. The
 // existing Workspace room transport owns media and browser audio state.
 export function externalGuestMedia({
-  providerOrigin,endsAt,mounts,roomForTest,onJoinFailure,onParticipants,onLocalMicrophone,
+  providerOrigin,endsAt,mounts,roomForTest,onJoinFailure,onParticipants,onLocalMicrophone,onActivity,
 }:{
   providerOrigin:string;endsAt:number;
   mounts:()=>{audioMount:HTMLElement;videoMount:HTMLElement;selfMount?:HTMLElement}|null;
@@ -16,6 +17,7 @@ export function externalGuestMedia({
   onJoinFailure?:(reason:JoinFailure)=>void;
   onLocalMicrophone?:(mic:CallMicrophone)=>void;
   onParticipants?:(people:MeetPerson[])=>void;
+  onActivity?:(activity:MeetActivity)=>void;
 }){
   let current:ReturnType<typeof createLiveKitTransport>|null=null;
   let blocked=false;
@@ -38,6 +40,9 @@ export function externalGuestMedia({
       // An explicit mic, camera or share action is the only way to publish.
       return current?.setSource(source,enabled)??Promise.resolve(false);
     },
+    sendActivity(payload:Parameters<ReturnType<typeof createLiveKitTransport>['sendActivity']>[0]){
+      return current?.sendActivity(payload)??Promise.resolve(false);
+    },
     async join(url:string,token:string){
       if(current||!Number.isSafeInteger(endsAt)||Date.now()>=endsAt||
         !parseLiveKitConnection({url,token},providerOrigin))throw Error('This meeting is unavailable');
@@ -45,7 +50,7 @@ export function externalGuestMedia({
       if(!elements)throw Error('Meeting media is not ready');
       let timer:ReturnType<typeof setTimeout>|undefined;
       const transport=createLiveKitTransport({...elements,trustedOrigin:providerOrigin,endsAt,
-        getConnection:async()=>({url,token}),onAudioBlocked:audio,onJoinFailure,onParticipants,onLocalMicrophone,
+        getConnection:async()=>({url,token}),onAudioBlocked:audio,onJoinFailure,onParticipants,onLocalMicrophone,onActivity,
         onPhase:phase=>{if(phase==='disconnected')audio(false);},
         ...(roomForTest?{room:roomForTest()}:{}),
       });

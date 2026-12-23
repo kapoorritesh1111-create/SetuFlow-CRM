@@ -128,7 +128,7 @@ class OpenAiProvider implements AiProvider {
       const response = await fetch('https://api.openai.com/v1/responses', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ model: process.env.OPENAI_MODEL || 'gpt-5-mini', store: false, instructions: ADVISORY_SYSTEM_PROMPT, input: taskPrompt(task, payload), max_output_tokens: task === AiTaskType.DraftGeneration ? 1400 : 1800 }),
+        body: JSON.stringify({ model: (task === AiTaskType.MeetingTranscriptDraft ? process.env.SETU_GURU_MODEL : undefined) || process.env.OPENAI_MODEL || 'gpt-5-mini', store: false, instructions: ADVISORY_SYSTEM_PROMPT, input: taskPrompt(task, payload), max_output_tokens: task === AiTaskType.DraftGeneration ? 1400 : 1800 }),
       });
       if (!response.ok) return { ok: false, error: `OpenAI API error ${response.status}: ${(await response.text().catch(() => response.statusText)).slice(0, 500)}` };
       const json = await response.json() as Record<string, unknown>;
@@ -141,6 +141,12 @@ class OpenAiProvider implements AiProvider {
 
 const providers: Record<string, AiProvider> = { noop: new NoopProvider(), none: new NoopProvider(), openai: new OpenAiProvider(), anthropic: new AnthropicProvider() };
 function providerOrder() { const requested = getAiProviderName().toLowerCase(); return Array.from(new Set([requested, 'anthropic', 'openai'])).map((name) => providers[name]).filter((provider): provider is AiProvider => Boolean(provider) && provider.configured()); }
+// Transcript privacy requires an explicitly approved provider and no fallback.
+export function getExplicitAiProvider(name: string | undefined): AiProvider {
+  if (!isAiEnabled() || !name || !['openai','anthropic'].includes(name)) return providers.noop;
+  const chosen = providers[name];
+  return chosen.configured() ? chosen : providers.noop;
+}
 export function getAiProvider(): AiProvider { if (!isAiEnabled()) return providers.noop; return providerOrder()[0] ?? providers.noop; }
 export function getAiOperationalState() {
   const enabled = isAiEnabled();
