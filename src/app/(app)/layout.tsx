@@ -6,6 +6,7 @@ import { canAccessStarkSetuChat, canUseStarkChatProductionPilot, isSetuChatCoreE
 import { AuthenticatedShellRouter } from '@/components/layout/authenticated-shell-router';
 import { LeadCoverageRecoveryBoundary } from '@/components/shell/LeadCoverageRecoveryBoundary';
 import { ModuleAccessGuard } from '@/components/shell/ModuleAccessGuard';
+import { requireOrganizationModule } from '@/lib/modules/require-organization-module';
 import { DocumentsUiPolish } from '@/components/shell/DocumentsUiPolish';
 import { S47FinalUiPolish } from '@/components/shell/s47-final-ui-polish';
 import { SupportModeBadge } from '@/components/shell/support-mode-badge';
@@ -91,6 +92,10 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
   }
 
   if (mailOnly) {
+    // The Mail-only host intentionally blocks the CRM module-grants API.
+    // Authorize the active tenant on the server instead of letting the client
+    // interpret that blocked API response as a missing subscription.
+    await requireOrganizationModule(workspace.organization.id, 'setu_mail');
     return (
       <AuthenticatedShellRouter mailOnly
         profile={workspace.profile} organization={workspace.organization}
@@ -98,7 +103,7 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
         cardSettings={EMPTY_CARD_SETTINGS} organizationId={workspace.organization.id}
         userId={workspace.user.id} packagingEnabled={false}
       >
-        <ModuleAccessGuard>{children}</ModuleAccessGuard>
+        {children}
       </AuthenticatedShellRouter>
     );
   }

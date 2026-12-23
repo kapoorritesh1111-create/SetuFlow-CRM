@@ -27,7 +27,7 @@ test('ordinary Mail, password sign-in, support organization selection and assets
 });
 
 test('CRM, product shell, administration and Drive are not available on Mail-only hosts', () => {
-  for (const path of ['/dashboard/analytics','/leads','/api/leads','/api/quotes/a/pdf','/admin/mail','/api/mail/admin','/api/mail/webhooks/resend','/api/mail/crm-links','/mail/crm-context/abc','/mail/workspace','/mail/workspace/drive','/api/workspace/drive','/calendar','/contacts','/profile','/manifest.json','/sw.js']) {
+  for (const path of ['/dashboard/analytics','/leads','/api/leads','/api/modules/grants','/api/quotes/a/pdf','/admin/mail','/api/mail/admin','/api/mail/webhooks/resend','/api/mail/crm-links','/mail/crm-context/abc','/mail/workspace','/mail/workspace/drive','/api/workspace/drive','/calendar','/contacts','/profile','/manifest.json','/sw.js']) {
     for (const method of ['GET', 'POST']) assert.equal(getMailOnlyRoute(path, method), 'not-found', path);
   }
 });
@@ -41,4 +41,14 @@ test('the Mail-only manifest has one Mail shortcut and reopens the inbox', () =>
   const manifest = JSON.parse(readFileSync(new URL('../../public/setu-mail-only-manifest.webmanifest', import.meta.url), 'utf8'));
   assert.equal(manifest.start_url, '/mail?app=setu-mail');
   assert.deepEqual(manifest.shortcuts.map(shortcut => shortcut.url), ['/mail?app=setu-mail']);
+});
+
+test('standalone Mail checks the active tenant on the server and never calls the blocked CRM grants endpoint', () => {
+  const layout = readFileSync(new URL('../../src/app/(app)/layout.tsx', import.meta.url), 'utf8');
+  const mailBranch = layout.slice(layout.indexOf('  if (mailOnly) {'), layout.indexOf('  const supabase = await createClient();'));
+  assert.match(mailBranch, /await requireOrganizationModule\(workspace\.organization\.id, 'setu_mail'\)/);
+  assert.match(mailBranch, /<AuthenticatedShellRouter mailOnly/);
+  assert.match(mailBranch, /\{children\}/);
+  assert.doesNotMatch(mailBranch, /ModuleAccessGuard/);
+  assert.match(layout.slice(layout.indexOf('  const supabase = await createClient();')), /<ModuleAccessGuard>\{children\}<\/ModuleAccessGuard>/);
 });
