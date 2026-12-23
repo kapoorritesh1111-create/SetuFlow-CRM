@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import type { User } from '@supabase/supabase-js';
-import { getMailOnlyHost, getMailOnlyRoute } from '@/lib/mail/mail-only-host';
+import { getMailOnlyHost, getMailOnlyRoute, isConfiguredPreviewMailAlias } from '@/lib/mail/mail-only-host';
 
 import {
   TRADE_SHOW_TRIAL_MODE,
@@ -73,6 +73,11 @@ function isRouterPrefetch(request: NextRequest) {
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const mailHost = getMailOnlyHost(request.headers.get('host'));
+  if (!mailHost && isConfiguredPreviewMailAlias(request.headers.get('host'))) {
+    return new NextResponse('SETU Mail Preview is not available.', {
+      status: 404, headers: { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' },
+    });
+  }
   if (mailHost) {
     const decision = getMailOnlyRoute(pathname, request.method);
     if (decision === 'not-found') {
@@ -157,6 +162,7 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     { source: '/:path*', has: [{ type: 'host', value: 'mail\\.(?:setuflowcrm|setugroups)\\.com' }] },
+    { source: '/:path*', has: [{ type: 'host', value: 'setu-flow(?:-crm)?-git-[a-z0-9-]+\\.vercel\\.app' }] },
     '/leads/inbound',
     '/api/quotes/:path*',
     '/api/orders/:path*',

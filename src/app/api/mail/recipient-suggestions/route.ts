@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentWorkspace } from '@/lib/workspace/auth';
 import { resolveUserMailbox } from '@/lib/mail/resolve-user-mailbox';
+import { isStandaloneCommunications,standaloneCommunicationsAccess,privateJson } from '@/lib/mail/standalone-communications';
 import { normalizeIdentityEmail } from '@/lib/contacts/identity';
 
 export const dynamic = 'force-dynamic';
@@ -51,7 +52,10 @@ export async function GET(request: Request) {
   const q = clean(new URL(request.url).searchParams.get('q'), 100).toLowerCase();
   if (!q) return NextResponse.json({ suggestions: [] }, { headers: { 'Cache-Control': 'private, no-store' } });
 
-  const mailbox = await resolveUserMailbox(db, organizationId, workspace.user.id, 'id,address,status').catch(() => null);
+  const standalone = isStandaloneCommunications(request) ? await standaloneCommunicationsAccess(request) : null;
+  if (standalone && 'error'in standalone) return standalone.error;
+  if (standalone && (standalone.access.organizationId !== organizationId || standalone.access.userId !== workspace.user.id)) return privateJson({error:'Workspace changed.'},403);
+  const mailbox = standalone?.access.mailbox ?? await resolveUserMailbox(db, organizationId, workspace.user.id, 'id,address,status').catch(() => null);
   const historyOutbound = mailbox
     ? db.from('mail_messages')
       .select('to_addresses,cc_addresses,bcc_addresses,sent_at,created_at')
@@ -71,13 +75,11 @@ export async function GET(request: Request) {
       .limit(150)
     : Promise.resolve({ data: [] });
 
+  let contactRows = (standalone?db.from('mail_personal_contacts'):db.from('contacts')).select('first_name,last_name,company,email,updated_at').eq('organization_id', organizationId).is('archived_at', null);
+  if (standalone) contactRows = contactRows.eq('created_by',workspace.user.id);
   const [{ data: contacts }, { data: leads }, { data: recentOutbound }, { data: recentInbound }] = await Promise.all([
-    db.from('contacts')
-      .select('first_name,last_name,company,email,updated_at')
-      .eq('organization_id', organizationId)
-      .is('archived_at', null)
-      .limit(300),
-    db.from('leads')
+    contactRows.limit(300),
+    standalone ? Promise.resolve({data:[]}) : db.from('leads')
       .select('contact_name,company_name,email,updated_at')
       .eq('organization_id', organizationId)
       .not('email', 'is', null)

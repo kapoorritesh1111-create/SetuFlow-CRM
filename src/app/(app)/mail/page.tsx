@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { headers } from 'next/headers';
+import { getDriveAccess } from '@/lib/workspace/drive/access.server';
 import { canShowOwnerMeetings } from '@/lib/workspace/transcript/owner-session';
 import { requireOrganizationModule } from '@/lib/modules/require-organization-module';
 import { WorkspaceState } from '@/components/ui/workspace-state';
@@ -30,16 +31,17 @@ export default async function MailPage() {
   const userEmail = workspace.profile?.email ?? workspace.user.email ?? '';
   const organizationName = workspace.organization.name ?? 'Setu Flow';
 
-  const showMeetings = await canShowOwnerMeetings(headers().get('host'), workspace);
+  const host = headers().get('host');
+  const [showMeetings, drive] = await Promise.all([canShowOwnerMeetings(host, workspace), getDriveAccess(host)]);
 
   return (
     <>
-      {showMeetings && <div className="border-b border-line px-4 py-2"><Link href="/mail/workspace/drive" className="text-sm font-medium text-brand-600">Drive · Meetings</Link></div>}
+      {(showMeetings || drive) && <div className="border-b border-line px-4 py-2"><Link href="/mail/workspace/drive" className="text-sm font-medium text-brand-600">{showMeetings ? "Drive · Meetings" : "Drive"}</Link></div>}
       <div className="md:hidden">
-        <MobileSetuMailWorkspace userName={userName} userEmail={userEmail} organizationName={organizationName} />
+        <MobileSetuMailWorkspace userName={userName} userEmail={userEmail} organizationName={organizationName} driveCanSaveAttachment={drive?.canOwn === true} />
       </div>
       <div className={`hidden md:block ${styles.setuMailPremium}`}>
-        <SetuMailWorkspace userName={userName} userEmail={userEmail} organizationName={organizationName} />
+        <SetuMailWorkspace userName={userName} userEmail={userEmail} organizationName={organizationName} driveCanSaveAttachment={drive?.canOwn === true} />
       </div>
     </>
   );

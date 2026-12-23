@@ -26,9 +26,11 @@ import { MailProductShell } from './src/components/layout/mail-product-shell';
 import { setThemePreference } from './src/lib/theme';
 window.setFixtureTheme = setThemePreference;
 const view = new URLSearchParams(location.search).get('view');
+const mailOnly=new URLSearchParams(location.search).get('mailonly')==='1';
+const driveEnabled=new URLSearchParams(location.search).get('drive')==='1';
 const props = { userName:'Fixture User', userEmail:'sales@example.test', organizationName:'Fixture' };
-const content = view==='settings' ? <CalendarSettingsWorkspace/> : view==='calendar' ? <MobileCalendarWorkspace/> : view==='people' ? <MobilePeopleWorkspace/> : view==='contacts-desktop' ? <ContactsWorkspace/> : <MobileSetuMailWorkspace {...props}/>;
-createRoot(document.getElementById('root')).render(<MailProductShell profileName="Fixture User" profileEmail="sales@example.test" organizationName="Fixture" organizationId="org-test" userId="user-test">{content}</MailProductShell>);
+const content = view==='settings' ? <CalendarSettingsWorkspace mailOnly={mailOnly}/> : view==='calendar' ? <MobileCalendarWorkspace mailOnly={mailOnly}/> : view==='people' ? <MobilePeopleWorkspace mailOnly={mailOnly}/> : view==='contacts-desktop' ? <ContactsWorkspace mailOnly={mailOnly}/> : <MobileSetuMailWorkspace {...props}/>;
+createRoot(document.getElementById('root')).render(<MailProductShell mailOnly={mailOnly} driveEnabled={driveEnabled} profileName="Fixture User" profileEmail="sales@example.test" organizationName="Fixture" organizationId="org-test" userId="user-test">{content}</MailProductShell>);
 `;
 function fixtureApi() {
   const BOX='22222222-2222-4222-8222-222222222222';
@@ -126,6 +128,43 @@ test('mobile theme renders real communications components with readable light/da
       for(const [route,view,selector]of [['/calendar','calendar','[aria-label="Search calendar"]'],['/contacts','people','[aria-label="Search people"]']]){
         const page=await pageFor(route,view);try{await page.waitForSelector(selector);await contrast(page,selector);await page.screenshot({path:path.join(evidence,`${view}-dark.png`)});}finally{await page.close();}
       }
+    });
+    await t.test('standalone Mail shows Calendar and People on phone and desktop, never CRM',async()=>{
+      const mobile=await pageFor('/calendar','calendar&mailonly=1');
+      try {
+        const nav='nav[aria-label="SETU Mail mobile navigation"]';
+        await mobile.waitForSelector(nav+' a[href^="/calendar"]',{visible:true});
+        assert.ok(await mobile.$(nav+' a[href^="/contacts"]'));
+        assert.equal(await mobile.$(nav+' a[href^="/dashboard"]'),null);
+        assert.equal(await mobile.$(nav+' a[href^="/mail/workspace/drive"]'),null);
+        await mobile.screenshot({path:path.join(evidence,'standalone-calendar-mobile.png')});
+      }finally{await mobile.close();}
+      const desktop=await pageFor('/contacts','contacts-desktop&mailonly=1',{width:1440,height:900,isMobile:false,hasTouch:false,deviceScaleFactor:1});
+      try {
+        await desktop.waitForSelector('a[aria-label="Calendar"]',{visible:true});
+        await desktop.waitForSelector('a[aria-label="People"]',{visible:true});
+        assert.equal(await desktop.$('a[aria-label="Setu Flow CRM"]'),null);
+        await desktop.waitForSelector('main a[href="/mail?compose=1&to=alex%40example.test"]');
+        assert.ok(await desktop.$('main a[href="/calendar?compose=1&guest=alex%40example.test"]'));
+        assert.equal(await desktop.evaluate(()=>Array.from(document.querySelectorAll('h2')).some(el=>el.textContent.includes('CRM relationships'))),false);
+        await desktop.screenshot({path:path.join(evidence,'standalone-people-desktop.png')});
+      }finally{await desktop.close();}
+    });
+    await t.test('approved Drive navigation is visible and only Drive is selected on its route',async()=>{
+      const mobile=await pageFor('/mail/workspace/drive','mail&mailonly=1&drive=1');
+      try{
+        const nav='nav[aria-label="SETU Mail mobile navigation"]';
+        await mobile.waitForSelector(nav+' a[href^="/mail/workspace/drive"]',{visible:true});
+        assert.equal(await mobile.$$eval(nav+' a[aria-current="page"]', links=>links.length),1);
+        assert.match(await mobile.$eval(nav+' a[aria-current="page"]', a=>a.getAttribute('href')),/^\/mail\/workspace\/drive/);
+        assert.equal(await mobile.$(nav+' a[href^="/dashboard"]'),null);
+      }finally{await mobile.close();}
+      const desktop=await pageFor('/mail/workspace/drive','mail&mailonly=1&drive=1',{width:1440,height:900,isMobile:false,hasTouch:false,deviceScaleFactor:1});
+      try{
+        await desktop.waitForSelector('a[aria-label="Drive"]',{visible:true});
+        assert.equal(await desktop.$eval('a[aria-label="Drive"]', a=>a.getAttribute('aria-current')),'page');
+        assert.notEqual(await desktop.$eval('a[aria-label="Mail"]', a=>a.getAttribute('aria-current')),'page');
+      }finally{await desktop.close();}
     });
     await t.test('desktop Contacts search updates the selected person and keeps both compose links',async()=>{
       const page=await pageFor('/contacts','contacts-desktop',{width:1440,height:900,isMobile:false,hasTouch:false,deviceScaleFactor:1});

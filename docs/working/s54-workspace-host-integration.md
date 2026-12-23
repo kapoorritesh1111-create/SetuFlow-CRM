@@ -1,0 +1,10 @@
+# Sprint 54 protected Workspace entry points
+The existing production Mail host is unchanged until the reviewed candidate is promoted. A protected S54 Vercel deployment may expose the actual standalone Mail/Calendar/People/Drive policy on its distinct Git branch alias, while the immutable deployment URL remains the ordinary CRM and protected Meet origin.
+
+The branch alias requires the exact configured SETU_WORKSPACE_PREVIEW_MAIL_HOST, matching the SETU Flow Vercel project, feature/s54-workspace-integration, reviewed commit, preview environment, deployment ID, and bounded existing rehearsal window. The configured alias fails closed outside that window; it is not inferred from query parameters, cookies, or arbitrary client headers. Independently verify Vercel Authentication protection on both aliases before testing. The immutable VERCEL_URL must not be used as the Mail alias because Meet and transcript owner routes are bound to that exact origin. A new DNS domain or secret is not required.
+
+The Drive navigation derives from the same server-side access policy as the library and private Meetings access. Exact Drive page and library POST are allowed only when the Drive flag is enabled; all CRM and transcript/Meet APIs remain blocked on the standalone Mail host. Mail does not lose access when Drive is off or the user lacks storage quota. Existing Drive data remains in Supabase. Share flag and SQL template are separate.
+
+Personal People and private Calendar migration must be reviewed and applied before a hosted acceptance. Existing contacts remain shared CRM records; no backfill or automatic import. The Calendar ownership marker must stay private and immutable. Existing owner calendar events may be viewed but not edited via standalone until their private origin is proven. The screenshot and browser fixtures validate navigation with synthetic users, not a real hosted session.
+
+No production or preview deployment, schema change, provider call, or invitation was performed by this integration commit.

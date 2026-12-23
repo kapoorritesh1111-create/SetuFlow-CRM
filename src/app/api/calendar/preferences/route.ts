@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isStandaloneCommunications, standaloneCommunicationsAccess, privateJson } from '@/lib/mail/standalone-communications';
 import { createClient } from '@/lib/supabase/server';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
 import { isValidTimeZone } from '@/lib/calendar/recurrence';
@@ -6,17 +7,23 @@ import { isValidTimeZone } from '@/lib/calendar/recurrence';
 export const dynamic = 'force-dynamic';
 const CHANNELS = new Set(['in_app', 'email']);
 
-async function context() {
+async function context(req: NextRequest) {
   const workspace = await getWorkspaceAccess();
   if (!workspace.user) return { error: NextResponse.json({ error: 'Authentication required.' }, { status: 401 }) };
   if (!workspace.organization || !workspace.membership) return { error: NextResponse.json({ error: 'Active workspace required.' }, { status: 403 }) };
+  if (isStandaloneCommunications(req)) {
+    const result=await standaloneCommunicationsAccess(req);
+    if ('error'in result) return {error:result.error};
+    if (result.access.organizationId !== workspace.organization.id || result.access.userId !== workspace.user.id) return {error:privateJson({error:'Workspace changed.'},403)};
+    return {workspace, db:result.access.db, communicationsEnabled:true, standalone:true};
+  }
   const db = (await createClient()) as any;
   const { data: grant } = await db.from('org_module_grants').select('enabled').eq('organization_id', workspace.organization.id).eq('module_key', 'setu_mail').maybeSingle();
-  return { workspace, db, communicationsEnabled: Boolean(grant?.enabled) };
+  return { workspace, db, communicationsEnabled: Boolean(grant?.enabled), standalone:false };
 }
 
-export async function GET() {
-  const ctx = await context();
+export async function GET(req: NextRequest) {
+  const ctx = await context(req);
   if ('error' in ctx) return ctx.error;
   const organizationId = ctx.workspace.organization!.id;
   const userId = ctx.workspace.user!.id;
@@ -33,14 +40,14 @@ export async function GET() {
     },
     communications: {
       enabled: ctx.communicationsEnabled,
-      canManage: Boolean(ctx.workspace.canAccessAdmin),
-      adminUrl: '/admin/mail',
+      canManage: !ctx.standalone && Boolean(ctx.workspace.canAccessAdmin),
+      ...(ctx.standalone ? {} : {adminUrl:'/admin/mail'}),
     },
   });
 }
 
 export async function PUT(req: NextRequest) {
-  const ctx = await context();
+  const ctx = await context(req);
   if ('error' in ctx) return ctx.error;
   if (!ctx.communicationsEnabled) return NextResponse.json({ error: 'Setu Communications is not enabled for this organization.' }, { status: 403 });
   const body = await req.json().catch(() => ({}));

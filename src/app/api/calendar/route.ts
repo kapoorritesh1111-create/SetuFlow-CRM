@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentWorkspace } from '@/lib/workspace/auth';
+import { isStandaloneCommunications, standaloneCommunicationsAccess, privateJson } from '@/lib/mail/standalone-communications';
+import { standaloneCalendarBody, standaloneCalendarEvent, standaloneCalendarOwner, standaloneCalendarTargetEditable } from '@/lib/mail/standalone-calendar';
 import { deliverCalendarInvitations } from '@/lib/calendar/invite-delivery';
 import {
   expandRecurringEvent,
@@ -31,14 +33,20 @@ type LifecycleWarning = { area: 'zoom' | 'invitation'; message: string };
 type CalendarPreference = { timezone: string; defaultReminderMinutes: number; defaultReminderChannels: string[] };
 type ConflictExclusion = { eventId?: string; seriesId?: string; occurrenceKey?: string };
 
-async function context() {
+async function context(req: NextRequest, mutation = false) {
   const workspace = await getCurrentWorkspace();
   if (!workspace.user) return { error: NextResponse.json({ error: 'Authentication required.' }, { status: 401 }) };
   if (!workspace.organization || !workspace.membership) return { error: NextResponse.json({ error: 'Active workspace required.' }, { status: 403 }) };
+  if (isStandaloneCommunications(req)) {
+    const scope = await standaloneCommunicationsAccess(req, mutation);
+    if ('error' in scope) return { error: scope.error };
+    if (scope.access.organizationId !== workspace.organization.id || scope.access.userId !== workspace.user.id) return { error: privateJson({error:'Workspace changed.'},403) };
+    return {workspace,supabase:scope.access.db,standalone:scope.access};
+  }
   const supabase = (await createClient()) as any;
   const { data: grant } = await supabase.from('org_module_grants').select('enabled').eq('organization_id', workspace.organization.id).eq('module_key', 'setu_mail').maybeSingle();
   if (!grant?.enabled) return { error: NextResponse.json({ error: 'Setu Communications is not enabled for this organization.' }, { status: 403 }) };
-  return { workspace, supabase };
+  return { workspace, supabase, standalone: null };
 }
 
 async function preferences(db: any, organizationId: string, userId: string): Promise<CalendarPreference> {
@@ -250,15 +258,15 @@ async function cloneChildren(db: any, organizationId: string, source: any, targe
   }
 }
 
-async function sendInvites(db: any, workspace: any, event: any, origin: string, action: 'request' | 'update' | 'cancel', warnings: LifecycleWarning[]) {
+async function sendInvites(db: any, workspace: any, event: any, origin: string, action: 'request' | 'update' | 'cancel', warnings: LifecycleWarning[], standalone?: {mailbox:{id:string;address:string}} | null) {
   if (!event?.calendar_attendees?.length) return;
   const identity = organizer(workspace);
-  if (!identity.email) {
+  if (!identity.email && !standalone?.mailbox.address) {
     warnings.push({ area: 'invitation', message: 'Organizer email is unavailable, so invitations were not sent.' });
     return;
   }
   try {
-    const result = await deliverCalendarInvitations({ db, event, organizerEmail: identity.email, organizerName: identity.name, origin, action });
+    const result = await deliverCalendarInvitations({ db, event, organizerEmail: standalone ? standalone.mailbox.address : identity.email, organizerName: identity.name, origin: standalone ? 'https://www.setuflowcrm.com' : origin, action, ...(standalone?{standaloneSender:{mailboxId:standalone.mailbox.id,address:standalone.mailbox.address}}:{}) });
     if (!result.ok) {
       const message = result.error || (result.partial ? `${result.failed} invitation(s) could not be delivered; ${result.sent} were sent successfully.` : `${result.failed} invitation(s) could not be delivered.`);
       warnings.push({ area: 'invitation', message });
@@ -268,11 +276,11 @@ async function sendInvites(db: any, workspace: any, event: any, origin: string, 
   }
 }
 
-async function cancelRemovedAttendees(db: any, workspace: any, existing: any, incoming: ReturnType<typeof normalizeAttendees>, sequence: number, origin: string, warnings: LifecycleWarning[]) {
+async function cancelRemovedAttendees(db: any, workspace: any, existing: any, incoming: ReturnType<typeof normalizeAttendees>, sequence: number, origin: string, warnings: LifecycleWarning[], standalone?: {mailbox:{id:string;address:string}} | null) {
   if (!incoming) return;
   const incomingEmails = new Set(incoming.map(row => row.email));
   const removed = (existing.calendar_attendees ?? []).filter((row: any) => !incomingEmails.has(String(row.email).toLowerCase()));
-  if (removed.length) await sendInvites(db, workspace, { ...existing, calendar_attendees: removed, ics_sequence: sequence }, origin, 'cancel', warnings);
+  if (removed.length) await sendInvites(db, workspace, { ...existing, calendar_attendees: removed, ics_sequence: sequence }, origin, 'cancel', warnings, standalone);
 }
 
 function windowBounds(req: NextRequest) {
@@ -285,17 +293,22 @@ function windowBounds(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  const ctx = await context();
+  const ctx = await context(req);
   if ('error' in ctx) return ctx.error;
   const organizationId = ctx.workspace.organization!.id;
   const userId = ctx.workspace.user!.id;
   const includeCancelled = req.nextUrl.searchParams.get('includeCancelled') === '1';
   const { from, to } = windowBounds(req);
   const select = '*,calendar_attendees(*),calendar_reminders(*),calendar_event_links(*)';
+  const eventRows = () => {
+    let query = ctx.supabase.from('calendar_events').select(select).eq('organization_id', organizationId);
+    if (ctx.standalone) query = query.eq('owner_user_id', userId);
+    return query;
+  };
   const [ordinaryResult, rootResult, overrideResult, preference] = await Promise.all([
-    ctx.supabase.from('calendar_events').select(select).eq('organization_id', organizationId).is('recurrence_rule', null).is('recurrence_series_id', null).lt('starts_at', to.toISOString()).gt('ends_at', from.toISOString()).limit(1000),
-    ctx.supabase.from('calendar_events').select(select).eq('organization_id', organizationId).not('recurrence_rule', 'is', null).is('recurrence_series_id', null).limit(250),
-    ctx.supabase.from('calendar_events').select(select).eq('organization_id', organizationId).not('recurrence_series_id', 'is', null).limit(1000),
+    eventRows().is('recurrence_rule', null).is('recurrence_series_id', null).lt('starts_at', to.toISOString()).gt('ends_at', from.toISOString()).limit(1000),
+    eventRows().not('recurrence_rule', 'is', null).is('recurrence_series_id', null).limit(250),
+    eventRows().not('recurrence_series_id', 'is', null).limit(1000),
     preferences(ctx.supabase, organizationId, userId),
   ]);
   if (ordinaryResult.error || rootResult.error || overrideResult.error) return NextResponse.json({ error: 'Unable to load calendar.' }, { status: 500 });
@@ -340,13 +353,15 @@ export async function GET(req: NextRequest) {
   }
 
   const events = [...ordinary, ...recurring].sort((a, b) => +new Date(a.starts_at) - +new Date(b.starts_at)).slice(0, 1500);
-  return NextResponse.json({ events, preferences: preference });
+  return ctx.standalone ? privateJson({ events: events.map(standaloneCalendarEvent), preferences: preference }) : NextResponse.json({ events, preferences: preference });
 }
 
 export async function POST(req: NextRequest) {
-  const ctx = await context();
+  const ctx = await context(req, true);
   if ('error' in ctx) return ctx.error;
-  const body = await req.json().catch(() => ({}));
+  const input = await req.json().catch(() => ({}));
+  const body = ctx.standalone ? standaloneCalendarBody(input) : input;
+  if (!body) return privateJson({error:'CRM links, Zoom setup, or invalid meeting URLs are not available in standalone Calendar.'},400);
   const title = String(body.title ?? '').trim();
   const organizationId = ctx.workspace.organization!.id;
   const userId = ctx.workspace.user!.id;
@@ -360,6 +375,7 @@ export async function POST(req: NextRequest) {
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Choose a supported recurrence pattern.' }, { status: 400 }); }
 
   const provider = PROVIDERS.has(body.meetingProvider) ? body.meetingProvider : 'none';
+  if (ctx.standalone && provider==='zoom') return privateJson({error:'New Zoom meetings are not available in standalone Calendar.'},400);
   const showAs = SHOW_AS.has(body.showAs) ? body.showAs : 'busy';
   const visibility = VISIBILITY.has(body.visibility) ? body.visibility : 'organization';
   const hit = await conflict(ctx.supabase, organizationId, userId, validDates.startsAt, validDates.endsAt, timezone, recurrenceRule, {}, showAs);
@@ -381,6 +397,7 @@ export async function POST(req: NextRequest) {
     timezone,
     is_all_day: Boolean(body.isAllDay),
     visibility,
+    ...(ctx.standalone?{mail_private:true}:{}),
     show_as: showAs,
     recurrence_rule: recurrenceRule,
     meeting_provider: provider,
@@ -405,8 +422,8 @@ export async function POST(req: NextRequest) {
     if (!zoom.ok) warnings.push({ area: 'zoom', message: zoom.error || 'Zoom meeting could not be created.' });
     hydrated = await hydrateEvent(ctx.supabase, organizationId, event.id);
   }
-  if (hydrated && !(provider === 'zoom' && !hydrated.meeting_url)) await sendInvites(ctx.supabase, ctx.workspace, hydrated, req.nextUrl.origin, 'request', warnings);
-  return NextResponse.json({ event: hydrated ?? event, warnings }, { status: 201 });
+  if (hydrated && !(provider === 'zoom' && !hydrated.meeting_url)) await sendInvites(ctx.supabase, ctx.workspace, hydrated, req.nextUrl.origin, 'request', warnings, ctx.standalone);
+  return ctx.standalone ? privateJson({ event: standaloneCalendarEvent(hydrated ?? event), warnings }, 201) : NextResponse.json({ event: hydrated ?? event, warnings }, { status: 201 });
 }
 
 async function resolveMutationTarget(db: any, organizationId: string, id: string, requestedScope?: string | null) {
@@ -453,6 +470,7 @@ async function ensureOccurrenceOverride(db: any, organizationId: string, userId:
     is_all_day: root.is_all_day,
     status: 'confirmed',
     visibility: root.visibility,
+    ...(root.mail_private?{mail_private:true}:{}),
     show_as: root.show_as,
     meeting_provider: root.meeting_provider,
     meeting_url: root.meeting_url,
@@ -471,15 +489,21 @@ async function ensureOccurrenceOverride(db: any, organizationId: string, userId:
 }
 
 export async function PATCH(req: NextRequest) {
-  const ctx = await context();
+  const ctx = await context(req, true);
   if ('error' in ctx) return ctx.error;
-  const body = await req.json().catch(() => ({}));
+  const input = await req.json().catch(() => ({}));
+  const body = ctx.standalone ? standaloneCalendarBody(input) : input;
+  if (!body) return privateJson({error:'CRM links, Zoom setup, or invalid meeting URLs are not available in standalone Calendar.'},400);
   const id = String(body.id || '').trim();
   if (!id) return NextResponse.json({ error: 'Event id required.' }, { status: 400 });
   const organizationId = ctx.workspace.organization!.id;
   const userId = ctx.workspace.user!.id;
   const target = await resolveMutationTarget(ctx.supabase, organizationId, id, body.scope);
-  if (!target) return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
+  if (!target || (ctx.standalone && !standaloneCalendarOwner(target, userId))) return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
+
+  if (ctx.standalone && !standaloneCalendarTargetEditable(target)) return privateJson({error:'This event is read-only in SETU Mail. Manage it from its original invitation or CRM.'},403);
+
+  if (ctx.standalone && body.meetingProvider==='zoom' && target.root.meeting_provider!=='zoom') return privateJson({error:'New Zoom meetings are not available in standalone Calendar.'},400);
 
   // Only the meeting service may change an event coupled to a guest room.
   // Editing ordinary Calendar metadata would leave the invite/room out of sync.
@@ -508,7 +532,7 @@ export async function PATCH(req: NextRequest) {
     const nextSequence = Number(target.root.ics_sequence ?? 0) + 1;
     let occurrence = target.existing || await ensureOccurrenceOverride(ctx.supabase, organizationId, userId, target.root, target.originalStart, nextSequence);
     const warnings: LifecycleWarning[] = [];
-    await cancelRemovedAttendees(ctx.supabase, ctx.workspace, occurrence, normalizeAttendees(body), nextSequence, req.nextUrl.origin, warnings);
+    const beforeUpdate = occurrence;
     const patch: any = {
       updated_at: new Date().toISOString(),
       starts_at: validDates.startsAt.toISOString(),
@@ -534,9 +558,10 @@ export async function PATCH(req: NextRequest) {
     if (sequenceError) warnings.push({ area: 'invitation', message: 'The occurrence was updated, but the series invitation sequence could not be synchronized.' });
     try { await syncChildren(ctx.supabase, organizationId, occurrence.id, body); }
     catch { return NextResponse.json({ error: 'Occurrence was updated, but attendees or reminders could not be synchronized.' }, { status: 500 }); }
+    await cancelRemovedAttendees(ctx.supabase, ctx.workspace, beforeUpdate, normalizeAttendees(body), nextSequence, req.nextUrl.origin, warnings, ctx.standalone);
     occurrence = await hydrateEvent(ctx.supabase, organizationId, occurrence.id);
-    if (occurrence) await sendInvites(ctx.supabase, ctx.workspace, occurrence, req.nextUrl.origin, 'update', warnings);
-    return NextResponse.json({ event: occurrence ?? updated, warnings, scope: 'occurrence' });
+    if (occurrence) await sendInvites(ctx.supabase, ctx.workspace, occurrence, req.nextUrl.origin, 'update', warnings, ctx.standalone);
+    return ctx.standalone ? privateJson({ event: standaloneCalendarEvent(occurrence ?? updated), warnings, scope:'occurrence' }) : NextResponse.json({ event: occurrence ?? updated, warnings, scope: 'occurrence' });
   }
 
   const existing = target.existing;
@@ -563,7 +588,7 @@ export async function PATCH(req: NextRequest) {
 
   const warnings: LifecycleWarning[] = [];
   const nextSequence = Number(existing.ics_sequence ?? 0) + 1;
-  await cancelRemovedAttendees(ctx.supabase, ctx.workspace, existing, normalizeAttendees(body), nextSequence, req.nextUrl.origin, warnings);
+
   if (existing.meeting_provider === 'zoom' && targetProvider !== 'zoom' && existing.meeting_external_id) {
     const zoomCancel = await cancelZoomMeetingForEvent(ctx.supabase, organizationId, existing.owner_user_id, existing);
     if (!zoomCancel.ok) return NextResponse.json({ error: zoomCancel.error || 'Unable to remove the existing Zoom meeting.' }, { status: 502 });
@@ -605,6 +630,7 @@ export async function PATCH(req: NextRequest) {
   try { await syncChildren(ctx.supabase, organizationId, existing.id, body); }
   catch { return NextResponse.json({ error: 'Event was updated, but attendees or reminders could not be synchronized.' }, { status: 500 }); }
 
+  await cancelRemovedAttendees(ctx.supabase, ctx.workspace, existing, normalizeAttendees(body), nextSequence, req.nextUrl.origin, warnings, ctx.standalone);
   let hydrated = await hydrateEvent(ctx.supabase, organizationId, existing.id);
   if (targetProvider === 'zoom' && hydrated) {
     const zoom = existing.meeting_provider === 'zoom' && existing.meeting_external_id
@@ -613,12 +639,12 @@ export async function PATCH(req: NextRequest) {
     if (!zoom.ok) warnings.push({ area: 'zoom', message: zoom.error || 'Zoom meeting could not be synchronized.' });
     hydrated = await hydrateEvent(ctx.supabase, organizationId, existing.id);
   }
-  if (hydrated && !(targetProvider === 'zoom' && !hydrated.meeting_url)) await sendInvites(ctx.supabase, ctx.workspace, hydrated, req.nextUrl.origin, 'update', warnings);
-  return NextResponse.json({ event: hydrated ?? updated, warnings, scope: 'series' });
+  if (hydrated && !(targetProvider === 'zoom' && !hydrated.meeting_url)) await sendInvites(ctx.supabase, ctx.workspace, hydrated, req.nextUrl.origin, 'update', warnings, ctx.standalone);
+  return ctx.standalone ? privateJson({ event: standaloneCalendarEvent(hydrated ?? updated), warnings, scope:'series' }) : NextResponse.json({ event: hydrated ?? updated, warnings, scope: 'series' });
 }
 
 export async function DELETE(req: NextRequest) {
-  const ctx = await context();
+  const ctx = await context(req, true);
   if ('error' in ctx) return ctx.error;
   const id = String(req.nextUrl.searchParams.get('id') || '').trim();
   if (!id) return NextResponse.json({ error: 'Event id required.' }, { status: 400 });
@@ -626,7 +652,9 @@ export async function DELETE(req: NextRequest) {
   const organizationId = ctx.workspace.organization!.id;
   const userId = ctx.workspace.user!.id;
   const target = await resolveMutationTarget(ctx.supabase, organizationId, id, requestedScope);
-  if (!target) return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
+  if (!target || (ctx.standalone && !standaloneCalendarOwner(target, userId))) return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
+
+  if (ctx.standalone && !standaloneCalendarTargetEditable(target)) return privateJson({error:'This event is read-only in SETU Mail. Manage it from its original invitation or CRM.'},403);
 
   // Only the meeting service may change an event coupled to a guest room.
   // Editing ordinary Calendar metadata would leave the invite/room out of sync.
@@ -644,7 +672,7 @@ export async function DELETE(req: NextRequest) {
     await ctx.supabase.from('calendar_events').update({ ics_sequence: nextSequence, updated_at: now }).eq('id', target.root.id).eq('organization_id', organizationId);
     occurrence = await hydrateEvent(ctx.supabase, organizationId, occurrence.id);
     const warnings: LifecycleWarning[] = [];
-    if (occurrence) await sendInvites(ctx.supabase, ctx.workspace, occurrence, req.nextUrl.origin, 'cancel', warnings);
+    if (occurrence) await sendInvites(ctx.supabase, ctx.workspace, occurrence, req.nextUrl.origin, 'cancel', warnings, ctx.standalone);
     return NextResponse.json({ ok: true, cancelled: true, scope: 'occurrence', warnings });
   }
 
@@ -662,7 +690,7 @@ export async function DELETE(req: NextRequest) {
 
   const warnings: LifecycleWarning[] = [];
   const hydrated = await hydrateEvent(ctx.supabase, organizationId, existing.id);
-  if (hydrated) await sendInvites(ctx.supabase, ctx.workspace, hydrated, req.nextUrl.origin, 'cancel', warnings);
+  if (hydrated) await sendInvites(ctx.supabase, ctx.workspace, hydrated, req.nextUrl.origin, 'cancel', warnings, ctx.standalone);
   if (existing.meeting_external_id) {
     const zoom = await cancelZoomMeetingForEvent(ctx.supabase, organizationId, existing.owner_user_id, existing);
     if (!zoom.ok) warnings.push({ area: 'zoom', message: zoom.error || 'Setu cancelled the event, but the remote Zoom meeting still needs attention.' });

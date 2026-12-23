@@ -10,10 +10,12 @@ const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4})
 export function verifyPreview(env, url, now) {
   const start = Date.parse(env.SETU_WORKSPACE_PREVIEW_START ?? '');
   const end = Date.parse(env.SETU_WORKSPACE_PREVIEW_END ?? '');
+  const branch = env.SETU_WORKSPACE_PREVIEW_BRANCH || 'feature/s52-packaging-business-intelligence';
+  const allowedBranch = branch === 'feature/s52-packaging-business-intelligence' || branch === 'feature/s54-workspace-integration';
   return env.SETU_WORKSPACE_PREVIEW_ENABLED === 'true' && env.VERCEL === '1' &&
     env.VERCEL_ENV === 'preview' && (!env.VERCEL_TARGET_ENV || env.VERCEL_TARGET_ENV === 'preview') &&
     env.VERCEL_PROJECT_ID === 'prj_j3kkTnBcjXKyLLEw9IEMXBfVzfFG' &&
-    env.VERCEL_GIT_COMMIT_REF === 'feature/s52-packaging-business-intelligence' &&
+    allowedBranch && env.VERCEL_GIT_COMMIT_REF === branch &&
     /^[a-f0-9]{40}$/.test(env.VERCEL_GIT_COMMIT_SHA ?? '') &&
     env.VERCEL_GIT_COMMIT_SHA === env.SETU_WORKSPACE_PREVIEW_COMMIT &&
     /^dpl_[A-Za-z0-9]{15,40}$/.test(env.VERCEL_DEPLOYMENT_ID ?? '') &&

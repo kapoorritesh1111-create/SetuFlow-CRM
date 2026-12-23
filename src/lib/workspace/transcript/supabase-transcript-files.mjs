@@ -1,3 +1,4 @@
+import {Buffer} from 'node:buffer';
 // drive-guru/supabase-transcript-files.mjs
 import { createHash as createHash3 } from "node:crypto";
 

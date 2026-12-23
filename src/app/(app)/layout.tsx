@@ -1,3 +1,5 @@
+import { getDriveAccess } from '@/lib/workspace/drive/access.server';
+import { canShowOwnerMeetings } from '@/lib/workspace/transcript/owner-session';
 import { getMailOnlyHost, mailOnlyReturnTo } from '@/lib/mail/mail-only-host';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
@@ -91,13 +93,17 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
     );
   }
 
+  // Both helpers fail closed before reading storage unless an exact host is enabled.
+  const authority = requestHeaders.get('host');
+  const driveEnabled = Boolean(await getDriveAccess(authority)) || await canShowOwnerMeetings(authority, workspace);
+
   if (mailOnly) {
     // The Mail-only host intentionally blocks the CRM module-grants API.
     // Authorize the active tenant on the server instead of letting the client
     // interpret that blocked API response as a missing subscription.
     await requireOrganizationModule(workspace.organization.id, 'setu_mail');
     return (
-      <AuthenticatedShellRouter mailOnly
+      <AuthenticatedShellRouter mailOnly driveEnabled={driveEnabled}
         profile={workspace.profile} organization={workspace.organization}
         membership={workspace.membership} currentRoles={workspace.currentRoles}
         cardSettings={EMPTY_CARD_SETTINGS} organizationId={workspace.organization.id}
@@ -176,6 +182,7 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
       userId={workspace.user.id}
       packagingEnabled={verticals.packagingEnabled}
       chatPilot={chatPilot}
+      driveEnabled={driveEnabled}
       chatApprovalPilot={chatApprovalPilot}
     >
       {inner}

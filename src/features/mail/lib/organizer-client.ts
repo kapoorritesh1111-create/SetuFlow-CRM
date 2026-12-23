@@ -2,7 +2,7 @@ import type { MailMessage } from './compose-state';
 import type { FolderSummary, RuleInput } from '@/lib/mail/organization';
 
 export type OrganizedMessage = MailMessage & { custom_folder_id?: string | null };
-export type MailAttachment = { id: string; message_id: string | null; filename: string; content_type: string | null; size_bytes: number | null; created_at: string };
+export type MailAttachment = { id: string; message_id: string | null; filename: string; content_type: string | null; size_bytes: number | null; created_at: string; security_status?: string | null; scan_provider?: string | null };
 export type MailRule = RuleInput & { id: string; created_at: string };
 export type OrganizerSnapshot = { mailboxId: string; folders: FolderSummary[]; rules: MailRule[]; canManage: boolean; canMove: boolean };
 export type FolderPage = { folder: { id: string; name: string }; messages: OrganizedMessage[]; attachments: MailAttachment[]; total: number; nextOffset: number | null };

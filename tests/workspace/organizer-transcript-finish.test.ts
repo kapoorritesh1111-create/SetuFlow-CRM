@@ -45,8 +45,23 @@ test('organizer reopens saved text through the current private Meetings Drive ro
  const requests:{path:string;credentials?:RequestCredentials;body:unknown}[]=[];
  const send:typeof fetch=async (path,options)=>{
   requests.push({path:String(path),credentials:options?.credentials,body:JSON.parse(String(options?.body))});
-  return Response.json({id:driveId,lines:[{speaker:'Host',text:'Synthetic notes'}]});
+  return Response.json({id:driveId,timing:'estimated',lines:[{speaker:'Host',text:'Synthetic notes',startMs:1000,endMs:2200}]});
  };
- assert.deepEqual(await createOrganizerTranscriptPort(eventId,send)?.reopen?.(driveId),[{speaker:'Host',text:'Synthetic notes'}]);
+ assert.deepEqual(await createOrganizerTranscriptPort(eventId,send)?.reopen?.(driveId),[{speaker:'Host',text:'Synthetic notes',startMs:1000,endMs:2200}]);
  assert.deepEqual(requests,[{path:'/api/workspace/drive/meeting-transcripts',credentials:'same-origin',body:{action:'reopen',objectId:driveId}}]);
+});
+
+test('Guru transcript draft asks only existing private owner route and rejects a response claiming external send',async()=>{
+ const eventId='d473891c-1289-4cc1-9cd9-531c8ea8061a',driveId='dc4a45e3-a7fb-4ca2-84ea-c87eb96b3133';
+ let sent=false;
+ const requests:unknown[]=[];
+ const send:typeof fetch=async(path,opts)=>{
+   requests.push({path,body:JSON.parse(String(opts?.body))});
+   return Response.json({draft:{summary:'Synthetic review',highlights:['One point'],evidence:[1]},requiresReview:true,sent});
+ };
+ const port=createOrganizerTranscriptPort(eventId,send)!;
+ assert.deepEqual(await port.summarize!(driveId,'summary'),{summary:'Synthetic review',highlights:['One point'],evidence:[1]});
+ assert.deepEqual(requests,[{path:'/api/workspace/drive/meeting-transcripts',body:{action:'guru-draft',objectId:driveId,mode:'summary'}}]);
+ sent=true;
+ assert.equal(await port.summarize!(driveId,'analysis'),null);
 });

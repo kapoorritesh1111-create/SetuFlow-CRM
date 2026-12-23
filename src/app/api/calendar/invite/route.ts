@@ -1,5 +1,7 @@
+import { standaloneCalendarEditable } from '@/lib/mail/standalone-calendar';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { isStandaloneCommunications, standaloneCommunicationsAccess,privateJson } from '@/lib/mail/standalone-communications';
 import { getCurrentWorkspace } from '@/lib/workspace/auth';
 import { deliverCalendarInvitations, type InviteAction } from '@/lib/calendar/invite-delivery';
 
@@ -10,6 +12,10 @@ export async function POST(req: NextRequest) {
   if (!workspace.user) return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   if (!workspace.organization || !workspace.membership) return NextResponse.json({ error: 'Active workspace required.' }, { status: 403 });
 
+  const scope = isStandaloneCommunications(req) ? await standaloneCommunicationsAccess(req,true) : null;
+  if (scope && 'error'in scope) return scope.error;
+  const standalone=scope?.access ?? null;
+  if (standalone && (standalone.organizationId !== workspace.organization.id || standalone.userId !== workspace.user.id)) return privateJson({error:'Workspace changed.'},403);
   const body = await req.json().catch(() => ({}));
   const eventId = String(body.eventId || '').trim();
   const action = (['request', 'update', 'cancel'].includes(body.action) ? body.action : 'request') as InviteAction;
@@ -18,13 +24,14 @@ export async function POST(req: NextRequest) {
   const db = (await createClient()) as any;
   const { data: event, error } = await db
     .from('calendar_events')
-    .select('*,calendar_attendees(*)')
+    .select('*,calendar_attendees(*),calendar_event_links(*)')
     .eq('id', eventId)
     .eq('organization_id', workspace.organization.id)
     .single();
-  if (error || !event) return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
+  if (error || !event || (standalone && event.owner_user_id !== workspace.user.id)) return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
 
-  const organizerEmail = String(workspace.profile?.email ?? workspace.user.email ?? '').trim();
+  if (standalone && !standaloneCalendarEditable(event)) return privateJson({error:'Manage this event in its original invitation or CRM.'},403);
+  const organizerEmail = standalone?.mailbox.address || String(workspace.profile?.email ?? workspace.user.email ?? '').trim();
   const organizerName = String(workspace.profile?.full_name ?? workspace.profile?.username ?? 'Setu Flow').trim();
   if (!organizerEmail) return NextResponse.json({ error: 'Organizer email is unavailable.' }, { status: 400 });
 
@@ -33,7 +40,8 @@ export async function POST(req: NextRequest) {
     event,
     organizerEmail,
     organizerName,
-    origin: req.nextUrl.origin,
+    origin: standalone ? 'https://www.setuflowcrm.com' : req.nextUrl.origin,
+    ...(standalone?{standaloneSender:{mailboxId:standalone.mailbox.id,address:standalone.mailbox.address}}:{}),
     action,
     force: body.force === true,
   });

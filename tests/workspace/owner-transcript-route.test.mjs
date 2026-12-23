@@ -126,3 +126,16 @@ test('Drive Meetings UI also requires satisfied MFA',async t=>{
   const w=await globalThis.__testRoute.getCurrentWorkspace();
   assert.equal(await canShowOwnerMeetings(new URL(origin).host,w),false);
 });
+
+test('Sprint 54 preview is explicitly opt-in and bound to exact branch, commit and deployment',async()=>{
+ const {verifyPreview}=await import('../../src/lib/workspace/transcript/owner-route-runtime.mjs');
+ const now=Date.now(), url=new URL('https://s54-synthetic.vercel.app');
+ const env={VERCEL:'1',VERCEL_ENV:'preview',VERCEL_TARGET_ENV:'preview',VERCEL_PROJECT_ID:'prj_j3kkTnBcjXKyLLEw9IEMXBfVzfFG',
+   VERCEL_GIT_COMMIT_REF:'feature/s54-workspace-integration',VERCEL_GIT_COMMIT_SHA:'a'.repeat(40),SETU_WORKSPACE_PREVIEW_COMMIT:'a'.repeat(40),
+   VERCEL_DEPLOYMENT_ID:'dpl_abcdefghijklmnop',VERCEL_URL:url.host,VERCEL_PROJECT_PRODUCTION_URL:'live.vercel.app',
+   SETU_WORKSPACE_PREVIEW_ENABLED:'true',SETU_WORKSPACE_PREVIEW_START:new Date(now-1000).toISOString(),SETU_WORKSPACE_PREVIEW_END:new Date(now+60000).toISOString()};
+ assert.equal(verifyPreview(env,url,now),false);
+ assert.equal(verifyPreview({...env,SETU_WORKSPACE_PREVIEW_BRANCH:'feature/s54-workspace-integration'},url,now),true);
+ assert.equal(verifyPreview({...env,SETU_WORKSPACE_PREVIEW_BRANCH:'main',VERCEL_GIT_COMMIT_REF:'main'},url,now),false);
+ assert.equal(verifyPreview({...env,SETU_WORKSPACE_PREVIEW_BRANCH:'feature/s54-workspace-integration',VERCEL_ENV:'production'},url,now),false);
+});

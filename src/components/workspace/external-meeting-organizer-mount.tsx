@@ -126,7 +126,7 @@ export function ExternalMeetingOrganizerMount(props:{
       const state=await port.start();
       if(state?.phase==='capturing'){locallyStopped=false;void capture.update(state.phase);}
       return state;
-    },stop(){locallyStopped=true;capture.stop();return port.stop();}};
+    },stop(){locallyStopped=true;capture.finish();return port.stop();}};
   },[props.eventId,capture,props.transcription]);
   return <><ExternalMeetingOrganizer {...props} transcription={transcriptPort} media={media} preview={preview} stage={stage} controls={controls} people={people}/>
     {hostInput==='unavailable'&&connected&&<p role="status" className="mx-auto max-w-5xl px-4 text-sm text-content-secondary">Your microphone is not reaching transcription. The meeting audio can still work.</p>}

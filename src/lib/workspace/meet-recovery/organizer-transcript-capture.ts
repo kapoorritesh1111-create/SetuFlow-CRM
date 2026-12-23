@@ -35,7 +35,7 @@ export function organizerTranscriptCapture(ports:CapturePorts){
     timer?:ReturnType<typeof setTimeout>;issued:boolean}|null=null;
   let reported:CapturePhase='idle';
   const report=(phase:CapturePhase)=>{if(reported!==phase){reported=phase;ports.observe(phase);}};
-  function stop(phase:CapturePhase='idle'){
+  function stop(phase:CapturePhase='idle',retainForStop=false){
     const previous=active;
     active=null;
     report(phase);
@@ -47,7 +47,7 @@ export function organizerTranscriptCapture(ports:CapturePorts){
     // Local release is synchronous and never waits for the server marker.
     // The server independently confirms the call mic. A stale lease/bind must
     // have the exact scoped epoch, cannot overwrite a new publication.
-    if(previous.issued){
+    if(previous.issued&&!retainForStop){
       const result=ports.mute(previous.scope).catch(()=>false);
       muting=result;
       void result.then(ok=>{
@@ -124,6 +124,14 @@ export function organizerTranscriptCapture(ports:CapturePorts){
     enable(){wanted=true;drive();},
     suspend(){
       wanted=false;attemptedKey=null;stop();
+    },
+    finish(){
+      // Explicit Stop: cut off the locally published track synchronously,
+      // but preserve the already-authorized durable input for worker freeze.
+      // Ordinary mute/disconnect/reset still writes the retirement marker.
+      wanted=false;attemptedKey=null;
+      if(notice)retiredNotice=key(notice);
+      notice=null;stop('idle',true);
     },
     reset(){
       wanted=false;attemptedKey=null;

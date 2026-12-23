@@ -34,7 +34,7 @@ test('Communications shell exposes product-scoped notification bell and unread M
   const shell = read('src/components/layout/mail-product-shell.tsx');
   const active = read('src/app/api/mail/active-mailbox/route.ts');
   assert.match(shell, /CommunicationNotifications/);
-  assert.match(shell, /MobileCommunicationsChrome[^>]*organizationId=\{organizationId\}[^>]*userId=\{userId\}/);
+  assert.match(shell, /MobileCommunicationsChrome[^>]*organizationId=\{mailOnly\?undefined:organizationId\}[^>]*userId=\{mailOnly\?undefined:userId\}/);
   assert.match(shell, /unreadMailCount/);
   assert.match(shell, /badge=\{access\.unreadMailCount\}/);
   assert.match(shell, /setInterval\(loadAccess,30000\)/);

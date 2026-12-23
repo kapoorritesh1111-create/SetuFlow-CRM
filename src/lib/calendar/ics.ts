@@ -54,16 +54,20 @@ function nextDateValue(value: string) {
 }
 
 function fold(line: string) {
-  if (line.length <= 74) return line;
+  const encoder = new TextEncoder();
   const parts: string[] = [];
-  let remaining = line;
-  let first = true;
-  while (remaining.length) {
-    const width = first ? 74 : 73;
-    parts.push(`${first ? '' : ' '}${remaining.slice(0, width)}`);
-    remaining = remaining.slice(width);
-    first = false;
+  let part = '', bytes = 0;
+  for (const codepoint of line) {
+    const width = encoder.encode(codepoint).length;
+    if (bytes + width > 75) {
+      parts.push(part);
+      part = ' ';
+      bytes = 1;
+    }
+    part += codepoint;
+    bytes += width;
   }
+  parts.push(part);
   return parts.join('\r\n');
 }
 

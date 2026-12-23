@@ -2,7 +2,7 @@
   "id": "/setu-mail",
   "name": "SETU Mail",
   "short_name": "SETU Mail",
-  "description": "Private access to your SETU mailbox.",
+  "description": "Private access to SETU Mail, Calendar and People.",
   "start_url": "/mail?app=setu-mail",
   "scope": "/",
   "display": "standalone",
@@ -32,6 +32,30 @@
       "name": "Mail",
       "short_name": "Mail",
       "url": "/mail?app=setu-mail",
+      "icons": [
+        {
+          "src": "/icons/setu-mail-source.png",
+          "sizes": "1254x1254",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Calendar",
+      "short_name": "Calendar",
+      "url": "/calendar?app=setu-mail",
+      "icons": [
+        {
+          "src": "/icons/setu-mail-source.png",
+          "sizes": "1254x1254",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "People",
+      "short_name": "People",
+      "url": "/contacts?app=setu-mail",
       "icons": [
         {
           "src": "/icons/setu-mail-source.png",

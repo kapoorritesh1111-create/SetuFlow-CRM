@@ -25,3 +25,14 @@ test('calendar invite response persists accepted tentative or declined and sends
 test('calendar RSVP reuses the previously imported event and overlapping meetings are allowed',()=>{const route=read('src/app/api/mail/calendar-invite/route.ts');const migration=read('supabase/migrations/20260912104500_calendar_allow_overlapping_events.sql');assert.match(route,/meeting_metadata->>source_ics_uid/);assert.match(route,/meeting_metadata->>source_message_id/);assert.match(route,/let existing:any=byUid\.data/);assert.match(route,/if \(!existing\)/);assert.match(migration,/drop constraint if exists calendar_events_no_overlap/);assert.doesNotMatch(route,/This invitation overlaps another event on your Setu Calendar/);});
 
 test('outbound Setu Calendar remains a real REQUEST or CANCEL invitation',()=>{const delivery=read('src/lib/calendar/invite-delivery.ts');assert.match(delivery,/buildIcs/);assert.match(delivery,/text\/calendar; method=\$\{method\}/);assert.match(delivery,/METHOD|REQUEST/);const ics=read('src/lib/calendar/ics.ts');assert.match(ics,/METHOD:\$\{method\}/);assert.match(ics,/ATTENDEE/);assert.match(ics,/ORGANIZER/);});
+
+test('standalone RSVP cannot send from a read-only mailbox or mutate earlier shared imported events',()=>{
+ const route=read('src/app/api/mail/calendar-invite/route.ts');
+ const access=route.indexOf("if (standalone && invite.method === 'REQUEST' && !ctx.canSend)");
+ const existingRead=route.indexOf("const existingSelect=");
+ const oldEvent=route.indexOf("if(standalone && existing && existing.mail_private!==true)");
+ const mutation=route.indexOf("if (invite.method === 'CANCEL' || requestedResponse === 'declined')");
+ const outbound=route.indexOf("await sendReply({ from:ctx.mailbox.address");
+ assert.ok(access>=0&&access<existingRead&&oldEvent>existingRead&&oldEvent<mutation&&mutation<outbound);
+ assert.match(route,/existingSelect='id,title,starts_at,ends_at,meeting_metadata,status,visibility'\+\(standalone\?',mail_private':''\)/);
+});

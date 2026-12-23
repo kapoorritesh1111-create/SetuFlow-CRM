@@ -7,9 +7,9 @@ import { AppEntityDiscussionBridge } from '@/components/chat/app-entity-discussi
 import { MailProductShell } from './mail-product-shell';
 import styles from '@/components/chat/crm-chat-fab.module.css';
 
-type Props = ComponentProps<typeof AppShell> & { mailOnly?: boolean; chatPilot?: boolean; chatApprovalPilot?: boolean };
+type Props = ComponentProps<typeof AppShell> & { mailOnly?: boolean; chatPilot?: boolean; chatApprovalPilot?: boolean; driveEnabled?: boolean };
 
-export function AuthenticatedShellRouter({ mailOnly = false, chatPilot = false, chatApprovalPilot = false, ...props }: Props) {
+export function AuthenticatedShellRouter({ mailOnly = false, chatPilot = false, chatApprovalPilot = false, driveEnabled = false, ...props }: Props) {
   const pathname = usePathname();
   const communicationsRoute = pathname === '/mail' || pathname.startsWith('/mail/') || pathname === '/calendar' || pathname.startsWith('/calendar/') || pathname === '/contacts' || pathname.startsWith('/contacts/');
   const organizationId = props.organizationId ?? props.organization?.id ?? undefined;
@@ -20,7 +20,7 @@ export function AuthenticatedShellRouter({ mailOnly = false, chatPilot = false, 
     const profileEmail = props.profile?.email ?? '';
     return (
       <>
-      <MailProductShell mailOnly={mailOnly}
+      <MailProductShell mailOnly={mailOnly} driveEnabled={driveEnabled}
         profileName={profileName}
         profileEmail={profileEmail}
         avatarUrl={props.profile?.avatar_url}

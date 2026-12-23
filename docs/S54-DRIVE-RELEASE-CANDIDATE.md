@@ -1,0 +1,20 @@
+# Sprint 54 — Drive release candidate
+
+## Scope and safety gates
+
+- This work reuses the existing private `setu-workspace-drive-pilot` Supabase bucket and existing folder, lifecycle, quota and mail-copy RPCs. It does not allocate storage, change a license, move bytes to R2, or expose a storage URL.
+- Keep `SETU_WORKSPACE_DRIVE_ENABLED` unset in Production until explicitly approved. A protected Preview may opt in on the exact current Vercel deployment hostname of the existing SETU Flow project. Verify deployment protection independently in Vercel. No new service or credentials are required.
+- Set `SETU_WORKSPACE_DRIVE_MEMBER_SHARES_ENABLED` only after the separately reviewed and applied additive migration. Source draft: `supabase/templates/s54_drive_member_shares.sql`. The checkout has no Supabase CLI; create the real migration using `supabase migration new s54_drive_member_shares` or the approved migration tool after authorization. Existing Drive management works without this migration or flag. Rollback by disabling flags; retain grant history for audit.
+- Mount exact GET/HEAD page `/mail/workspace/drive` and POST endpoint `/api/workspace/drive/library` in the standalone host allowlist. No prefix wildcard and no CRM module/contacts access changes. Existing private transcript route `/api/workspace/drive/meeting-transcripts` is independent and protected by its current exact owner/preview authorization until its own rollout.
+- Server navigation may call `getDriveAccess(host)` (verified active membership, matching session, Mail license/member flag/subscription, then owner quota or active named received share). The Drive page independently re-runs that gate.
+- Folder grants share only an explicit snapshot of 1–200 current ready files. New files are not shared automatically; moving a snapshot file out of the folder removes access while it is outside, and the file is inaccessible after trash even if restored. Direct file share follows that file, independently of folder. Snapshot shares are still read-only, expire after 1/7/30 days, and can be revoked. No public link, re-sharing, guest rights, or external-recipient verification is introduced.
+- Download authorization is re-checked before and after a private read, with SHA-256 equality and attachment-only headers. Recipients require current active organization membership, qualifying Mail entitlement, fulfilled MFA and independently verified recipient identity when creating a grant. Support does not get automatic access. It can receive a specific share if its current membership and Mail access authorize it; own Drive write operations still require its own quota.
+- Direct upload is deliberately unavailable. Mail copy honors existing Cloudmersive clean scan status and digest; do not relax this check to work around a missing scanner. Existing pilot quota is singleton; do not provision additional users until quota RPCs are reviewed for multi-owner accounting.
+
+## Acceptance
+
+- Local route tests: invalid Host/Origin, wrong tenant, unverified session, inactive license and membership, forged IDs in request, feature flags off, exact mutation actions, no public file URLs.
+- Local browser fixture: desktop + phone viewport, create folder, move file, folder share and manage/revoke, verified attachment Save to Drive and shared-only account.
+- PostgreSQL fixture: run `DRIVE_PGLITE_MODULE=/path/to/@electric-sql/pglite/dist/index.js node --test tests/workspace/drive-member-share-pg.test.mjs`. Uses disposable schema, same SQL functions and service role grants. No live DB changes.
+- Protected hosted acceptance remains pending: authenticated existing quota owner, synthetic clean attachment if available, create folder, copy/move/rename/trash/restore, download/digest, 20 MB download streaming through Vercel, named member receive/revoke checks and denial of all cross-tenant/CRM routes. Do not send real external mail or modify customer files during test.
+- Meetings remains a separate private organizer folder; transcript capture, provider and Guru must pass their own end-to-end checks. No recording files.

@@ -43,5 +43,6 @@ export function organizerCapturePort(eventId:string,providerOrigin:string,observ
       finally{pending=false;}
     },
     stop,
+    finish(){active=false;revision++;capture.finish();},
   };
 }

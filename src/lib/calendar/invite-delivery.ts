@@ -108,14 +108,16 @@ async function providerAllowance(admin: any, organizationId: string, pending: nu
     : { ok: false, error: 'Calendar invitations would exceed the organization’s monthly Setu Communications email allowance.' };
 }
 
-async function resolveCalendarSender(admin: any, event: any, organizerName: string) {
+async function resolveCalendarSender(admin: any, event: any, organizerName: string, standaloneSender?: {mailboxId:string;address:string}) {
   if (admin && event?.organization_id && event?.owner_user_id) {
-    const { data: accessRows } = await admin
+    let query = admin
       .from('mail_mailbox_access')
       .select('mailbox_id,is_primary,can_send')
       .eq('organization_id', event.organization_id)
       .eq('user_id', event.owner_user_id)
-      .eq('can_send', true)
+      .eq('can_send', true);
+    if (standaloneSender) query = query.eq('mailbox_id',standaloneSender.mailboxId).eq('can_read',true);
+    const {data:accessRows,error:accessError}=await query
       .order('is_primary', { ascending: false })
       .limit(10);
 
@@ -130,7 +132,7 @@ async function resolveCalendarSender(admin: any, event: any, organizerName: stri
       const mailbox = (accessRows ?? [])
         .map((access: any) => (mailboxes ?? []).find((item: any) => item.id === access.mailbox_id))
         .find((item: any) => item?.address);
-      if (mailbox?.address) {
+      if (mailbox?.address && !accessError && (!standaloneSender || String(mailbox.address).toLowerCase()===standaloneSender.address.toLowerCase())) {
         const safeName = String(organizerName || 'Setu Calendar').replace(/[<>]/g, '').trim().slice(0, 120) || 'Setu Calendar';
         const address=String(mailbox.address).trim().toLowerCase();
         return {from:`${safeName} <${address}>`,address,authorized:true};
@@ -138,6 +140,7 @@ async function resolveCalendarSender(admin: any, event: any, organizerName: stri
     }
   }
 
+  if (standaloneSender) return null;
   const configured = String(process.env.RESEND_FROM_EMAIL || '').trim();
   return configured?{from:configured,address:null,authorized:false}:null;
 }
@@ -183,6 +186,8 @@ export async function deliverCalendarInvitations(options: {
   origin: string;
   action?: InviteAction;
   force?: boolean;
+  /** Server-verified mailbox assignment for standalone Calendar. Never accept from a client body. */
+  standaloneSender?: {mailboxId:string;address:string};
   // Server binding only. Never pass a client-supplied URL, origin or recipient
   // flag. Existing Calendar sender and provider allowance checks still apply.
   outsideMeet?: {
@@ -219,13 +224,13 @@ export async function deliverCalendarInvitations(options: {
     return {ok:false,sent:0,skipped:0,failed:attendees.length,partial:false,error:'This protected meeting can only be sent through its Calendar guest invitation.'};
   }
   const admin = createAdminSupabaseClient() as any;
-  const sender = await resolveCalendarSender(admin, event, organizerName);
-  if (!sender || scoped&&(!sender.authorized||!sender.address)) {
+  const sender = await resolveCalendarSender(admin, event, organizerName, options.standaloneSender);
+  if (!sender || (scoped||options.standaloneSender)&&(!sender.authorized||!sender.address)) {
     return { ok: false, sent: 0, skipped: 0, failed: attendees.length, partial: false, error: 'No verified Setu sending mailbox is available for Calendar invitations.' };
   }
 
   const from=scoped?`SETU Calendar <${sender.address}>`:sender.from;
-  const replyTo=scoped?sender.address!:organizerEmail;
+  const replyTo=(scoped||options.standaloneSender)?sender.address!:organizerEmail;
   const icsAttendees: IcsAttendee[] = attendees.map((attendee: any) => ({
     email: String(attendee.email || '').trim().toLowerCase(),
     name: attendee.name || null,
@@ -256,7 +261,7 @@ export async function deliverCalendarInvitations(options: {
 
   const pending = attendees.filter((attendee: any) => (force&&!scoped) || Number(attendee.last_invited_sequence ?? -1) !== sequence || attendee.last_invitation_method !== method);
   const skipped = attendees.length - pending.length;
-  const allowance = await providerAllowance(admin, event.organization_id, pending.length, scoped);
+  const allowance = await providerAllowance(admin, event.organization_id, pending.length, scoped||Boolean(options.standaloneSender));
   if (!allowance.ok) return { ok: false, sent: 0, skipped, failed: pending.length, partial: false, error: allowance.error };
 
   let outsideSubmissionAttempted=false;

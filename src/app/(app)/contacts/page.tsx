@@ -1,3 +1,5 @@
+import { headers } from 'next/headers';
+import { getMailOnlyHost } from '@/lib/mail/mail-only-host';
 import { ContactsWorkspace } from '@/features/contacts/components/contacts-workspace';
 import { MobilePeopleWorkspace } from '@/features/contacts/components/mobile-people-workspace';
 import { WorkspaceState } from '@/components/ui/workspace-state';
@@ -10,8 +12,9 @@ export default async function ContactsPage() {
   if (!workspace.user || !workspace.organization || !workspace.membership) {
     return <WorkspaceState eyebrow="Contacts" title="Workspace membership needed" description="Your account is signed in, but no active organization workspace could be loaded." primaryActionHref="/dashboard" primaryActionLabel="Go to dashboard" />;
   }
+  const mailOnly = Boolean(getMailOnlyHost(headers().get('host')));
   return <>
-    <div className="md:hidden"><MobilePeopleWorkspace /></div>
-    <div className="hidden h-full md:block"><ContactsWorkspace /></div>
+    <div className="md:hidden"><MobilePeopleWorkspace mailOnly={mailOnly} /></div>
+    <div className="hidden h-full md:block"><ContactsWorkspace mailOnly={mailOnly} /></div>
   </>;
 }

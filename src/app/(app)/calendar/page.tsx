@@ -1,3 +1,4 @@
+import { getMailOnlyHost } from '@/lib/mail/mail-only-host';
 import { headers } from 'next/headers';
 import { canShowOwnerMeetings } from '@/lib/workspace/transcript/owner-session';
 import { CrmMeetScheduler } from '@/features/calendar/components/crm-meet-scheduler';
@@ -14,8 +15,9 @@ export default async function CalendarPage({ searchParams }: { searchParams?: Re
   if (!workspace.user || !workspace.organization || !workspace.membership) {
     return <WorkspaceState eyebrow="Calendar" title="Workspace membership needed" description="Your account is signed in, but no active organization workspace could be loaded." primaryActionHref="/dashboard" primaryActionLabel="Go to dashboard" />;
   }
+  const mailOnly = Boolean(getMailOnlyHost(headers().get('host')));
   const contactId = typeof searchParams?.contact === 'string' ? searchParams.contact.trim() : '';
-  if (contactId) {
+  if (contactId && !mailOnly) {
     const next = new URLSearchParams();
     for (const [key, raw] of Object.entries(searchParams ?? {})) {
       if (key === 'contact' || raw == null) continue;
@@ -26,12 +28,12 @@ export default async function CalendarPage({ searchParams }: { searchParams?: Re
     redirect(`/calendar?${next.toString()}`);
   }
   const userName = workspace.profile?.full_name ?? workspace.profile?.username ?? workspace.user.email ?? 'Setu Flow user';
-  const scheduleEnabled = process.env.SETU_WORKSPACE_EXTERNAL_GUEST_PILOT==='true' &&
+  const scheduleEnabled = !mailOnly && process.env.SETU_WORKSPACE_EXTERNAL_GUEST_PILOT==='true' &&
     process.env.SETU_WORKSPACE_EXTERNAL_GUEST_MAIL_ENABLED==='true' &&
     await canShowOwnerMeetings(headers().get('host'),workspace);
   return <>
     {scheduleEnabled && <CrmMeetScheduler />}
-    <div className="md:hidden"><MobileCalendarWorkspace /></div>
-    <div className="hidden h-full md:block"><CalendarBatchOneWorkspace userName={userName} /></div>
+    <div className="md:hidden"><MobileCalendarWorkspace mailOnly={mailOnly} /></div>
+    <div className="hidden h-full md:block"><CalendarBatchOneWorkspace userName={userName} mailOnly={mailOnly} /></div>
   </>;
 }

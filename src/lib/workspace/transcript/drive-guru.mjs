@@ -1,3 +1,4 @@
+import {Buffer} from 'node:buffer';
 // drive-guru/drive-guru.mjs
 import { createHash as createHash2 } from "node:crypto";
 var hash = (s) => createHash2("sha256").update(s, "utf8").digest("hex");

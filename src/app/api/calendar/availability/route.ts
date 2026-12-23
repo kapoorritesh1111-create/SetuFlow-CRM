@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isStandaloneCommunications, standaloneCommunicationsAccess, privateJson } from '@/lib/mail/standalone-communications';
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentWorkspace } from '@/lib/workspace/auth';
 import { isValidTimeZone } from '@/lib/calendar/recurrence';
@@ -13,10 +14,16 @@ type AvailabilityRow = {
   endTime: string;
 };
 
-async function context() {
+async function context(req: NextRequest) {
   const workspace = await getCurrentWorkspace();
   if (!workspace.user) return { error: NextResponse.json({ error: 'Authentication required.' }, { status: 401 }) };
   if (!workspace.organization || !workspace.membership) return { error: NextResponse.json({ error: 'Active workspace required.' }, { status: 403 }) };
+  if (isStandaloneCommunications(req)) {
+    const result=await standaloneCommunicationsAccess(req);
+    if ('error'in result) return {error:result.error};
+    if (result.access.organizationId !== workspace.organization.id || result.access.userId !== workspace.user.id) return {error:privateJson({error:'Workspace changed.'},403)};
+    return {workspace, supabase:result.access.db};
+  }
   const supabase = (await createClient()) as any;
   const { data: grant } = await supabase.from('org_module_grants').select('enabled').eq('organization_id', workspace.organization.id).eq('module_key', 'setu_mail').maybeSingle();
   if (!grant?.enabled) return { error: NextResponse.json({ error: 'Setu Communications is not enabled for this organization.' }, { status: 403 }) };
@@ -32,8 +39,8 @@ function validRow(row: AvailabilityRow) {
     && row.endTime > row.startTime;
 }
 
-export async function GET() {
-  const ctx = await context();
+export async function GET(req: NextRequest) {
+  const ctx = await context(req);
   if ('error' in ctx) return ctx.error;
   const { data, error } = await ctx.supabase
     .from('calendar_availability')
@@ -47,7 +54,7 @@ export async function GET() {
 }
 
 export async function PUT(req: NextRequest) {
-  const ctx = await context();
+  const ctx = await context(req);
   if ('error' in ctx) return ctx.error;
   const body = await req.json().catch(() => null) as { timezone?: string; days?: AvailabilityRow[] } | null;
   const timezone = String(body?.timezone ?? '').trim().slice(0, 80) || 'UTC';

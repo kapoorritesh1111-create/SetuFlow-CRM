@@ -56,3 +56,17 @@ test('host HTTP accepts only enabled, same-origin organizer input with exact fie
   assert.equal((await setup(true).host(request(bind))).status,200);
   assert.equal(calls,1);
 });
+
+test('explicit Stop cuts microphone synchronously without erasing durable input before worker freeze',async()=>{
+ const audio=new EventTarget() as MediaStreamTrack;
+ const events:string[]=[];
+ Object.defineProperties(audio,{kind:{value:'audio'},readyState:{value:'live'},stop:{value:()=>events.push('device stopped')}});
+ const capture=organizerTranscriptCapture({issue:async()=>lease(),bind:async()=>({bound:true,expiresAt:Date.now()+40000}),
+   mute:async()=>{events.push('retire');return true;},open:async()=>audio,
+   publish:async()=>({sid:'TR_test',close:async()=>{events.push('closed');}}),observe:()=>{}});
+ capture.enable();capture.microphone({connected:true,published:true,unmuted:true,generation:1});
+ capture.notice({...scope,acknowledged:true});await turn();
+ capture.finish();await turn();
+ assert.deepEqual(events,['device stopped','closed']);
+ capture.reset();assert.deepEqual(events,['device stopped','closed']);
+});

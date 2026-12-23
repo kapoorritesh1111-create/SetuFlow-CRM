@@ -1,3 +1,4 @@
+import { isStandaloneCommunications } from '@/lib/mail/standalone-communications';
 import { NextRequest, NextResponse } from 'next/server';
 import { mailOrganizerContext, MailAccessError } from '@/lib/mail/organizer-context';
 import { isMailId } from '@/lib/mail/organization';
@@ -67,6 +68,7 @@ async function ensureDefaultReminder(db: any, organizationId: string, userId: st
 export async function POST(request: NextRequest) {
   try {
     const ctx = await mailOrganizerContext(request);
+    const standalone=isStandaloneCommunications(request);
     const parsed = await readBody(request); const body = parsed.body;
     const attachmentId = String(body?.attachmentId || ''), messageId = String(body?.messageId || '');
     const requestedResponse = String(body?.response || 'accepted').toLowerCase() as InviteResponse;
@@ -87,7 +89,8 @@ export async function POST(request: NextRequest) {
     if (!icsText) return NextResponse.json({ error:'Calendar invitation not found.' }, { status:404 });
     const invite=parseIncomingMailInvite(icsText); if (!invite) return NextResponse.json({ error:'This invitation could not be resolved into a valid Calendar event.' }, { status:422 });
 
-    const existingSelect='id,title,starts_at,ends_at,meeting_metadata,status';
+    if (standalone && invite.method === 'REQUEST' && !ctx.canSend) return NextResponse.json({error:'A sending mailbox is required to respond to this invitation.'},{status:403});
+    const existingSelect='id,title,starts_at,ends_at,meeting_metadata,status,visibility'+(standalone?',mail_private':'');
     const byUid=await ctx.db.from('calendar_events').select(existingSelect).eq('organization_id',ctx.organizationId).eq('owner_user_id',ctx.userId).eq('meeting_metadata->>source_ics_uid',invite.uid).limit(1).maybeSingle();
     if (byUid.error) return NextResponse.json({ error:'Unable to check for an existing Calendar event.' }, { status:503 });
     let existing:any=byUid.data;
@@ -96,6 +99,7 @@ export async function POST(request: NextRequest) {
       if (byMessage.error) return NextResponse.json({ error:'Unable to check the previously imported Calendar event.' }, { status:503 });
       existing=byMessage.data;
     }
+    if(standalone && existing && existing.mail_private!==true) return NextResponse.json({error:'This invitation belongs to a previously imported shared Calendar event. Manage it in CRM Calendar.'},{status:409});
     const now=new Date().toISOString();
     const metadata={ ...(existing?.meeting_metadata && typeof existing.meeting_metadata==='object' ? existing.meeting_metadata : {}), source:'mail_ics', source_ics_uid:invite.uid, source_ics_sequence:invite.sequence, source_message_id:messageId, source_attachment_id:attachmentId, source_attachment_remote:recoveredFromProvider, organizer_email:invite.organizer?.email || message.from_address || null, organizer_name:invite.organizer?.name || null, source_ics_response: requestedResponse, source_ics_responded_at:now };
     const organizerEmail = invite.organizer?.email || message.from_address || null;
@@ -106,9 +110,9 @@ export async function POST(request: NextRequest) {
     if (invite.method === 'CANCEL' || requestedResponse === 'declined') {
       if (existing) { const result=await ctx.db.from('calendar_events').update({ status:'cancelled',cancelled_at:now,meeting_metadata:metadata,updated_at:now }).eq('id',existing.id).eq('organization_id',ctx.organizationId).select('id,title,starts_at,ends_at').single(); if(result.error) { console.error('calendar-invite update cancelled failed',result.error); return NextResponse.json({error:'Unable to update this Calendar event.'},{status:500}); } event=result.data; }
     } else {
-      const patch={ title:invite.title,description:calendarDescription,location:invite.location,starts_at:invite.startsAt,ends_at:invite.endsAt,timezone:invite.timezone,is_all_day:invite.isAllDay,status:requestedResponse==='tentative'?'tentative':'confirmed',cancelled_at:null,visibility:'organization',show_as:requestedResponse==='tentative'?'tentative':'busy',meeting_provider:invite.meetingUrl?'custom':'none',meeting_url:invite.meetingUrl,meeting_metadata:metadata,updated_at:now };
+      const patch={ title:invite.title,description:calendarDescription,location:invite.location,starts_at:invite.startsAt,ends_at:invite.endsAt,timezone:invite.timezone,is_all_day:invite.isAllDay,status:requestedResponse==='tentative'?'tentative':'confirmed',cancelled_at:null,visibility:existing?.visibility ?? (standalone?'private':'organization'),show_as:requestedResponse==='tentative'?'tentative':'busy',meeting_provider:invite.meetingUrl?'custom':'none',meeting_url:invite.meetingUrl,meeting_metadata:metadata,updated_at:now };
       if (existing) { const result=await ctx.db.from('calendar_events').update(patch).eq('id',existing.id).eq('organization_id',ctx.organizationId).select('id,title,starts_at,ends_at').single(); if(result.error) { console.error('calendar-invite update failed',result.error); return NextResponse.json({error:'Unable to update this invitation in Calendar.'},{status:500}); } event=result.data; }
-      else { const result=await ctx.db.from('calendar_events').insert({ ...patch,organization_id:ctx.organizationId,owner_user_id:ctx.userId,created_by:ctx.userId }).select('id,title,starts_at,ends_at').single(); if(result.error||!result.data) { console.error('calendar-invite insert failed',result.error); return NextResponse.json({error:'Unable to add this invitation to Calendar.'},{status:500}); } event=result.data; }
+      else { const result=await ctx.db.from('calendar_events').insert({ ...patch, ...(standalone?{mail_private:true}:{}),organization_id:ctx.organizationId,owner_user_id:ctx.userId,created_by:ctx.userId }).select('id,title,starts_at,ends_at').single(); if(result.error||!result.data) { console.error('calendar-invite insert failed',result.error); return NextResponse.json({error:'Unable to add this invitation to Calendar.'},{status:500}); } event=result.data; }
       if (event?.id) await ensureDefaultReminder(ctx.db, ctx.organizationId, ctx.userId, event.id, event.starts_at || invite.startsAt);
     }
     let rsvpDelivered = true; let rsvpError: string | null = null;

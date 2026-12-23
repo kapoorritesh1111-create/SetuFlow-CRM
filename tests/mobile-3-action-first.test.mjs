@@ -143,7 +143,11 @@ test('owner mobile command center is a real authorized workspace, not a desktop 
   const owner = readFileSync('src/app/(mobile)/mobile/owner/page.tsx', 'utf8');
   const home = readFileSync('src/app/(mobile)/mobile/page.tsx', 'utf8');
   const tabs = readFileSync('src/features/mobile/components/mobile-bottom-tabs.tsx', 'utf8');
-  assert.match(owner, /requireAdminWorkspace\(\)/);
+  // Current production allows the reviewed Stark Owner Brief for verified
+  // support while retaining the administrator gate for every other owner view.
+  assert.match(owner, /getWorkspaceAccess\(\)/);
+  assert.match(owner, /canOpenStarkOwnerBrief\(organization\.id, workspace\.canAccessAdmin, .*is_internal_support === true\)/);
+  assert.match(owner, /if \(!workspace\.canAccessAdmin\) notFound\(\)/);
   assert.match(owner, /\.eq\('organization_id', organization\.id\)/);
   assert.match(owner, /Unassigned leads/);
   assert.match(home, /<Link href="\/mobile\/owner".*Open owner command center/);
