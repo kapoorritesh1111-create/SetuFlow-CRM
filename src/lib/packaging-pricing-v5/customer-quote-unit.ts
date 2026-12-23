@@ -1,4 +1,10 @@
 export type CustomerQuoteUnit='kg'|'pcs';
+export function isDualUnitRollForm(form: unknown) {
+ return form==='center_seal_roll'||form==='three_side_seal_roll';
+}
+export function isCustomerQuoteUnit(unit: unknown): unit is CustomerQuoteUnit {
+ return unit==='kg'||unit==='pcs';
+}
 export function resolveFrameQuotePresentation(line:any){
  const snapshot=line?.input_snapshot_json??{};
  const form=String(snapshot.input?.supply_form??'');

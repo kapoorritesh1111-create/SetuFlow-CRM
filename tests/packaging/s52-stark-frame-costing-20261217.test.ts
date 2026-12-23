@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
 import ts from 'typescript';
+import { createHash } from 'node:crypto';
+import * as quoteUnit from '../../src/lib/packaging-pricing-v5/customer-quote-unit';
 import * as frameCore from '../../src/lib/packaging-pricing-v5/frame-family-cost-core';
 import * as quantity from '../../src/lib/packaging-pricing-v5/frame-commercial-quantity';
 import * as materialPolicy from '../../src/lib/packaging-pricing-v5/stark-frame-material-policy';
@@ -121,19 +123,34 @@ test('Quick Quote preview action prices rounded offers without leaking material 
   const repo = {
     loadPricingContextV5: async (...args: unknown[]) => { lookups.push(args); return ctx; },
   };
+  const saved: any[] = [];
+  let previousUnit: 'kg'|'pcs'|undefined;
+  const rows: Record<string, any> = {
+    quotes:{id:'q',status:'draft',lead_id:'l',current_version_id:'v'},
+    packaging_service_families:{id:'test-family',name:'Fixture',is_quoteable:true},
+  };
   const ports: Record<string, unknown> = {
-    crypto: {},
-    'next/cache': {},
+    crypto:{createHash},
+    'next/cache':{revalidatePath:()=>{}},
     '@/lib/workspace/auth': {requireWorkspace: async () => ({
       user:{id:'fixture-sales'},organization:{id:STARK_FRAME_PRICING_ORG_ID},membership:{is_active:true},canAccessAdmin:false,
     })},
-    '@/lib/supabase/server': {},
-    '@/lib/supabase/service-role': {},
+    '@/lib/supabase/server': {createClient:async()=>({from:(table:string)=>{
+      const query={select:()=>query,eq:()=>query,maybeSingle:async()=>({data:table==='quote_line_items'
+        ?{pricing_breakdown_json:{customer_quote_unit:previousUnit}}:rows[table]})};
+      return query;
+    }})},
+    '@/lib/supabase/service-role': {createServiceRoleClient:()=>({rpc:async(name:string,args:any)=>{
+      assert.equal(name,'app_save_packaging_v5_frame_quote_line_tx');
+      saved.push(args);
+      return {data:[{line_id:'line'}]};
+    }})},
     '@/lib/packaging-pricing-v5/repository': repo,
     '@/lib/packaging-pricing-v5/frame-family-cost-core': frameCore,
     '@/lib/packaging-pricing-v5/frame-commercial-quantity': quantity,
     '@/lib/packaging-pricing-v5/stark-frame-material-policy': materialPolicy,
     '@/lib/packaging-pricing-v5/volume-suggestions': volumeSuggestions,
+    '@/lib/packaging-pricing-v5/customer-quote-unit': quoteUnit,
   };
   const entry = readFileSync(new URL('../../src/features/packaging/server/pricing-v5-frame-actions.ts', import.meta.url), 'utf8');
   const compiled = ts.transpileModule(entry,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
@@ -153,4 +170,26 @@ test('Quick Quote preview action prices rounded offers without leaking material 
   assert.equal(quote.result.material_breakdown,undefined);
   assert.equal(quote.result.margin_per_frame,undefined);
   assert.deepEqual(lookups,[[STARK_FRAME_PRICING_ORG_ID,'test-template',{publishedOnly:true}]]);
+  const save = (supply_form: FrameFamilyPricingInputV5['supply_form'], unit?:'kg'|'pcs') =>
+    mockExports.savePackagingFramePricingV5QuoteLine({quoteId:'q',leadId:'l',lineId:'line',
+      familyId:'test-family',templateId:'test-template',input:{...input,supply_form,quantity:20000,
+        ...(unit?{customer_quote_unit:unit}:{})}});
+  assert.equal((await save('three_side_seal_pouch','pcs')).ok,false);
+  for (const form of ['center_seal_roll','three_side_seal_roll'] as const) {
+    Object.assign(ctx.template.production_rules_json,{supply_form:form});
+    ctx.constructions[0].name='Fixture - Roll form';
+    const piece=await save(form,'pcs'), kg=await save(form,'kg');
+    assert.equal(piece.ok,true,piece.error);
+    assert.equal(kg.ok,true,kg.error);
+    const [a,b]=saved.slice(-2);
+    assert.equal(a.p_sales_pricing.customer_quote_unit,'pcs');
+    assert.equal(b.p_sales_pricing.customer_quote_unit,'kg');
+    assert.equal(a.p_quantity,b.p_quantity);
+    assert.equal(a.p_unit_price,b.p_unit_price);
+    assert.equal(a.p_source_hash,b.p_source_hash);
+    assert.equal(a.p_input_snapshot.input.customer_quote_unit,undefined);
+    previousUnit='pcs';
+    assert.equal((await save(form)).ok,true);
+    assert.equal(saved.at(-1).p_sales_pricing.customer_quote_unit,'pcs');
+  }
 });

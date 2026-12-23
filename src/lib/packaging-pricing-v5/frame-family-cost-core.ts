@@ -38,6 +38,8 @@ export type FrameFamilyPricingInputV5 = {
    */
   commercial_bucket: PricingBucketV5 | null;
   selected_charge_codes?: string[];
+  /** Customer-facing display choice only; never changes engine quantities or rates. */
+  customer_quote_unit?: 'kg'|'pcs';
 };
 
 export type FrameFamilyPricingReviewResultV5 = {

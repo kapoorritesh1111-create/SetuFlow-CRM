@@ -19,6 +19,6 @@ export function packagingQuantityDisplay({
     quantityLabel: amount === null ? 'Quantity not available' : amount + (unit === 'kg' ? ' kg total weight' : ' pcs'),
     estimatedOutputLabel: hasEstimate
       ? 'Est. ' + estimatedUnits.toLocaleString(locale) + (isRoll ? ' units (roll repeats)' : ' pcs')
-      : null,
+      : unit === 'pcs' && isRoll && amount !== null ? 'Pieces are printed repeats supplied on a roll.' : null,
   };
 }

@@ -26,3 +26,24 @@ test('pdf and customer link share the same presentation helper',()=>{
  assert.match(pdf,/resolveFrameQuotePresentation\(line\)/);
  assert.match(web,/resolveFrameQuotePresentation\(line\)/);
 });
+test('Quick Quote preserves Roll Form basis through estimate, conversion and pricing snapshot',()=>{
+ const ui=fs.readFileSync('src/features/quotes/components/quick-quote-workbench.tsx','utf8');
+ const convert=fs.readFileSync('src/features/quotes/server/quick-quote-conversion-actions.ts','utf8');
+ const transfer=fs.readFileSync('mitigation/supabase/sql/quick_quote_convert_draft_tx.sql','utf8');
+ const save=fs.readFileSync('src/features/packaging/server/pricing-v5-frame-actions.ts','utf8');
+ assert.match(ui,/customer_quote_unit:quoteUnit/);
+ assert.match(transfer,/'input',x->'input'/);
+ assert.match(convert,/savePackagingFramePricingV5QuoteLine\(\{quoteId:[\s\S]*?familyId:resolvedFamily,input\}/);
+ assert.match(save,/organizationId===STARK_FRAME_PRICING_ORG_ID && isDualUnitRollForm\(result.supply_form\)/);
+ assert.match(save,/p_sales_pricing:sales/);
+ assert.match(save,/customer_quote_unit:customerUnit/);
+ for (const form of ['center_seal_roll','three_side_seal_roll']) {
+  assert.equal(module.exports.isDualUnitRollForm(form),true);
+  const kg=resolve(line(form,'kg')), pcs=resolve(line(form,'pcs'));
+  assert.equal(kg.total,pcs.total);
+  assert.equal(kg.displayQuantity,100);
+  assert.equal(pcs.displayQuantity,20000);
+  assert.equal(pcs.displayPrice,2.5);
+ }
+ for (const form of ['center_seal_pouch','three_side_seal_pouch',undefined]) assert.equal(module.exports.isDualUnitRollForm(form),false);
+});

@@ -44,8 +44,8 @@ async function run() {
     stdin:{resolveDir:root,loader:'tsx',contents:`
       import {createRoot} from 'react-dom/client';
       import QuickQuoteWorkbench from './src/features/quotes/components/quick-quote-workbench';
-      const templates = [{id:'roll',family_id:'roll-family',name:'Three Side Seal Roll',supply_form:'three_side_seal_roll',constructions:[{id:'r',name:'Roll laminate'}]},{id:'pouch',family_id:'pouch-family',name:'Three Side Seal Pouch',supply_form:'three_side_seal_pouch',constructions:[{id:'p',name:'Pouch laminate'}]}];
-      createRoot(document.getElementById('app')!).render(<QuickQuoteWorkbench sup={{}} frame={{templates}} manualFamilies={[]} />);
+      const templates = [{id:'roll',family_id:'roll-family',name:'Three Side Seal Roll',supply_form:'three_side_seal_roll',constructions:[{id:'r',name:'Roll laminate'}]},{id:'center-roll',family_id:'center-roll-family',name:'Center Seal Roll',supply_form:'center_seal_roll',constructions:[{id:'c',name:'Center roll laminate'}]},{id:'pouch',family_id:'pouch-family',name:'Three Side Seal Pouch',supply_form:'three_side_seal_pouch',constructions:[{id:'p',name:'Pouch laminate'}]}];
+      createRoot(document.getElementById('app')!).render(<QuickQuoteWorkbench sup={{}} frame={{templates}} manualFamilies={[]} starkSalesQuote />);
     `},
     plugins:[{name:'mock-server-actions',setup(plugin) {
       plugin.onResolve({filter:/^@\/features\/(quotes|packaging)\/server\//},()=>({path:'quick-quote-actions',namespace:'fixture'}));
@@ -70,6 +70,11 @@ async function run() {
         await expect(offers.getByText(/200\.01 kg/)).toBeVisible();
         await expect(offers.getByText(/1,92,865/)).toBeVisible();
         await expect(offers.getByText(/1,168\.21/)).toBeVisible();
+        await expect(offers.getByText(/₹1\.21/)).toBeVisible();
+        await expect(offers.getByText(/₹1\.16/)).toBeVisible();
+        const basis=page.getByLabel('Quote customer by');
+        await expect(basis).toHaveValue('kg');
+        await basis.selectOption('pcs');
         await expect(offers.getByText(/259\.24 kg/)).toBeVisible();
         await expect(offers.getByText(/2,50,000/)).toBeVisible();
         await expect(offers.getByText('Requested',{exact:true})).toBeVisible();
@@ -88,18 +93,33 @@ async function run() {
         const saved=await page.evaluate(()=>window.__estimate[0]);
         assert.equal(saved.quantity,192865);
         assert.equal(saved.input.quantity,192865);
+        assert.equal(saved.input.customer_quote_unit,'pcs');
         assert.equal(saved.price,result.selling_price.unit_price);
         assert.deepEqual(saved.rollDisplay,{weightKg:200.01,ratePerKg:1168.21});
         await page.getByRole('button',{name:'Remove',exact:true}).click();
         await page.getByRole('button',{name:'Resume Estimate',exact:true}).click();
         await page.getByRole('button',{name:/Call estimate · /}).click();
         await expect(summary).toBeVisible();
+        await expect(page.getByText('Quote by: Pieces (roll repeats)')).toBeVisible();
         await qty.fill('1');
         await calculate.click();
         await expect(offers.getByText('Minimum order',{exact:true})).toBeVisible();
         await expect(offers.getByText(/31\.11 kg/)).toBeVisible();
         await expect(offers.getByText(/30,001/)).toBeVisible();
         await expect(offers.getByText(/1,832\.27/)).toBeVisible();
+        await page.getByRole('button',{name:'Center Seal Roll'}).click();
+        await page.getByLabel(/Choose one quantity unit/).selectOption('pcs');
+        await qty.fill('192865');
+        await calculate.click();
+        await expect(basis).toHaveValue('kg');
+        await expect(offers.getByText(/₹1\.16/)).toBeVisible();
+        assert.equal(await page.evaluate(()=>window.__engineQuantity),192865);
+        await page.getByRole('button',{name:'Add Selected Price to Internal Basket'}).click();
+        await page.getByRole('button',{name:'Save Estimate',exact:true}).click();
+        await expect(page.getByText('Quote by: Kilograms (kg)')).toBeVisible();
+        const kg=await page.evaluate(()=>window.__estimate[1]);
+        assert.equal(kg.input.customer_quote_unit,'kg');
+        assert.equal(kg.input.quantity,192865);
         await page.getByRole('button',{name:'Three Side Seal Pouch'}).click();
         const pouchWidth=page.getByLabel('Finished pouch width (mm)',{exact:true});
         const pouchHeight=page.getByLabel('Finished pouch height (mm)',{exact:true});
@@ -113,6 +133,7 @@ async function run() {
         if(!mobile) await expect(offers.getByRole('columnheader',{name:'Quantity (pcs)'})).toBeVisible();
         else await expect(offers.getByText(/5,000 pcs/)).toBeVisible();
         await expect(offers.getByText(/22\.1 kg/)).toHaveCount(0);
+        await expect(basis).toHaveCount(0);
         console.log(`${device}: requested roll, alternative, MOQ, estimate save/resume, governed engine input and piece-priced pouch passed`);
       } finally { await context.close(); }
     }

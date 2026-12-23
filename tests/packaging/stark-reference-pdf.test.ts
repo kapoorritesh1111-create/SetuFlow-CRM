@@ -241,7 +241,7 @@ test('quoting by weight keeps billed kg and estimated production units separate 
   const perPiece = build([{ ...line, frame_customer_unit:'pcs' }]);
   assert.equal(perPiece.subtotal, rolled.subtotal);
   assert.deepEqual(perPiece.lineItems[0].packagingDisplay, {
-    quantityLabel:'1,92,865 pcs', estimatedOutputLabel:null, rate:line.unit_price, unit:'pcs',
+    quantityLabel:'1,92,865 pcs', estimatedOutputLabel:'Pieces are printed repeats supplied on a roll.', rate:line.unit_price, unit:'pcs',
   });
   const oldNoWeight = build([{ ...line, frame_weight_kg:'' }]);
   assert.equal(oldNoWeight.subtotal, rolled.subtotal);

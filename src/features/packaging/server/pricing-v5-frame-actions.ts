@@ -8,6 +8,7 @@ import { createServiceRoleClient } from '@/lib/supabase/service-role';
 import { loadPricingContextV5 } from '@/lib/packaging-pricing-v5/repository';
 import { calculateFrameFamilyPriceReviewV5, type FrameFamilyPricingInputV5 } from '@/lib/packaging-pricing-v5/frame-family-cost-core';
 import type { FrameFamilySupplyFormV5 } from '@/lib/packaging-pricing-v5/frame-family-geometry';
+import { isCustomerQuoteUnit, isDualUnitRollForm } from '@/lib/packaging-pricing-v5/customer-quote-unit';
 import { customerVolumeSuggestions } from '@/lib/packaging-pricing-v5/volume-suggestions';
 
 import { frameBandOfferQuantities, minimumFrameQuantityForRun } from '@/lib/packaging-pricing-v5/frame-commercial-quantity';
@@ -182,7 +183,26 @@ export async function savePackagingFramePricingV5QuoteLine(params:{
       .select('id,name,is_quoteable').eq('organization_id',organizationId).eq('id',params.familyId).eq('is_active',true).maybeSingle();
     if(!family?.id||!family.is_quoteable) return {ok:false,error:'This packaging family is not currently quoteable.'};
 
-    const sales=safeProjection(result,suggestions,smartMoq);
+    const { customer_quote_unit: requestedUnit, ...pricingInput } = params.input;
+    const eligible = organizationId===STARK_FRAME_PRICING_ORG_ID && isDualUnitRollForm(result.supply_form);
+    if(requestedUnit!==undefined && (!eligible||!isCustomerQuoteUnit(requestedUnit))) {
+      return {ok:false,error:'This quotation unit is available only for Center Seal and Three Side Seal rolls in Stark Packmate.'};
+    }
+    let customerUnit = requestedUnit;
+    if(eligible && customerUnit===undefined && params.lineId){
+      const previous = await supabase.from('quote_line_items')
+        .select('pricing_breakdown_json').eq('quote_id',quote.id).eq('id',params.lineId).maybeSingle();
+      if(previous.error) return {ok:false,error:'Could not verify the existing quotation unit.'};
+      const savedUnit = previous.data?.pricing_breakdown_json?.customer_quote_unit;
+      if(isCustomerQuoteUnit(savedUnit)) customerUnit = savedUnit;
+    }
+    if(customerUnit==='kg' && !(Number(result.roll_weight?.finished_weight_kg)>0)) {
+      return {ok:false,error:'A positive finished roll weight is required for a kilogram quote.'};
+    }
+    const sales={
+      ...safeProjection(result,suggestions,smartMoq),
+      ...(customerUnit ? {customer_quote_unit:customerUnit} : {}),
+    };
     const inputSnapshot={
       engine_version:5,
       family_id:family.id,
@@ -191,8 +211,8 @@ export async function savePackagingFramePricingV5QuoteLine(params:{
       template_name:context.template.name,
       template_version:5,
       calculation_engine_key:'frame_formula_v5',
-      input:params.input,
-      source_hash:sourceHash({templateId:context.template.id,input:params.input,result}),
+      input:pricingInput,
+      source_hash:sourceHash({templateId:context.template.id,input:pricingInput,result}),
     };
     const hash=inputSnapshot.source_hash;
     const description=`${result.supply_form.includes('three_side')?'3 Side Seal':'Center Seal'} · ${result.supply_form.endsWith('pouch')?'Pouch Form':'Roll Form'}${params.input.selected_charge_codes?.includes('EXTRA_ZIPPER')?' with Zipper':''} · ${result.geometry.entered_width_mm} × ${result.geometry.entered_height_mm} mm`;
