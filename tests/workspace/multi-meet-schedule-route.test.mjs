@@ -14,7 +14,7 @@ test('actual production Calendar route uses four distinct fragment-only emails, 
  Object.assign(process.env,settings);const prior=globalThis.fetch;
  const state={event:null,attendees:[],mail:[],proofs:new Map(),enabled:true,reminders:[]};
  t.after(()=>{globalThis.fetch=prior;for(const [k,v] of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;delete globalThis.__meetV3Fixture;});
- const db={from(table){return {filters:{},op:null,value:null,eq(k,v){this.filters[k]=v;return this;},select(){return this;},in(){return this;},order(){return this;},limit(){return this;},insert(v){this.op='insert';this.value=v;return this;},update(v){this.op='update';this.value=v;return this;},single(){return this.result();},maybeSingle(){return this.result();},then(a,b){return Promise.resolve(this.result()).then(a,b);},result(){
+ const db={rpc(name,args){assert.equal(name,'setu_workspace_calendar_owner_v3');assert.equal(args.ev,state.event.id);assert.equal(args.actor,owner);assert.equal(args.org,org);if(args.op==='edit'){state.event={...state.event,title:args.data.title};return {data:{edited:true}};}if(state.attendees.length>=4)return {data:{error:'capacity'}};const id=randomUUID();state.attendees.push({id,event_id:state.event.id,email:args.data.email,organization_id:org,attendee_type:'required',response_token:randomUUID()});return {data:{attendeeId:id}};},from(table){return {filters:{},op:null,value:null,eq(k,v){this.filters[k]=v;return this;},select(){return this;},in(){return this;},order(){return this;},limit(){return this;},insert(v){this.op='insert';this.value=v;return this;},update(v){this.op='update';this.value=v;return this;},single(){return this.result();},maybeSingle(){return this.result();},then(a,b){return Promise.resolve(this.result()).then(a,b);},result(){
   if(table==='organization_member_product_access')return {data:{mail_enabled:state.enabled}};
   if(table==='org_module_grants')return {data:{enabled:true}};
   if(table==='calendar_events'){
@@ -43,7 +43,7 @@ test('actual production Calendar route uses four distinct fragment-only emails, 
   throw Error('Unexpected external route');
  };
  const guests=Array.from({length:4},(_,i)=>'guest'+i+'@example.invalid');
- const req=()=>new Request(origin+'/api/workspace/calendar/meet-v3',{method:'POST',headers:{origin,'sec-fetch-site':'same-origin','content-type':'application/json','x-vercel-oidc-token':'fake.workload.token'},body:JSON.stringify({title:'Synthetic meeting',guests,optionalGuests:[guests[3]],description:'Synthetic agenda',location:'Test location',showAs:'tentative',reminderMinutes:15,reminderChannels:['in_app','email'],timezone:'UTC',localStartsAt:start,localEndsAt:end})});
+ const req=(overrides={})=>new Request(origin+'/api/workspace/calendar/meet-v3',{method:'POST',headers:{origin,'sec-fetch-site':'same-origin','content-type':'application/json','x-vercel-oidc-token':'fake.workload.token'},body:JSON.stringify({title:'Synthetic meeting',guests,optionalGuests:[guests[3]],description:'Synthetic agenda',location:'Test location',showAs:'tentative',reminderMinutes:15,reminderChannels:['in_app','email'],timezone:'UTC',localStartsAt:start,localEndsAt:end,...overrides})});
  state.enabled=false;assert.equal((await POST(req())).status,404);assert.equal(state.event,null);
  state.enabled=true;const r=await POST(req());const data=await r.json();assert.equal(r.status,201);assert.equal(data.invitation.status,'accepted');assert.equal(state.mail.length,4);
  assert.equal(state.event.description,'Synthetic agenda');assert.equal(state.event.location,'Test location');assert.equal(state.event.show_as,'tentative');assert.equal(state.attendees[3].attendee_type,'optional');assert.equal(state.reminders.length,2);assert.equal(state.proofs.size,4);assert.equal(new Set(state.proofs.values()).size,4);
@@ -52,6 +52,13 @@ test('actual production Calendar route uses four distinct fragment-only emails, 
   assert.match(m.html,new RegExp(guestOrigin+'/join/'+state.event.id+'#invite='+p));
   for(const [id,proof] of state.proofs){if(id!==a.id)assert.ok(!m.html.includes(proof));assert.ok(!Buffer.from(m.attachments[0].content,'base64').toString().includes(proof));assert.ok(!JSON.stringify(state.event).includes(proof));assert.ok(!JSON.stringify(data).includes(proof));}
  }
+ // Forward a separately created empty native event, preserving one new recipient only.
+ state.attendees=[];state.mail=[];state.proofs.clear();
+ const empty=await POST(req({guests:[],optionalGuests:[]}));assert.equal(empty.status,201);
+ const edited=await POST(req({operation:'edit',eventId:state.event.id,title:'Updated title'}));assert.equal(edited.status,200);assert.equal(state.event.title,'Updated title');
+ const forwarded=await POST(req({operation:'forward',eventId:state.event.id,email:'newguest@example.invalid'}));assert.equal(forwarded.status,200);assert.equal((await forwarded.json()).invitation.status,'accepted');assert.equal(state.mail.length,1);
+ assert.equal(state.mail[0].to[0],'newguest@example.invalid');assert.match(state.mail[0].html,new RegExp(guestOrigin+'/join/'+state.event.id+'#invite='));
+
 });
 
-test('desktop and mobile new editors use native Meet toggle and guarded route',()=>{for(const path of ['src/features/calendar/components/calendar-batch1-workspace.tsx','src/features/calendar/components/mobile-calendar-workspace.tsx']){const src=readFileSync(path,'utf8');assert.match(src,/nativeAllowed\?'setu_meet'/);assert.match(src,/role="switch" checked=\{provider==='setu_meet'\}/);assert.match(src,/\/api\/workspace\/calendar\/meet-v3/);assert.match(src,/!nativeMeetAvailable/);}});
+test('desktop and mobile new editors use native Meet toggle and guarded route',()=>{for(const path of ['src/features/calendar/components/calendar-batch1-workspace.tsx','src/features/calendar/components/mobile-calendar-workspace.tsx']){const src=readFileSync(path,'utf8');assert.match(src,/nativeAllowed\?'setu_meet'/);assert.match(src,/role="switch" disabled=\{nativeExisting\} checked=\{provider==='setu_meet'\}/);assert.match(src,/\/api\/workspace\/calendar\/meet-v3/);assert.match(src,/!nativeMeetAvailable/);}});

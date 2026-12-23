@@ -5,7 +5,9 @@ export function standaloneCalendarEvent(event: any) {
   const fields = ['id','title','description','location','starts_at','ends_at','timezone','is_all_day','status','visibility','show_as','meeting_provider','recurrence_rule','recurrence_series_id','recurrence_original_start','recurrence_virtual','source_event_id','series_recurrence_rule'];
   const result = Object.fromEntries(fields.map(key=>[key,event[key]]));
   const protectedGuest=event.meeting_metadata?.crm_guest_meeting_preview===true||event.meeting_metadata?.external_guest_manual_pilot===true||event.meeting_metadata?.external_guest_email_pilot===true;
-  result.meeting_url = protectedGuest?null:safeCalendarUrl(event.meeting_url);
+  const nativeMeet=event.mail_private===true&&event.visibility==='private'&&event.meeting_metadata?.setu_meet_v3===true&&event.meeting_provider==='custom'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(event.id)&&event.meeting_url==='/meet/event/'+event.id;
+  result.meeting_url = protectedGuest?null:nativeMeet?event.meeting_url:safeCalendarUrl(event.meeting_url);
+  if(nativeMeet&&!protectedGuest)result.meeting_metadata={setu_meet_v3:true};
   result.calendar_attendees = (event.calendar_attendees ?? []).map((row:any)=>({email:row.email,name:row.name,attendee_type:row.attendee_type,rsvp_status:row.rsvp_status,responded_at:row.responded_at}));
   result.calendar_reminders = (event.calendar_reminders ?? []).map((row:any)=>({minutes_before:row.minutes_before,channel:row.channel}));
   result.calendar_event_links = [];

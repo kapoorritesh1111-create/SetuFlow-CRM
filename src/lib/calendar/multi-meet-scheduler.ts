@@ -9,8 +9,8 @@ const reply=(code:number,body?:object)=>body?Response.json(body,{status:code,hea
 const address=/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$/;
 const uid=/^[a-f0-9-]{36}$/;
 const jwt=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCalendarDb,fetcher=(...args)=>fetch(...args),deliver=deliverCalendarInvitations,preflight=preflightScopedCalendarSender,now=Date.now}:{
- env:NodeJS.ProcessEnv;loadWorkspace:()=>Promise<any>;verifySession:(id:string)=>Promise<boolean>;loadCalendarDb:()=>Promise<any>;fetcher?:typeof fetch;deliver?:typeof deliverCalendarInvitations;preflight?:typeof preflightScopedCalendarSender;now?:()=>number;
+export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCalendarDb,loadAdminDb,fetcher=(...args)=>fetch(...args),deliver=deliverCalendarInvitations,preflight=preflightScopedCalendarSender,now=Date.now}:{
+ env:NodeJS.ProcessEnv;loadWorkspace:()=>Promise<any>;verifySession:(id:string)=>Promise<boolean>;loadCalendarDb:()=>Promise<any>;loadAdminDb?:()=>any;fetcher?:typeof fetch;deliver?:typeof deliverCalendarInvitations;preflight?:typeof preflightScopedCalendarSender;now?:()=>number;
 }){
  return async(req:Request)=>{
   try{
@@ -30,6 +30,58 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
    const stream=req.body?.getReader();if(!stream)return reply(400);
    let chunks:Uint8Array[]=[],size=0;try{for(;;){const {value,done}=await stream.read();if(done)break;size+=value.length;if(size>8192){await stream.cancel();return reply(400);}chunks.push(value);}}finally{stream.releaseLock();}
    const b=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(Buffer.concat(chunks)));
+   const domains=JSON.parse(env.SETU_WORKSPACE_MEET_RESEND_DOMAIN_IDS??'{}');
+   const verifySender=async(sender:string)=>{
+    try{const domain=sender.split('@').at(-1)??'',id=domains[domain];
+     if(!['setuflowcrm.com','setugroups.com'].includes(domain)||!uid.test(id)||!env.RESEND_API_KEY)return false;
+     const r=await fetcher('https://api.resend.com/domains/'+id,{method:'GET',headers:{Authorization:'Bearer '+env.RESEND_API_KEY},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(4500)});
+     const d=r.ok?await r.json():null;return d?.id===id&&d.name===domain&&d.status==='verified'&&d.capabilities?.sending==='enabled'&&d.click_tracking===false;
+    }catch{return false;}
+   };
+   const organizerName=w.profile?.full_name??'SETU Calendar';
+
+   if(b?.operation==='edit'||b?.operation==='forward'){
+    if(!uid.test(b.eventId)||!loadAdminDb)return reply(404);
+    const eventId=b.eventId;
+    const {data:event,error}=await db.from('calendar_events').select('*,calendar_attendees(*)').eq('id',eventId).eq('owner_user_id',ownerId).eq('organization_id',organizationId).single();
+    if(error||event?.mail_private!==true||event?.visibility!=='private'||event?.meeting_metadata?.setu_meet_v3!==true||event?.meeting_url!=='/meet/event/'+eventId||event.status!=='confirmed')return reply(404);
+    const admin=loadAdminDb();if(!admin)return reply(503);
+    let payload:any;
+    if(b.operation==='edit'){
+     const start=localDateTimeToUtc(b.localStartsAt,b.timezone),end=localDateTimeToUtc(b.localEndsAt,b.timezone);
+     if(!start||!end||!isValidTimeZone(b.timezone)||typeof b.title!=='string'||!b.title.trim()||b.title.length>128||/[\p{C}\p{Zl}\p{Zp}]/u.test(b.title))return reply(400,{error:'Enter valid meeting dates and title.'});
+     payload={title:b.title.trim(),startsAt:start.toISOString(),endsAt:end.toISOString(),timezone:b.timezone,description:b.description,location:b.location,showAs:b.showAs,reminderMinutes:b.reminderMinutes,reminderChannels:b.reminderChannels};
+    }else{
+     if(typeof b.email!=='string'||!address.test(b.email.trim()))return reply(400,{error:'Enter the guest email address.'});
+     payload={email:b.email.trim().toLowerCase()};
+    }
+    const sender=b.operation==='forward'?await preflight({organization_id:organizationId,owner_user_id:ownerId},organizerName,verifySender):null;
+    if(b.operation==='forward'&&!sender)return reply(409,{error:'No verified SETU invitation sender. No guest was added.'});
+    const {data:changed,error:changeError}=await admin.rpc('setu_workspace_calendar_owner_v3',{ev:eventId,org:organizationId,actor:ownerId,op:b.operation,data:payload});
+    if(changeError)return reply(503,{error:'Meeting update could not be confirmed.'});
+    if(!changed)return reply(404);
+    if(changed.error){const messages:Record<string,string>={closed:'This meeting has ended.',already_invited:'This guest is already on the meeting. Ask them to use their original invitation.',capacity:'This meeting already has four guests.',invite_exists:'Guests have already been invited. Rescheduling and cancellation with sent invitations are not yet supported.',started:'A meeting can be edited before its joining window opens.',invalid:'Check the meeting dates and details.'};return reply(409,{error:messages[changed.error]??'Meeting update not available.'});}
+    if(b.operation==='edit')return changed.edited===true?reply(200,{edited:true}):reply(503);
+    if(!uid.test(changed.attendeeId))return reply(503);
+    const gateway=async(operation:string,input:object={})=>{
+     const r=await fetcher('https://sjzfzloggabsmcuxktnl.supabase.co/functions/v1/setu-workspace-meet-v3',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({eventId,ownerId,organizationId,operation,input}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
+     return r.ok?await r.json():null;
+    };
+    const result=(status:string)=>reply(200,{invitation:{status}});
+    try{
+     const opened=await gateway('open',{name:organizerName});if(opened?.eventId!==eventId||opened.ownerId!==ownerId||opened.organizationId!==organizationId)return result('not_sent');
+     const {data:current,error:currentError}=await db.from('calendar_events').select('*,calendar_attendees(*)').eq('id',eventId).eq('owner_user_id',ownerId).eq('organization_id',organizationId).single();
+     if(currentError||current?.meeting_metadata?.setu_meet_v3!==true||current?.status!=='confirmed')return result('not_sent');
+     const attendee=current.calendar_attendees?.find((a:any)=>a.id===changed.attendeeId&&a.email===payload.email);
+     if(!attendee)return result('not_sent');
+     const delivered=await deliver({db,event:{...current,calendar_attendees:[attendee]},organizerName,organizerEmail:sender??'',origin:url.origin,action:'request',outsideMeet:{
+      approvedGuestOrigin:origin,productionMultiMeet:true,outsideAttendeeIds:new Set([attendee.id]),
+      clickTrackingDisabled:async address=>address===sender&&await verifySender(address),
+      perRecipientLink:async(id,email)=>{if(id!==eventId||email!==payload.email)return null;const proof=await gateway('invite',{attendeeId:attendee.id});return proof?.invitation?calendarGuestEmailLink(origin+'/join/'+eventId+'#invite='+proof.invitation,origin,eventId):null;}
+     }});
+     return result(delivered.ok&&delivered.sent===1?'accepted':delivered.outsideSubmissionAttempted?'not_confirmed':'not_sent');
+    }catch{return result('not_confirmed');}
+   }
    if(!b||typeof b.title!=='string'||!b.title.trim()||b.title.length>128||/[\p{C}\p{Zl}\p{Zp}]/u.test(b.title)||!Array.isArray(b.guests)||b.guests.length>4||b.guests.some((x:unknown)=>typeof x!=='string'||!address.test(x.trim()))||!isValidTimeZone(b.timezone))return reply(400,{error:'Enter a title and up to four guest email addresses.'});
    const guests=[...new Set<string>(b.guests.map((x:string)=>x.trim().toLowerCase()))];
    const optionalGuests=b.optionalGuests??[];
@@ -41,15 +93,6 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
    if(guests.length!==b.guests.length)return reply(400,{error:'Guest addresses must be distinct.'});
    const start=localDateTimeToUtc(b.localStartsAt,b.timezone),end=localDateTimeToUtc(b.localEndsAt,b.timezone);
    if(!start||!end||+start<now()-60_000||+end<=+start||+end-+start>4*60*60_000)return reply(400,{error:'Choose a meeting lasting up to four hours.'});
-   const domains=JSON.parse(env.SETU_WORKSPACE_MEET_RESEND_DOMAIN_IDS??'{}');
-   const verifySender=async(sender:string)=>{
-    try{const domain=sender.split('@').at(-1)??'',id=domains[domain];
-     if(!['setuflowcrm.com','setugroups.com'].includes(domain)||!uid.test(id)||!env.RESEND_API_KEY)return false;
-     const r=await fetcher('https://api.resend.com/domains/'+id,{method:'GET',headers:{Authorization:'Bearer '+env.RESEND_API_KEY},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(4500)});
-     const d=r.ok?await r.json():null;return d?.id===id&&d.name===domain&&d.status==='verified'&&d.capabilities?.sending==='enabled'&&d.click_tracking===false;
-    }catch{return false;}
-   };
-   const organizerName=w.profile?.full_name??'SETU Calendar';
    const sender=guests.length?await preflight({organization_id:organizationId,owner_user_id:ownerId},organizerName,verifySender):null;
    if(guests.length&&!sender)return reply(409,{error:'No verified SETU invitation sender. No meeting created.'});
    const eventId=randomUUID(),path='/meet/event/'+eventId;
