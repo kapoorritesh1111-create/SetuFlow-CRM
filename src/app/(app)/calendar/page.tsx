@@ -50,7 +50,7 @@ export default async function CalendarPage({ searchParams }: { searchParams?: Re
     await canShowOwnerMeetings(headers().get('host'),workspace);
   return <>
     {multiMeetEnabled ? <MultiMeetScheduler /> : scheduleEnabled && <CrmMeetScheduler />}
-    <div className="md:hidden"><MobileCalendarWorkspace mailOnly={mailOnly} /></div>
-    <div className="hidden h-full md:block"><CalendarBatchOneWorkspace userName={userName} mailOnly={mailOnly} /></div>
+    <div className="md:hidden"><MobileCalendarWorkspace mailOnly={mailOnly} nativeMeetAvailable={multiMeetEnabled} /></div>
+    <div className="hidden h-full md:block"><CalendarBatchOneWorkspace userName={userName} mailOnly={mailOnly} nativeMeetAvailable={multiMeetEnabled} /></div>
   </>;
 }

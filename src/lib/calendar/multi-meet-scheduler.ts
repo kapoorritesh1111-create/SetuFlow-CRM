@@ -28,10 +28,16 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
    ]);
    if(access.error||grant.error||access.data?.mail_enabled!==true||grant.data?.enabled!==true||!await resolveUserMailbox(db,organizationId,ownerId))return reply(404);
    const stream=req.body?.getReader();if(!stream)return reply(400);
-   let chunks:Uint8Array[]=[],size=0;try{for(;;){const {value,done}=await stream.read();if(done)break;size+=value.length;if(size>3072){await stream.cancel();return reply(400);}chunks.push(value);}}finally{stream.releaseLock();}
+   let chunks:Uint8Array[]=[],size=0;try{for(;;){const {value,done}=await stream.read();if(done)break;size+=value.length;if(size>8192){await stream.cancel();return reply(400);}chunks.push(value);}}finally{stream.releaseLock();}
    const b=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(Buffer.concat(chunks)));
    if(!b||typeof b.title!=='string'||!b.title.trim()||b.title.length>128||/[\p{C}\p{Zl}\p{Zp}]/u.test(b.title)||!Array.isArray(b.guests)||b.guests.length>4||b.guests.some((x:unknown)=>typeof x!=='string'||!address.test(x.trim()))||!isValidTimeZone(b.timezone))return reply(400,{error:'Enter a title and up to four guest email addresses.'});
    const guests=[...new Set<string>(b.guests.map((x:string)=>x.trim().toLowerCase()))];
+   const optionalGuests=b.optionalGuests??[];
+   const textOK=(x:unknown,max:number)=>x===undefined||(typeof x==='string'&&x.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(x));
+   if(!Array.isArray(optionalGuests)||optionalGuests.some((x:unknown)=>typeof x!=='string'||!guests.includes(x))||!textOK(b.description,2000)||!textOK(b.location,256)||b.showAs!==undefined&&!['busy','free','tentative','out_of_office','working_elsewhere'].includes(b.showAs))return reply(400,{error:'Check the meeting details and optional attendee addresses.'});
+   const reminder=b.reminderMinutes,channels=b.reminderChannels??['in_app'];
+   if(reminder!==undefined&&(!Number.isInteger(reminder)||reminder<0||reminder>10080||!Array.isArray(channels)||!channels.length||channels.some((x:unknown)=>x!=='in_app'&&x!=='email')))return reply(400,{error:'Choose a valid reminder.'});
+
    if(guests.length!==b.guests.length)return reply(400,{error:'Guest addresses must be distinct.'});
    const start=localDateTimeToUtc(b.localStartsAt,b.timezone),end=localDateTimeToUtc(b.localEndsAt,b.timezone);
    if(!start||!end||+start<now()-60_000||+end<=+start||+end-+start>4*60*60_000)return reply(400,{error:'Choose a meeting lasting up to four hours.'});
@@ -51,14 +57,16 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
     const r=await fetcher('https://sjzfzloggabsmcuxktnl.supabase.co/functions/v1/setu-workspace-meet-v3',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({eventId,ownerId,organizationId,operation,input}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
     return r.ok?await r.json():null;
    };
-   const payload={id:eventId,owner_user_id:ownerId,created_by:ownerId,organization_id:organizationId,title:b.title.trim(),timezone:b.timezone,starts_at:start.toISOString(),ends_at:end.toISOString(),is_all_day:false,mail_private:true,visibility:'private',status:'confirmed',show_as:'busy',meeting_provider:'custom',meeting_url:path,ics_sequence:0,meeting_metadata:{setu_meet_v3:true}};
+   const payload={id:eventId,owner_user_id:ownerId,created_by:ownerId,organization_id:organizationId,title:b.title.trim(),timezone:b.timezone,starts_at:start.toISOString(),ends_at:end.toISOString(),is_all_day:false,mail_private:true,visibility:'private',status:'confirmed',show_as:b.showAs??'busy',description:b.description??null,location:b.location??null,meeting_provider:'custom',meeting_url:path,ics_sequence:0,meeting_metadata:{setu_meet_v3:true}};
    const created=await db.from('calendar_events').insert(payload).select('id').single();
    if(created.error||created.data?.id!==eventId)return reply(503,{error:'Calendar event not confirmed.'});
-   const result=(status:string,sent=0)=>reply(201,{event:{id:eventId,meeting_url:path,starts_at:payload.starts_at,ends_at:payload.ends_at},invitation:{status,sent,total:guests.length}});
+   let warning:string|undefined;
+   if(reminder!==undefined){try{const {error}=await db.from('calendar_reminders').insert([...new Set<string>(channels)].map(channel=>({organization_id:organizationId,event_id:eventId,channel,minutes_before:reminder})));if(error)warning='Meeting saved, but the reminder was not confirmed.';}catch{warning='Meeting saved, but the reminder was not confirmed.';}}
+   const result=(status:string,sent=0)=>reply(201,{warning,event:{id:eventId,meeting_url:path,starts_at:payload.starts_at,ends_at:payload.ends_at},invitation:{status,sent,total:guests.length}});
    try{
     const opened=await gateway('open',{name:organizerName});if(opened?.eventId!==eventId||opened.ownerId!==ownerId||opened.organizationId!==organizationId)return result('not_sent');
     if(!guests.length)return result('not_needed');
-    const insert=await db.from('calendar_attendees').insert(guests.map(email=>({event_id:eventId,organization_id:organizationId,email,attendee_type:'required'})));
+    const insert=await db.from('calendar_attendees').insert(guests.map(email=>({event_id:eventId,organization_id:organizationId,email,attendee_type:optionalGuests.includes(email)?'optional':'required'})));
     if(insert.error)return result('not_sent');
     const {data:event,error}=await db.from('calendar_events').select('*,calendar_attendees(*)').eq('id',eventId).eq('owner_user_id',ownerId).eq('organization_id',organizationId).single();
     if(error||event?.mail_private!==true||event?.meeting_metadata?.setu_meet_v3!==true||event.meeting_url!==path||event.calendar_attendees?.length!==guests.length||event.calendar_attendees.some((a:any)=>!guests.includes(a.email)||!uid.test(a.id)))return result('not_sent');
