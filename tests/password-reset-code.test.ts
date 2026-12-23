@@ -66,3 +66,16 @@ test('recovery email link carries no credential and passive visit redirects befo
   assert.ok(route.indexOf('if (credentialSetupFlow && !token_hash && !code) return recoveryPage();') < route.indexOf('const supabase = await createClient();'));
   assert.match(route, /if \(credentialSetupFlow\) return recoveryPage\(\)/);
 });
+
+test('login reset request feedback stays in the password-help form with a clear continuation', () => {
+  const login = readFileSync('src/features/auth/components/login-form.tsx','utf8');
+  const panel = login.slice(login.indexOf('Password help'));
+  assert.match(login, /const \[resetState, setResetState\]/);
+  assert.match(panel, /setResetPending\(true\)/);
+  assert.match(panel, /finally \{ setResetPending\(false\); \}/);
+  assert.match(panel, /Reset request failed/);
+  assert.match(panel, /Check your email/);
+  assert.match(panel, /Request submitted/);
+  assert.match(panel, /Continue to reset password/);
+  assert.doesNotMatch(panel, /\bsetState\(\(await requestPasswordReset/);
+});

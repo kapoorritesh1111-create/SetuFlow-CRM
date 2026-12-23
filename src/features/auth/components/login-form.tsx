@@ -26,11 +26,12 @@ function InputIcon({ children }: { children: React.ReactNode }) {
 export function LoginForm({ next = '' }: { next?: string }) {
   const [state, setState] = useState<LoginState>({});
   const [resetEmail, setResetEmail] = useState('');
+  const [resetState, setResetState] = useState<{ error?: string; success?: string }>({});
   const [showPassword, setShowPassword] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
   const [isOtpPending, startOtpTransition] = useTransition();
-  const [isResetPending, startResetTransition] = useTransition();
+  const [isResetPending, setResetPending] = useState(false);
 
   if (state.mfa) {
     return (
@@ -119,17 +120,26 @@ export function LoginForm({ next = '' }: { next?: string }) {
         {resetOpen ? (
           <form className="space-y-3 border-t border-slate-100 bg-slate-50 px-5 py-4" onSubmit={(event) => {
             event.preventDefault();
-            startResetTransition(() => { void (async () => setState((await requestPasswordReset(resetEmail)) ?? {}))(); });
+            if (isResetPending) return;
+            setResetState({});
+            setResetPending(true);
+            void (async () => {
+              try { setResetState((await requestPasswordReset(resetEmail)) ?? {}); }
+              catch { setResetState({ error: 'Unable to request reset instructions. Please try again.' }); }
+              finally { setResetPending(false); }
+            })();
           }}>
             <div className="space-y-2">
               <FieldLabel htmlFor="resetEmail" label="Account email" />
               <div className="relative">
                 <InputIcon><Mail className="h-3.5 w-3.5" /></InputIcon>
-                <input id="resetEmail" type="email" name="resetEmail" placeholder="you@example.com" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} required autoComplete="email" className="min-h-12 w-full rounded-2xl border border-slate-200 bg-white py-3 pl-12 pr-4 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-accent-500 focus:ring-4 focus:ring-accent-500/10" />
+                <input id="resetEmail" type="email" name="resetEmail" placeholder="you@example.com" value={resetEmail} onChange={(e) => { setResetEmail(e.target.value); setResetState({}); }} disabled={isResetPending} required autoComplete="email" className="min-h-12 w-full rounded-2xl border border-slate-200 bg-white py-3 pl-12 pr-4 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-accent-500 focus:ring-4 focus:ring-accent-500/10" />
               </div>
             </div>
-            <button type="submit" disabled={isResetPending} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-brand-700/15 bg-white px-4 py-3 text-sm font-bold text-brand-700 transition hover:bg-brand-700/5 disabled:opacity-60">{isResetPending ? 'Sending instructions...' : 'Send reset instructions'}<ArrowRight className="h-4 w-4" /></button>
-            <a href="/reset-password?mode=recovery" className="block text-center text-sm font-semibold text-brand-700">Already have a security code?</a>
+            {resetState.error ? <StateMessage title="Reset request failed" description={resetState.error} tone="danger" /> : null}
+            {resetState.success ? <StateMessage title="Check your email" description={resetState.success + ' Use the newest email, including its security code, then continue below.'} tone="success" /> : null}
+            <button type="submit" disabled={isResetPending || Boolean(resetState.success)} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-brand-700/15 bg-white px-4 py-3 text-sm font-bold text-brand-700 transition hover:bg-brand-700/5 disabled:opacity-60">{isResetPending ? 'Sending instructions...' : resetState.success ? 'Request submitted' : 'Send reset instructions'}<ArrowRight className="h-4 w-4" /></button>
+            <a href="/reset-password?mode=recovery" className={resetState.success ? 'block rounded-2xl bg-brand-700 px-4 py-3 text-center text-sm font-bold text-white' : 'block text-center text-sm font-semibold text-brand-700'}>{resetState.success ? 'Continue to reset password' : 'Already have a security code?'}</a>
           </form>
         ) : null}
       </div>
