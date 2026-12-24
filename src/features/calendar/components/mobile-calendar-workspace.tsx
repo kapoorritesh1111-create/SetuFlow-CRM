@@ -12,6 +12,7 @@ import { NativeMeetForward } from './native-meet-forward';
 import { CalendarPeopleInput } from './calendar-people-input';
 import { calendarEventDateKey, formatCalendarTime, nominalDateFromKey, nominalDateInZone, nominalDateKey as localDateKey, roundCalendarInstant, safeCalendarTimeZone } from '@/lib/calendar/display-timezone';
 import { useCalendarNow } from './use-calendar-now';
+import { CALENDAR_MEETING_SCHEDULED, ensureScheduledMeetingVisible, readScheduledMeetingFocus, type ScheduledMeetingFocus } from '@/lib/calendar/meeting-scheduled-refresh';
 import { MobileCommunicationDrawer } from '@/components/layout/mobile-communication-drawer';
 import mobileStyles from '@/components/layout/mobile-communication-surfaces.module.css';
 
@@ -115,26 +116,52 @@ export function MobileCalendarWorkspace({mailOnly=false,nativeMeetAvailable=fals
   const [anchorDate, setAnchorDate] = useState(() => nominalDateInZone(new Date(),'UTC'));
   const loadedInitialZone=useRef(false);
   const openedEventParam = useRef<string | null>(null);
+  const [scheduledFocus,setScheduledFocus]=useState<ScheduledMeetingFocus|null>(null);
+  const rootRef=useRef<HTMLDivElement|null>(null);
+  const loadSequence=useRef(0);
+  const pendingFocus=useRef<ScheduledMeetingFocus|null>(null);
 
-  async function load() {
+  async function load(focus?:ScheduledMeetingFocus) {
+    if(focus)pendingFocus.current=focus;
+    const requestedFocus=pendingFocus.current;const sequence=++loadSequence.current;
     setLoading(true);
     setLoadError('');
     try {
       const response = await fetch('/api/calendar', { cache: 'no-store' });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Unable to load calendar.');
-      setEvents(payload.events ?? []);
+      const loadedEvents:MobileEvent[]=payload.events??[];
+      const refreshedEvents=requestedFocus?await ensureScheduledMeetingVisible(loadedEvents,requestedFocus):loadedEvents;
+      if(sequence!==loadSequence.current)return;
+      setEvents(refreshedEvents);
       const zone=safeCalendarTimeZone(payload.preferences?.timezone,browserTimezone);
       setCalendarTimezone(zone);
       if(!loadedInitialZone.current){setAnchorDate(nominalDateInZone(new Date(),zone));loadedInitialZone.current=true;}
+      if(requestedFocus){
+        const event=refreshedEvents.find(item=>item.id===requestedFocus.eventId);
+        if(event){
+          setAnchorDate(nominalDateInZone(event.starts_at,zone));setSearch('');setViewMode('agenda');
+          setScheduledFocus({...requestedFocus,startsAt:event.starts_at,endsAt:event.ends_at});pendingFocus.current=null;
+        }else setLoadError('Meeting saved, but Calendar could not display it yet. Retry loading Calendar; do not schedule it again.');
+      }
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Unable to load calendar.');
+      if(sequence===loadSequence.current)setLoadError(requestedFocus?'Meeting saved, but Calendar could not refresh. Retry loading Calendar; do not schedule it again.':error instanceof Error ? error.message : 'Unable to load calendar.');
     } finally {
-      setLoading(false);
+      if(sequence===loadSequence.current)setLoading(false);
     }
   }
 
   useEffect(() => { void load(); }, []);
+  useEffect(()=>{
+    const onScheduled=(event:Event)=>{const focus=readScheduledMeetingFocus((event as CustomEvent).detail);if(focus)void load(focus);};
+    window.addEventListener(CALENDAR_MEETING_SCHEDULED,onScheduled);
+    return()=>window.removeEventListener(CALENDAR_MEETING_SCHEDULED,onScheduled);
+  },[]);
+  useEffect(()=>{
+    if(loading||!scheduledFocus||viewMode!=='agenda')return;
+    const frame=requestAnimationFrame(()=>rootRef.current?.querySelector<HTMLElement>('[data-calendar-event-id="'+scheduledFocus.eventId+'"]')?.scrollIntoView({block:'center'}));
+    return()=>cancelAnimationFrame(frame);
+  },[loading,scheduledFocus,viewMode]);
   useEffect(() => {
     if (params.get('compose') === '1') {
       setSelected(null);
@@ -195,15 +222,15 @@ export function MobileCalendarWorkspace({mailOnly=false,nativeMeetAvailable=fals
   function createEvent() { setSelected(null); setDraftStart(new Date()); setComposerOpen(true); setDetailOpen(false); }
   function openEvent(event: MobileEvent) { setSelected(event); setDraftStart(null); setDetailOpen(true); setComposerOpen(false); }
   function editEvent(event: MobileEvent) { setSelected(event); setDraftStart(null); setDetailOpen(false); setComposerOpen(true); }
-  function scrollToDate(date: Date) { setAnchorDate(startOfLocalDay(date)); setMenuOpen(false); setViewMode('agenda'); requestAnimationFrame(() => document.getElementById(`mobile-calendar-${localDateKey(date)}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }
+  function scrollToDate(date: Date) { setScheduledFocus(null);setAnchorDate(startOfLocalDay(date)); setMenuOpen(false); setViewMode('agenda'); requestAnimationFrame(() => document.getElementById(`mobile-calendar-${localDateKey(date)}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }
   function shiftPeriod(direction: number) {
-    const next = new Date(anchorDate);
+    setScheduledFocus(null);const next = new Date(anchorDate);
     if (viewMode === 'month') next.setMonth(next.getMonth() + direction);
     else next.setDate(next.getDate() + direction * 7);
     setAnchorDate(startOfLocalDay(next));
   }
 
-  return <div className={`${themeStyles.scope} min-h-screen bg-surface-1 pb-24 text-content-primary md:hidden`}>
+  return <div ref={rootRef} className={`${themeStyles.scope} min-h-screen bg-surface-1 pb-24 text-content-primary md:hidden`}>
     <header className={`${mobileStyles.header} sticky z-30 shadow-sm`}>
       <div className="relative bg-brand-800 text-white">
         <div className="flex h-14 items-center gap-2 px-3">
@@ -214,10 +241,10 @@ export function MobileCalendarWorkspace({mailOnly=false,nativeMeetAvailable=fals
         </div>
         <div className="px-3 pb-2 text-[11px] font-semibold text-white"><time suppressHydrationWarning dateTime={now.toISOString()}>Now {formatCalendarTime(now,calendarTimezone)}</time> · {calendarTimezone}</div>
         <div className="grid grid-cols-3 gap-1 px-3 pb-3">
-          {(['agenda','week','month'] as CalendarView[]).map(view => <button key={view} type="button" onClick={()=>setViewMode(view)} className={`h-9 rounded-lg text-xs font-bold capitalize ${viewMode===view?'bg-white text-brand-900':'bg-white/10 text-white'}`}>{view}</button>)}
+          {(['agenda','week','month'] as CalendarView[]).map(view => <button key={view} type="button" onClick={()=>{setScheduledFocus(null);setViewMode(view);}} className={`h-9 rounded-lg text-xs font-bold capitalize ${viewMode===view?'bg-white text-brand-900':'bg-white/10 text-white'}`}>{view}</button>)}
         </div>
         {searchOpen ? <div className="px-3 pb-3"><label className="flex h-10 items-center gap-2 rounded-xl bg-surface-1 px-3 text-content-secondary"><Search size={17}/><input autoFocus value={search} onChange={event => setSearch(event.target.value)} placeholder="Search calendar" className="min-w-0 flex-1 bg-transparent text-sm outline-none" />{search ? <button onClick={()=>setSearch('')}><X size={16}/></button>:null}</label></div>:null}
-        {menuOpen ? <MobileCommunicationDrawer title="Calendar" subtitle="Setu Calendar" onClose={()=>setMenuOpen(false)}><span className={mobileStyles.sectionLabel}>Views</span>{(['agenda','week','month'] as CalendarView[]).map(view=><button key={view} type="button" className={mobileStyles.row} onClick={()=>{setViewMode(view);setMenuOpen(false);}}><CalendarDays size={20}/><span className="capitalize">{view} view</span></button>)}<span className={mobileStyles.sectionLabel}>Settings and tools</span><Link href="/calendar/settings" className={mobileStyles.row} onClick={()=>setMenuOpen(false)}><Settings2 size={22}/><span>Calendar settings</span></Link>{!mailOnly?<Link href="/calendar/booking" className={mobileStyles.row} onClick={()=>setMenuOpen(false)}>Booking page</Link>:null}</MobileCommunicationDrawer> : null}
+        {menuOpen ? <MobileCommunicationDrawer title="Calendar" subtitle="Setu Calendar" onClose={()=>setMenuOpen(false)}><span className={mobileStyles.sectionLabel}>Views</span>{(['agenda','week','month'] as CalendarView[]).map(view=><button key={view} type="button" className={mobileStyles.row} onClick={()=>{setScheduledFocus(null);setViewMode(view);setMenuOpen(false);}}><CalendarDays size={20}/><span className="capitalize">{view} view</span></button>)}<span className={mobileStyles.sectionLabel}>Settings and tools</span><Link href="/calendar/settings" className={mobileStyles.row} onClick={()=>setMenuOpen(false)}><Settings2 size={22}/><span>Calendar settings</span></Link>{!mailOnly?<Link href="/calendar/booking" className={mobileStyles.row} onClick={()=>setMenuOpen(false)}>Booking page</Link>:null}</MobileCommunicationDrawer> : null}
       </div>
       {viewMode !== 'agenda' ? <div className="flex items-center justify-between border-b border-line bg-surface-1 px-3 py-2"><button onClick={()=>shiftPeriod(-1)} className="h-9 px-3 text-lg">‹</button><button onClick={()=>setAnchorDate(today)} className="text-xs font-bold text-content-accent">Today</button><button onClick={()=>shiftPeriod(1)} className="h-9 px-3 text-lg">›</button></div> : null}
       {viewMode === 'agenda' ? <div className="grid grid-cols-7 border-b border-line bg-surface-1 px-1 pb-2 pt-1">{weekDates.map(date=>{const active=localDateKey(date)===localDateKey(today);return <button key={localDateKey(date)} type="button" onClick={()=>scrollToDate(date)} className="flex min-w-0 flex-col items-center gap-1 py-1 text-content-secondary"><span className="text-[10px] font-semibold uppercase">{date.toLocaleDateString(undefined,{weekday:'narrow'})}</span><span className={`grid h-8 w-8 place-items-center rounded-full text-sm font-semibold ${active?'bg-brand-800 text-white':''}`}>{date.getDate()}</span></button>})}</div>:null}
@@ -249,7 +276,7 @@ function MonthView({ days, anchor, eventsByDay, todayKey,onOpen }: { days: Date[
 
 function EventRow({ event, calendarTimezone,onOpen }: { event: MobileEvent; calendarTimezone:string; onOpen: (event: MobileEvent)=>void }) {
   const start=new Date(event.starts_at);const end=new Date(event.ends_at);const minutes=Math.max(0,Math.round((end.getTime()-start.getTime())/60000));
-  return <article className="flex gap-3"><div className="w-[58px] shrink-0 pt-2 text-right"><div className="text-[13px] font-medium">{event.is_all_day?'All day':formatCalendarTime(start,calendarTimezone)}</div>{!event.is_all_day&&minutes?<div className="mt-0.5 text-[10px] text-content-muted">{minutes>=60?`${Math.round(minutes/60)}h`:`${minutes}m`}</div>:null}</div><div className="min-w-0 flex-1 rounded-md border-l-4 border-accent-500 bg-surface-2 px-3 py-2.5"><button type="button" onClick={()=>onOpen(event)} className="block w-full text-left"><h2 className="truncate text-[13px] font-semibold">{event.title}</h2><p className="mt-1 truncate text-[11px] text-content-secondary">{event.location || (event.meeting_metadata?.setu_meet_v3?'SETU Meet':event.meeting_provider==='zoom'?'Zoom meeting':'Calendar event')}</p></button>{event.meeting_url?<a href={event.meeting_url} target="_blank" rel="noreferrer" className="mt-2 inline-flex h-8 items-center rounded-lg bg-brand-800 px-3 text-[11px] font-semibold text-white">{event.meeting_metadata?.setu_meet_v3?'Join SETU Meet':'Join meeting'}</a>:null}</div></article>;
+  return <article data-calendar-event-id={event.id} className="flex gap-3"><div className="w-[58px] shrink-0 pt-2 text-right"><div className="text-[13px] font-medium">{event.is_all_day?'All day':formatCalendarTime(start,calendarTimezone)}</div>{!event.is_all_day&&minutes?<div className="mt-0.5 text-[10px] text-content-muted">{minutes>=60?`${Math.round(minutes/60)}h`:`${minutes}m`}</div>:null}</div><div className="min-w-0 flex-1 rounded-md border-l-4 border-accent-500 bg-surface-2 px-3 py-2.5"><button type="button" onClick={()=>onOpen(event)} className="block w-full text-left"><h2 className="truncate text-[13px] font-semibold">{event.title}</h2><p className="mt-1 truncate text-[11px] text-content-secondary">{event.location || (event.meeting_metadata?.setu_meet_v3?'SETU Meet':event.meeting_provider==='zoom'?'Zoom meeting':'Calendar event')}</p></button>{event.meeting_url?<a href={event.meeting_url} target="_blank" rel="noreferrer" className="mt-2 inline-flex h-8 items-center rounded-lg bg-brand-800 px-3 text-[11px] font-semibold text-white">{event.meeting_metadata?.setu_meet_v3?'Join SETU Meet':'Join meeting'}</a>:null}</div></article>;
 }
 
 function MobileEventDetail({ event, calendarTimezone,onClose, onEdit, onSaved,mailOnly=false }: { event: MobileEvent; calendarTimezone:string; mailOnly?:boolean; onClose:()=>void; onEdit:()=>void; onSaved:()=>Promise<void>|void }) {

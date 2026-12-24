@@ -82,7 +82,7 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
      return result(delivered.ok&&delivered.sent===1?'accepted':delivered.outsideSubmissionAttempted?'not_confirmed':'not_sent');
     }catch{return result('not_confirmed');}
    }
-   if(!b||typeof b.title!=='string'||!b.title.trim()||b.title.length>128||/[\p{C}\p{Zl}\p{Zp}]/u.test(b.title)||!Array.isArray(b.guests)||b.guests.length>4||b.guests.some((x:unknown)=>typeof x!=='string'||!address.test(x.trim()))||!isValidTimeZone(b.timezone))return reply(400,{error:'Enter a title and up to four guest email addresses.'});
+   if(!b||typeof b.title!=='string'||!b.title.trim()||b.title.length>128||/[\p{C}\p{Zl}\p{Zp}]/u.test(b.title)||!Array.isArray(b.guests)||b.guests.length>4||b.guests.some((x:unknown)=>typeof x!=='string'||!address.test(x.trim()))||!isValidTimeZone(b.timezone))return reply(400,{error:'Enter a title and up to four attendee email addresses.'});
    const guests=[...new Set<string>(b.guests.map((x:string)=>x.trim().toLowerCase()))];
    const optionalGuests=b.optionalGuests??[];
    const textOK=(x:unknown,max:number)=>x===undefined||(typeof x==='string'&&x.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(x));
@@ -90,7 +90,7 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
    const reminder=b.reminderMinutes,channels=b.reminderChannels??['in_app'];
    if(reminder!==undefined&&(!Number.isInteger(reminder)||reminder<0||reminder>10080||!Array.isArray(channels)||!channels.length||channels.some((x:unknown)=>x!=='in_app'&&x!=='email')))return reply(400,{error:'Choose a valid reminder.'});
 
-   if(guests.length!==b.guests.length)return reply(400,{error:'Guest addresses must be distinct.'});
+   if(guests.length!==b.guests.length)return reply(400,{error:'Attendee email addresses must be distinct.'});
    const start=localDateTimeToUtc(b.localStartsAt,b.timezone),end=localDateTimeToUtc(b.localEndsAt,b.timezone);
    if(!start||!end||+start<now()-60_000||+end<=+start||+end-+start>4*60*60_000)return reply(400,{error:'Choose a meeting lasting up to four hours.'});
    const sender=guests.length?await preflight({organization_id:organizationId,owner_user_id:ownerId},organizerName,verifySender):null;

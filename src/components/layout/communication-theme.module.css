@@ -27,3 +27,106 @@
 @media (max-width: 767px) {
   .scope input:not([type='checkbox']):not([type='radio']):not([type='file']), .scope select, .scope textarea, .appearance select { font-size: 16px; }
 }
+
+/* Desktop Calendar predates the semantic palette. Keep its light design intact,
+   but use the same dark surfaces as Mail for the grid, sidebar, event composer,
+   scheduling assistant and working-hours drawer. Exact class tokens keep these
+   compatibility rules local; mobile's deliberate white-on-brand tab stays intact. */
+:global(.dark) .calendarDesktop,
+:global(.dark) .calendarScheduler { color: var(--sf-text-primary); color-scheme: dark; }
+:global(.dark) .calendarDesktop :global([class~='bg-white']),
+:global(.dark) .calendarDesktop :global([class~='bg-white/70']),
+:global(.dark) .calendarDesktop :global([class~='bg-white/90']) { background-color: var(--sf-surface-1); }
+:global(.dark) .calendarDesktop :global([class~='bg-[#f4f5f7]']),
+:global(.dark) .calendarDesktop :global([class~='bg-[#f7f8fa]']),
+:global(.dark) .calendarDesktop :global([class~='bg-[#fafafa]']),
+:global(.dark) .calendarDesktop :global([class~='bg-slate-50']),
+:global(.dark) .calendarDesktop :global([class~='bg-slate-50/45']),
+:global(.dark) .calendarDesktop :global([class~='bg-slate-50/55']),
+:global(.dark) .calendarDesktop :global([class~='bg-slate-50/60']) { background-color: var(--sf-surface-2); }
+:global(.dark) .calendarDesktop :global([class~='bg-[#eef0f2]']),
+:global(.dark) .calendarDesktop :global([class~='bg-slate-100']) { background-color: var(--sf-surface-3); }
+:global(.dark) .calendarDesktop :global([class~='bg-slate-300']) { background-color: var(--sf-border-strong); }
+:global(.dark) .calendarDesktop :global([class~='bg-slate-950/25']),
+:global(.dark) .calendarDesktop :global([class~='bg-slate-950/45']) { background-color: rgb(2 6 23 / .76); }
+
+:global(.dark) .calendarDesktop :global([class~='text-[#0b2e4a]']),
+:global(.dark) .calendarDesktop :global([class~='text-slate-950']),
+:global(.dark) .calendarDesktop :global([class~='text-slate-900']),
+:global(.dark) .calendarDesktop :global([class~='text-slate-800']) { color: var(--sf-text-primary); }
+:global(.dark) .calendarDesktop :global([class~='text-slate-700']),
+:global(.dark) .calendarDesktop :global([class~='text-slate-600']),
+:global(.dark) .calendarDesktop :global([class~='text-slate-500']) { color: var(--sf-text-secondary); }
+:global(.dark) .calendarDesktop :global([class~='text-slate-400']),
+:global(.dark) .calendarDesktop :global([class~='text-slate-300']) { color: var(--sf-text-muted); }
+:global(.dark) .calendarDesktop :global([class~='border-slate-100']),
+:global(.dark) .calendarDesktop :global([class~='border-slate-200']),
+:global(.dark) .calendarDesktop :global([class~='border-slate-200/80']) { border-color: var(--sf-border); }
+:global(.dark) .calendarDesktop :global([class~='border-slate-300']),
+:global(.dark) .calendarDesktop :global([class~='border-slate-400']) { border-color: var(--sf-border-strong); }
+:global(.dark) .calendarDesktop :global([class~='ring-slate-200']) { --tw-ring-color: var(--sf-border-strong); }
+:global(.dark) .calendarDesktop :global([class~='shadow-[0_1px_0_0_rgb(226,232,240)]']) { box-shadow: 0 1px 0 var(--sf-border); }
+
+/* Preserve semantic calendar status distinctions with readable dark labels. */
+:global(.dark) .calendarDesktop :global([class~='bg-blue-50']),
+:global(.dark) .calendarDesktop :global([class~='bg-blue-50/20']),
+:global(.dark) .calendarDesktop :global([class~='bg-blue-50/40']),
+:global(.dark) .calendarDesktop :global([class~='bg-blue-50/60']),
+:global(.dark) .calendarDesktop :global([class~='bg-blue-100']) { background-color: var(--sf-info-bg); }
+:global(.dark) .calendarDesktop :global([class~='text-blue-500']),
+:global(.dark) .calendarDesktop :global([class~='text-blue-600']),
+:global(.dark) .calendarDesktop :global([class~='text-blue-700']),
+:global(.dark) .calendarDesktop :global([class~='text-blue-800']),
+:global(.dark) .calendarDesktop :global([class~='text-blue-950']),
+:global(.dark) .calendarDesktop :global([class~='text-[#0c7fff]']) { color: var(--sf-info-fg); }
+:global(.dark) .calendarDesktop :global([class~='border-blue-100']),
+:global(.dark) .calendarDesktop :global([class~='border-blue-200']),
+:global(.dark) .calendarDesktop :global([class~='border-blue-300']) { border-color: var(--sf-info-border); }
+:global(.dark) .calendarDesktop :global([class~='bg-emerald-50']) { background-color: var(--sf-success-bg); }
+:global(.dark) .calendarDesktop :global([class~='text-emerald-700']) { color: var(--sf-success-fg); }
+:global(.dark) .calendarDesktop :global([class~='border-emerald-200']) { border-color: var(--sf-success-border); }
+:global(.dark) .calendarDesktop :global([class~='bg-amber-50']) { background-color: var(--sf-warning-bg); }
+:global(.dark) .calendarDesktop :global([class~='text-amber-700']),
+:global(.dark) .calendarDesktop :global([class~='text-amber-800']),
+:global(.dark) .calendarDesktop :global([class~='text-amber-950']) { color: var(--sf-warning-fg); }
+:global(.dark) .calendarDesktop :global([class~='border-amber-200']) { border-color: var(--sf-warning-border); }
+:global(.dark) .calendarDesktop :global([class~='bg-rose-50']),
+:global(.dark) .calendarDesktop :global([class~='bg-rose-50/50']) { background-color: var(--sf-danger-bg); }
+:global(.dark) .calendarDesktop :global([class~='text-rose-600']),
+:global(.dark) .calendarDesktop :global([class~='text-rose-700']),
+:global(.dark) .calendarDesktop :global([class~='text-rose-800']) { color: var(--sf-danger-fg); }
+:global(.dark) .calendarDesktop :global([class~='border-rose-200']),
+:global(.dark) .calendarDesktop :global([class~='border-rose-300']) { border-color: var(--sf-danger-border); }
+:global(.dark) .calendarDesktop :global([class~='bg-[#0c7fff]'][class~='text-white']) { background-color: #2563eb; }
+
+:global(.dark) .calendarDesktop :global([class~='hover:bg-white']:hover),
+:global(.dark) .calendarDesktop :global([class~='hover:bg-slate-50']:hover),
+:global(.dark) .calendarDesktop :global([class~='hover:bg-slate-100']:hover),
+:global(.dark) .calendarDesktop :global([class~='hover:bg-slate-200']:hover) { background-color: var(--sf-surface-3); }
+:global(.dark) .calendarDesktop :global([class~='hover:bg-blue-50']:hover),
+:global(.dark) .calendarDesktop :global([class~='hover:bg-blue-50/70']:hover) { background-color: var(--sf-info-bg); }
+:global(.dark) .calendarDesktop :global([class~='hover:bg-rose-50']:hover),
+:global(.dark) .calendarDesktop :global([class~='hover:bg-rose-100']:hover) { background-color: var(--sf-danger-bg); }
+:global(.dark) .calendarDesktop :global([class~='hover:border-blue-200']:hover) { border-color: var(--sf-info-fg); }
+:global(.dark) .calendarDesktop :global([class~='hover:text-slate-800']:hover),
+:global(.dark) .calendarDesktop :global([class~='hover:text-[#0b2e4a]']:hover) { color: var(--sf-text-primary); }
+
+:global(.dark) .calendarDesktop input:not([type='checkbox']):not([type='radio']),
+:global(.dark) .calendarDesktop select,
+:global(.dark) .calendarDesktop textarea {
+  background-color: var(--sf-surface-1);
+  color: var(--sf-text-primary);
+  -webkit-text-fill-color: currentColor;
+  border-color: var(--sf-border-strong);
+  caret-color: var(--sf-text-accent);
+  color-scheme: dark;
+}
+:global(.dark) .calendarDesktop input:disabled,
+:global(.dark) .calendarDesktop select:disabled { background-color: var(--sf-surface-2); color: var(--sf-text-muted); }
+:global(.dark) .calendarDesktop input::placeholder,
+:global(.dark) .calendarDesktop textarea::placeholder { color: var(--sf-text-muted); -webkit-text-fill-color: var(--sf-text-muted); opacity: 1; }
+:global(.dark) .calendarDesktop option { background-color: var(--sf-surface-1); color: var(--sf-text-primary); }
+:global(.dark) .calendarDesktop input[type='checkbox'],
+:global(.dark) .calendarDesktop input[type='radio'] { accent-color: #60a5fa; }
+:global(.dark) .calendarDesktop :is(input, textarea, select, button, a):focus-visible,
+:global(.dark) .calendarScheduler :is(input, textarea, select, button, a):focus-visible { outline: 2px solid var(--sf-info-fg); outline-offset: 2px; }

@@ -77,7 +77,9 @@ test('Calendar settings, desktop selected-zone current line and slot, mobile dis
   await p.goto(url+'/scheduler');
   await p.getByRole('button',{name:'Schedule SETU meeting'}).click();
   await p.getByText('Calendar time zone: Asia/Tbilisi').waitFor();
-  assert.match(await p.getByLabel('Starts').inputValue(),/^2026-12-27T02:3[78]/);
+  assert.equal(await p.getByLabel('Meeting date').inputValue(),'2026-12-27');
+  assert.equal(await p.getByLabel('Start time').inputValue(),'02:45');
+  assert.equal(await p.getByLabel('Duration').inputValue(),'30');
   await p.getByLabel('Meeting title').fill('Scheduler zone test');
   await p.getByRole('button',{name:'Save meeting and send invitations'}).click();
   await p.waitForFunction(()=>window.requests.length===1);

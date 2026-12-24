@@ -59,7 +59,7 @@ test('visible organizer and fresh guest browser: schedule, lobby, admit, transcr
   const owner=await browser.newContext({viewport:{width:1280,height:800}}),outside=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const hp=await owner.newPage(),gp=await outside.newPage();
   await hp.goto(url+'/calendar');await hp.getByRole('button',{name:'Meet now'}).click();
-  await hp.getByLabel('Meeting title').fill('QA test call');await hp.getByLabel('Guest 1 email').fill('guest@example.invalid');
+  await hp.getByLabel('Meeting title').fill('QA test call');await hp.getByLabel('Attendee 1 email').fill('guest@example.invalid');
   await hp.getByRole('button',{name:'Save meeting and send invitations'}).click();
   await hp.getByRole('link',{name:'Open meeting in new tab'}).waitFor();
   await hp.goto(url+'/meet/event/'+event);await hp.getByRole('button',{name:'Join meeting'}).click();assert.equal(hostJoined,true);
