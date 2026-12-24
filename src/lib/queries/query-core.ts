@@ -2352,7 +2352,7 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
     readRelated(quoteIds, ids => supabase
           .from('quote_line_items')
           .select(
-            'id, quote_id, product_id, product_variant_id, catalog_price_id, catalog_price_amount, catalog_price_currency, quantity, unit_price, currency, is_price_overridden, override_reason, overridden_by, overridden_at, notes, line_type, packaging_family_id, packaging_size_profile_v5_id, input_snapshot_json, calculation_version'
+            'id, quote_id, product_id, product_variant_id, catalog_price_id, catalog_price_amount, catalog_price_currency, quantity, unit_price, currency, is_price_overridden, override_reason, overridden_by, overridden_at, notes, line_type, packaging_family_id'
           )
           .in('quote_id', ids)),
     readRelated(currentVersionIds, ids => supabase
@@ -2567,9 +2567,10 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
   };
 }
 
-export async function getLeadProfileData(organizationId: string, leadId: string): Promise<LeadProfileData | null> {
+export async function getLeadProfileData(organizationId: string, leadId: string, options?: { includeCatalogPricing?: boolean }): Promise<LeadProfileData | null> {
   if (!hasSupabaseEnv) return null;
 
+  const includeCatalogPricing = options?.includeCatalogPricing !== false;
   const issues: string[] = [];
   const supabase = await createClient();
   const [{ stages, pipelines }, memberUserIds] = await Promise.all([
@@ -2626,7 +2627,7 @@ export async function getLeadProfileData(organizationId: string, leadId: string)
     supabase.from('compliance_checklist_items').select('id, code, description').order('created_at', { ascending: false }),
     supabase.from('documents').select('id, related_entity, related_id, file_name, doc_type, status, uploaded_at, uploaded_by, reviewer_user_id, reviewed_at, review_notes, expires_at, version, version_label, requirement_code').eq('organization_id', organizationId).eq('related_entity', 'lead').eq('related_id', leadId).order('uploaded_at', { ascending: false }),
     supabase.from('document_requirement_rules').select('id, market_id, product_id, lead_type, progression_scope, requirement_code, title, doc_type, applies_to_entity, is_mandatory, is_active').eq('organization_id', organizationId).eq('is_active', true).order('progression_scope', { ascending: true }),
-    supabase.from('product_variants').select('id, name, product_id, is_quoteable, units_per_case, pricing_mode_default, sku_code, pack_label, pack_size_value, pack_size_unit, moq_cases, moq_kg, products!inner(organization_id)').eq('products.organization_id', organizationId).order('created_at', { ascending: false }).limit(PRODUCT_VARIANTS_QUERY_LIMIT),
+    includeCatalogPricing ? supabase.from('product_variants').select('id, name, product_id, is_quoteable, units_per_case, pricing_mode_default, sku_code, pack_label, pack_size_value, pack_size_unit, moq_cases, moq_kg, products!inner(organization_id)').eq('products.organization_id', organizationId).order('created_at', { ascending: false }).limit(PRODUCT_VARIANTS_QUERY_LIMIT) : Promise.resolve({ data: [], error: null }),
     Promise.resolve({ data: [], error: null }),
     Promise.resolve({ data: [], error: null }),
     (supabase as any)
@@ -2685,7 +2686,7 @@ export async function getLeadProfileData(organizationId: string, leadId: string)
   addIssue(issues, 'profile communications', communicationsResult.error);
   addIssue(issues, 'profile scheduled tasks', scheduledTasksResult.error);
 
-  const activeProfilePricingRuleSetIds = await getActivePricingRuleSetIds(supabase as any, organizationId, issues, 'profile');
+  const activeProfilePricingRuleSetIds = includeCatalogPricing ? await getActivePricingRuleSetIds(supabase as any, organizationId, issues, 'profile') : [];
   const scopedProductIdsForPricing = (rows(productsResult.data) as Array<any>).map((item) => item.id).filter(Boolean);
   const profilePricingRulesResult = scopedProductIdsForPricing.length && activeProfilePricingRuleSetIds.length
     ? await (supabase as any)
@@ -2774,7 +2775,7 @@ export async function getLeadProfileData(organizationId: string, leadId: string)
     : { data: [], error: null };
   addIssue(issues, 'profile version documents', versionDocumentsResult.error);
 
-  const scopedProfilePricing = await getScopedPricingTables(
+  const scopedProfilePricing = includeCatalogPricing ? await getScopedPricingTables(
     organizationId,
     (rows(productsResult.data) as Array<any>).map((item) => item.id).filter(Boolean),
     rows(variantsResult.data).map((variant: any) => ({ id: variant.id, name: variant.name, product_id: variant.product_id, is_quoteable: variant.is_quoteable ?? true, units_per_case: variant.units_per_case, pricing_mode_default: variant.pricing_mode_default, sku_code: variant.sku_code, pack_label: variant.pack_label, moq_cases: variant.moq_cases, moq_kg: variant.moq_kg })) as Array<any>,
@@ -2782,7 +2783,7 @@ export async function getLeadProfileData(organizationId: string, leadId: string)
     rows(profilePricingRulesResult.data) as Array<any>,
     issues,
     'profile',
-  );
+  ) : { variants: [], prices: [], rules: [] };
 
   const syntheticProfilePrices = synthesizeCatalogPricesFromRules({
     rules: scopedProfilePricing.rules as Array<any>,

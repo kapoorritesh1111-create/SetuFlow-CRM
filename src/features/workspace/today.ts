@@ -86,7 +86,10 @@ export function buildTodayLayerState({
 }: BuildTodayLayerInput): TodayLayerState {
   const now = new Date(nowIso).getTime();
   const lastActivityByLead = new Map<string, string>();
+  const needsReplyByLead = new Set<string>();
   for (const item of activities) {
+    // Match the previous .some() test even for an activity missing a timestamp.
+    if (String(item.kind ?? '').toLowerCase().includes('inbound')) needsReplyByLead.add(item.lead_id);
     if (!item.lead_id || !item.occurred_at) continue;
     const current = lastActivityByLead.get(item.lead_id);
     if (!current || item.occurred_at > current) lastActivityByLead.set(item.lead_id, item.occurred_at);
@@ -110,7 +113,7 @@ export function buildTodayLayerState({
       const blockedReason = blockerByLead.get(lead.id) ?? null;
       const overdue = Boolean(dueAt && dueTime != null && dueTime < now && !isSameUtcDay(dueAt, nowIso));
       const dueToday = Boolean(dueAt && isSameUtcDay(dueAt, nowIso) && !overdue);
-      const needsReply = activities.some((item) => item.lead_id === lead.id && String(item.kind ?? '').toLowerCase().includes('inbound'));
+      const needsReply = needsReplyByLead.has(lead.id);
       const highValue = typeof lead.deal_value === 'number' && lead.deal_value >= highValueThreshold;
       return {
         leadId: lead.id,

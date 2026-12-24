@@ -1,5 +1,6 @@
 'use client';
 
+import { indexLeadRelatedRows } from '@/features/leads/lib/index-lead-related';
 import { GuruAvatar } from '@/components/ui/guru-avatar';
 import { setSetuGuruWorkspaceContext } from '@/lib/setu-guru/page-context';
 
@@ -515,19 +516,25 @@ export function LeadsWorkspace({
   }, [complianceItems]);
 
   const readinessByLeadId = useMemo(() => {
+    const productInterestsByLead = indexLeadRelatedRows(workspaceLeadProductInterests, item => item.lead_id);
+    const marketsByLead = indexLeadRelatedRows(workspaceLeadMarkets, item => item.lead_id);
+    const documentsByLead = indexLeadRelatedRows(documents, item => item.related_entity === 'lead' ? item.related_id : null);
+    const rfqsByLead = indexLeadRelatedRows(rfqs, item => item.lead_id);
+    const quotesByLead = indexLeadRelatedRows(quotes, item => item.lead_id);
+    const complianceByLead = indexLeadRelatedRows(complianceItems, item => item.lead_id);
     return new Map(
       workspaceLeads.map((lead) => {
-        const linkedProductIds = new Set(workspaceLeadProductInterests.filter((item) => item.lead_id === lead.id).map((item) => item.product_id));
-        const linkedMarketIds = workspaceLeadMarkets.filter((item) => item.lead_id === lead.id).map((item) => item.market_id);
-        const linkedLeadDocuments = documents.filter((item) => item.related_entity === 'lead' && item.related_id === lead.id);
+        const linkedProductIds = new Set((productInterestsByLead.get(lead.id) ?? []).map((item) => item.product_id));
+        const linkedMarketIds = (marketsByLead.get(lead.id) ?? []).map((item) => item.market_id);
+        const linkedLeadDocuments = documentsByLead.get(lead.id) ?? [];
         const readiness = buildLeadCommercialReadiness({
           linkedProducts: products.filter((product) => linkedProductIds.has(product.id)).map((product) => ({ id: product.id })),
           variants,
           prices,
           rules: pricingRules,
-          rfqLineItems: rfqs.filter((rfq) => rfq.lead_id === lead.id).flatMap((rfq) => rfq.lineItems ?? []),
-          quoteLineItems: quotes.filter((quote) => quote.lead_id === lead.id).flatMap((quote) => quote.lineItems ?? []),
-          complianceStatuses: complianceItems.filter((item) => item.lead_id === lead.id).map((item) => item.status),
+          rfqLineItems: (rfqsByLead.get(lead.id) ?? []).flatMap((rfq) => rfq.lineItems ?? []),
+          quoteLineItems: (quotesByLead.get(lead.id) ?? []).flatMap((quote) => quote.lineItems ?? []),
+          complianceStatuses: (complianceByLead.get(lead.id) ?? []).map((item) => item.status),
         });
         const documentState = buildLeadDocumentRequirementState({
           rules: documentRequirementRules as DocumentRequirementRule[],
