@@ -11,7 +11,7 @@ type Outgoing={grantId:string;name:string;target:'file'|'folder';recipientEmail:
 type Tab='personal'|'shared'|'outgoing'|'trash'|'meetings';
 type Dialog={kind:'folder'}|{kind:'share';target:'file'|'folder';id:string;name:string}|{kind:'rename';file:FileRow}|{kind:'move';file:FileRow};
 const ctl='min-h-11 rounded-ctl border border-line bg-surface-1 px-3 py-2 text-sm font-medium text-content-primary hover:bg-surface-2 disabled:opacity-50';
-const primary='min-h-11 rounded-ctl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50';
+const primary='min-h-11 rounded-ctl bg-brand-800 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50';
 const field='min-h-11 w-full rounded-ctl border border-line bg-surface-1 px-3 text-sm text-content-primary';
 const size=(n:number)=>n<=0?'0 B':n>=1e9?`${(n/1e9).toFixed(1)} GB`:n>=1e6?`${(n/1e6).toFixed(1)} MB`:`${Math.max(1,Math.ceil(n/1e3))} KB`;
 async function call<T>(body:DriveRequest,signal?:AbortSignal):Promise<T>{
@@ -72,7 +72,7 @@ export function WorkspaceDriveLibrary({canOwn,sharingEnabled,meetings}:{canOwn:b
   ];
   const hasMore=data?.hasMore||shared?.hasMore||outgoing?.hasMore;
   const status=(value:string)=>new Date(value).toLocaleDateString();
-  return <div className="grid gap-4 lg:grid-cols-4">
+  return <div className="grid gap-4 text-content-primary lg:grid-cols-4">
     <aside className="space-y-3 lg:col-span-1">
       {canOwn&&<button type="button" onClick={()=>open({kind:'folder'})} disabled={busy} className={primary+' flex w-full items-center justify-center gap-2'}><FolderPlus size={20}/> New folder</button>}
       <nav aria-label="Drive navigation" className="flex flex-wrap gap-2 lg:flex-col">
@@ -80,7 +80,7 @@ export function WorkspaceDriveLibrary({canOwn,sharingEnabled,meetings}:{canOwn:b
           className={ctl+' flex items-center gap-2 '+(tab===id?'border-accent-500 bg-info-bg text-content-accent':'')}><Icon size={18}/>{label}</button>)}
       </nav>
       {data?.quota&&<div className="rounded-card border border-line bg-surface-1 p-3 text-sm"><p className="font-semibold">Storage</p>
-        <progress className="my-2 w-full" max={data.quota.limit_bytes} value={Math.min(data.quota.limit_bytes,data.quota.used_bytes+data.quota.reserved_bytes)} />
+        <progress className="my-2 h-2 w-full overflow-hidden rounded-full accent-teal-500" max={data.quota.limit_bytes} value={Math.min(data.quota.limit_bytes,data.quota.used_bytes+data.quota.reserved_bytes)} />
         <p className="text-content-secondary">{size(data.quota.used_bytes)} used of {size(data.quota.limit_bytes)}</p>{data.sharedOrganizationPool&&<p className="mt-1 text-xs text-content-secondary">Your private usage is part of the shared 1 GB organization Drive pool. Saving additional files depends on available pool capacity.</p>}</div>}
       <div className="rounded-card border border-line bg-surface-2 p-3 text-xs text-content-secondary">
         You can save verified Mail attachments to Drive. Direct file upload and external sharing are not available yet.

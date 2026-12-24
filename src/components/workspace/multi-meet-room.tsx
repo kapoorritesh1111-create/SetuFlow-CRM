@@ -6,10 +6,10 @@ import {emptyMeetActivity,messageLimit} from '@/lib/workspace/meet-recovery/room
 import {meetingReactions,type MeetingReaction} from '@/lib/workspace/meet-recovery/meeting-interactions';
 import {multiMeetCapturePort} from './multi-meet-capture-port';
 const emoji:Record<MeetingReaction,string>={'thumbs-up':'👍',heart:'❤️',clap:'👏',celebrate:'🎉',laugh:'😂'};
-const btn='rounded-lg border px-4 py-3 text-sm font-semibold disabled:opacity-50';
+const btn='rounded-lg border border-line bg-surface-1 px-4 py-3 text-sm font-semibold text-content-primary disabled:opacity-50';
 type Scope={eventId:string;role:'host'|'guest';providerOrigin:string;endsAt:number;name?:string;title?:string;transcriptionEnabled:boolean};
 type LobbyGuest={guestId:string;name:string|null;phase:string};
-type Status={phase:string;guestId?:string;attemptId?:string|null;noticeRequired?:boolean;transcriptPhase?:string;guests?:LobbyGuest[]};
+type Status={phase:string;guestId?:string;attemptId?:string|null;noticeRequired?:boolean;noticeConnectionEpoch?:string|null;transcriptPhase?:string;guests?:LobbyGuest[]};
 export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialName,title,transcriptionEnabled}:Scope){
  const path=role==='host'?'/api/workspace/meet-rooms/'+eventId:'/api/meet/'+eventId;
  const [name,setName]=useState(initialName??''),[status,setStatus]=useState<Status|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[joined,setJoined]=useState(false),[ended,setEnded]=useState(false);
@@ -18,6 +18,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  const [activity,setActivity]=useState(emptyMeetActivity),[chat,setChat]=useState(''),[showChat,setShowChat]=useState(false),[showPeople,setShowPeople]=useState(true);
  const localId=people.find(p=>p.local)?.id,raised=!!localId&&activity.raised.includes(localId);
  const [preview,setPreview]=useState(false);
+ const transcriptNotice=useRef<HTMLElement|null>(null);
  const invitation=useRef<string|null>(null),previewRef=useRef<HTMLVideoElement|null>(null),previewStream=useRef<MediaStream|null>(null),audio=useRef<HTMLDivElement|null>(null),video=useRef<HTMLDivElement|null>(null),self=useRef<HTMLDivElement|null>(null),leave=useRef<(()=>void)|null>(null);
  const call=async(operation:string,input:object={})=>{
   const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,input})});
@@ -48,7 +49,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
     if(result)setStatus(result);
     if(joined&&(!result||result.phase==='closed')){capture?.finish();leave.current?.();leave.current=null;setJoined(false);setEnded(true);return;}
     if(role==='guest'&&result){
-     await capture?.update(result.attemptId??null,result.attemptId&&!result.noticeRequired&&result.phase==='admitted'&&result.transcriptPhase==='capturing'?'capturing':'off');
+     await capture?.update(result.attemptId??null,joined&&result.attemptId&&result.noticeConnectionEpoch&&!result.noticeRequired&&result.phase==='admitted'&&result.transcriptPhase==='capturing'?'capturing':'off');
     }else if(role==='host'&&attempt){
      const t=await call('transcript_status',{attemptId:attempt});
      if(alive&&t){setCapturePhase(t.phase);await capture?.update(attempt,t.phase);}
@@ -58,6 +59,30 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   void tick();const timer=setInterval(tick,1200);
   return()=>{alive=false;clearInterval(timer);};
  },[path,role,joined,ended,attempt,capture]);
+ // Report that the informational notice has been visibly rendered. This is
+ // not an affirmative approval, and it never gates the host or other inputs.
+ useEffect(()=>{
+  if(role!=='guest'||!joined||ended||!status?.noticeRequired||status.transcriptPhase!=='capturing'||
+    !status.attemptId||!status.noticeConnectionEpoch)return;
+  const attemptId=status.attemptId,connectionEpoch=status.noticeConnectionEpoch;
+  let alive=true,busy=false,first=0,second=0,retry:ReturnType<typeof setTimeout>|undefined;
+  function schedule(){
+   if(!alive||busy||document.visibilityState!=='visible')return;
+   cancelAnimationFrame(first);cancelAnimationFrame(second);
+   first=requestAnimationFrame(()=>{second=requestAnimationFrame(async()=>{
+    if(!alive||document.visibilityState!=='visible'||!transcriptNotice.current?.getClientRects().length)return;
+    busy=true;
+    const next=await call('ack',{attemptId,connectionEpoch,noticeVersion:'transcription-notice-v1'}).catch(()=>null);
+    busy=false;
+    if(!alive)return;
+    if(next?.attemptId===attemptId&&next.noticeConnectionEpoch===connectionEpoch&&next.noticeRequired===false)
+      setStatus(current=>current?.attemptId===attemptId&&current.noticeConnectionEpoch===connectionEpoch?next:current);
+    else retry=setTimeout(schedule,1200);
+   });});
+  }
+  schedule();document.addEventListener('visibilitychange',schedule);
+  return()=>{alive=false;cancelAnimationFrame(first);cancelAnimationFrame(second);clearTimeout(retry);document.removeEventListener('visibilitychange',schedule);};
+ },[path,role,joined,ended,status?.noticeRequired,status?.transcriptPhase,status?.attemptId,status?.noticeConnectionEpoch]);
  async function redeem(){
   if(!invitation.current||!name.trim())return;
   setBusy(true);setMessage('');
@@ -100,13 +125,18 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   if(!attempt)return;capture?.finish();
   const r=await call('transcript_stop',{attemptId:attempt});if(r){setCapturePhase('stopping');}else setMessage('Transcript stop not confirmed; retry.');
  }
- return <main className="mx-auto max-w-6xl space-y-4 p-4 text-slate-900">
+ return <main className="mx-auto max-w-6xl space-y-4 bg-surface-app p-4 text-content-primary">
   <header><h1 className="text-2xl font-semibold">{title||'SETU Meet'}</h1><p className="text-sm">{joined?people.length+' in meeting':ended?'Meeting ended':role==='host'?'Organizer':'Guest access'}</p></header>
-  {message&&<p role="status" className="rounded-lg bg-slate-100 p-3">{message}</p>}
-  {!joined&&!ended&&<section className="mx-auto max-w-xl space-y-3 rounded-xl border p-4">
+  {message&&<p role="status" className="rounded-lg bg-surface-3 p-3 text-content-primary">{message}</p>}
+  {!ended&&role==='guest'&&status?.phase==='admitted'&&status.transcriptPhase==='capturing'&&
+    <section ref={transcriptNotice} className="rounded-xl border border-line bg-surface-2 p-4" role="status" aria-label="Transcription notice">
+      <h2 className="font-semibold">This meeting is being transcribed</h2>
+      <p className="text-sm text-content-secondary">SETU saves a text transcript. No audio or video file is saved. To keep your speech out, stay muted or leave the call.</p>
+    </section>}
+  {!joined&&!ended&&<section className="mx-auto max-w-xl space-y-3 rounded-xl border border-line bg-surface-1 p-4">
    <div className="aspect-video rounded-lg bg-slate-900 grid place-items-center text-white"><video ref={previewRef} autoPlay playsInline muted hidden={!preview} className="h-full w-full object-cover"/>{!preview&&<span>Camera off</span>}</div>
    <button className={btn} onClick={()=>void testCamera()}>{preview?'Turn camera preview off':'Check camera'}</button>
-   {role==='guest'&&!status&&<><label className="block">Your name<input className="w-full rounded-lg border p-3" maxLength={64} value={name} onChange={e=>setName(e.target.value)}/></label><button className={btn} disabled={busy||!name.trim()} onClick={()=>void redeem()}>Enter waiting room</button></>}
+   {role==='guest'&&!status&&<><label className="block">Your name<input className="w-full rounded-lg border border-line bg-surface-1 p-3 text-content-primary" maxLength={64} value={name} onChange={e=>setName(e.target.value)}/></label><button className={btn} disabled={busy||!name.trim()} onClick={()=>void redeem()}>Enter waiting room</button></>}
    {role==='guest'&&status?.phase==='waiting'&&<p role="status">Waiting for the organizer to admit you.</p>}
    {(role==='host'&&status?.phase==='open'||role==='guest'&&status?.phase==='admitted')&&<button className={btn} disabled={busy} onClick={()=>void join()}>Join meeting</button>}
   </section>}
@@ -116,18 +146,17 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
     <div ref={video} className="grid gap-2 [&>div]:relative [&>div]:aspect-video [&_video]:h-full [&_video]:w-full"/>
    </div><div aria-live="polite" className="flex flex-wrap gap-2 pt-3">{people.filter(p=>p.speaking).map(p=><span key={p.id}>{p.name} · speaking</span>)}{activity.reactions.map(r=><span key={r.id}>{r.name} {emoji[r.reaction]}</span>)}</div>
   </section>
-  {joined&&<div className="flex flex-wrap gap-2">{blocked&&<button className={btn} onClick={()=>void transport.enableSound().catch(()=>setMessage('Sound is blocked; check browser settings.'))}>Enable sound</button>}<button className={btn} onClick={()=>void toggle('microphone',!mic)}>{mic?'Mute':'Unmute'}</button><button className={btn} onClick={()=>void toggle('camera',!camera)}>{camera?'Camera off':'Camera on'}</button><button className={btn} onClick={()=>void toggle('screen',!sharing)}>{sharing?'Stop sharing':'Share screen'}</button><button className={btn+' bg-red-700 text-white'} disabled={busy} onClick={()=>void leaveMeeting()}>{role==='host'?'End meeting':'Leave'}</button></div>}
+  {joined&&<div className="flex flex-wrap gap-2">{blocked&&<button className={btn} onClick={()=>void transport.enableSound().catch(()=>setMessage('Sound is blocked; check browser settings.'))}>Enable sound</button>}<button className={btn} onClick={()=>void toggle('microphone',!mic)}>{mic?'Mute':'Unmute'}</button><button className={btn} onClick={()=>void toggle('camera',!camera)}>{camera?'Camera off':'Camera on'}</button><button className={btn} onClick={()=>void toggle('screen',!sharing)}>{sharing?'Stop sharing':'Share screen'}</button><button className="rounded-lg border border-danger-border bg-danger-solid px-4 py-3 text-sm font-semibold text-white disabled:opacity-50" disabled={busy} onClick={()=>void leaveMeeting()}>{role==='host'?'End meeting':'Leave'}</button></div>}
   {joined&&<div className="flex flex-wrap gap-2">
    <button className={btn} aria-pressed={raised} onClick={()=>void interaction({kind:'hand',raised:!raised})}>{raised?'Lower hand':'Raise hand'}</button>
    {meetingReactions.map(r=><button key={r} className={btn} aria-label={'React '+r} onClick={()=>void interaction({kind:'reaction',reaction:r})}>{emoji[r]}</button>)}
    <button className={btn} aria-expanded={showPeople} onClick={()=>setShowPeople(v=>!v)}>Participants ({people.length})</button>
    <button className={btn} aria-expanded={showChat} onClick={()=>setShowChat(v=>!v)}>Chat</button>
   </div>}
-  {joined&&showPeople&&<section aria-label="Participants" className="rounded-xl border p-4"><h2 className="font-semibold">Participants ({people.length})</h2><ul className="space-y-1">{people.map(p=><li key={p.id}>{p.name}{p.local?' (you)':''}{activity.raised.includes(p.id)?' · ✋ Hand raised':''}{p.speaking?' · speaking':''}</li>)}</ul></section>}
-  {joined&&showChat&&<section aria-label="Meeting chat" className="rounded-xl border p-4 space-y-3"><h2 className="font-semibold">Meeting chat</h2><p className="text-xs text-slate-500">Messages are shared only in this live meeting.</p><ul className="max-h-64 overflow-y-auto space-y-2" aria-live="polite">{activity.messages.map(m=><li key={m.id}><strong>{m.name}:</strong> <span className="break-words">{m.text}</span></li>)}</ul><form className="flex gap-2" onSubmit={e=>{e.preventDefault();void sendChat();}}><input aria-label="Chat message" className="min-w-0 flex-1 rounded-lg border px-3" maxLength={messageLimit} value={chat} onChange={e=>setChat(e.target.value)} /><button className={btn} disabled={!chat.trim()}>Send</button></form></section>}
-  {role==='host'&&!ended&&<section className="rounded-xl border p-4"><h2 className="font-semibold">Waiting room and participants</h2>{status?.guests?.filter(g=>g.phase==='waiting'||g.phase==='admitted').map(g=><div key={g.guestId} className="flex justify-between items-center gap-2 py-2"><span>{g.name||'Guest'} · {g.phase}</span><button className={btn} onClick={()=>void call(g.phase==='waiting'?'admit':'revoke',{guestId:g.guestId})}>{g.phase==='waiting'?'Admit':'Remove'}</button></div>)}</section>}
-  {joined&&transcriptionEnabled&&role==='host'&&<section className="rounded-xl border p-4"><h2 className="font-semibold">SETU Transcribe</h2><p className="text-sm">Transcript only. No audio or video recording is saved.</p><p aria-live="polite">{capturePhase} · {inputPhase}</p>{['off','saved','failed'].includes(capturePhase)?<button className={btn} onClick={()=>void startTranscript()}>Start transcript</button>:<button disabled={capturePhase==='stopping'} className={btn} onClick={()=>void stopTranscript()}>Stop transcript</button>}</section>}
-  {joined&&role==='guest'&&status?.noticeRequired&&<section className="rounded-xl border p-4" role="alert"><h2 className="font-semibold">This meeting is being transcribed</h2><p>SETU creates a text transcript. No audio or video file is saved.</p><button className={btn} onClick={()=>void call('ack',{attemptId:status.attemptId,noticeVersion:'transcription-notice-v1'}).then(setStatus)}>OK, understood</button></section>}
+  {joined&&showPeople&&<section aria-label="Participants" className="rounded-xl border border-line bg-surface-1 p-4"><h2 className="font-semibold">Participants ({people.length})</h2><ul className="space-y-1">{people.map(p=><li key={p.id}>{p.name}{p.local?' (you)':''}{activity.raised.includes(p.id)?' · ✋ Hand raised':''}{p.speaking?' · speaking':''}</li>)}</ul></section>}
+  {joined&&showChat&&<section aria-label="Meeting chat" className="rounded-xl border border-line bg-surface-1 p-4 space-y-3"><h2 className="font-semibold">Meeting chat</h2><p className="text-xs text-content-secondary">Messages are shared only in this live meeting.</p><ul className="max-h-64 overflow-y-auto space-y-2" aria-live="polite">{activity.messages.map(m=><li key={m.id}><strong>{m.name}:</strong> <span className="break-words">{m.text}</span></li>)}</ul><form className="flex gap-2" onSubmit={e=>{e.preventDefault();void sendChat();}}><input aria-label="Chat message" className="min-w-0 flex-1 rounded-lg border border-line bg-surface-1 px-3 text-content-primary" maxLength={messageLimit} value={chat} onChange={e=>setChat(e.target.value)} /><button className={btn} disabled={!chat.trim()}>Send</button></form></section>}
+  {role==='host'&&!ended&&<section className="rounded-xl border border-line bg-surface-1 p-4"><h2 className="font-semibold">Waiting room and participants</h2>{status?.guests?.filter(g=>g.phase==='waiting'||g.phase==='admitted').map(g=><div key={g.guestId} className="flex justify-between items-center gap-2 py-2"><span>{g.name||'Guest'} · {g.phase}</span><button className={btn} onClick={()=>void call(g.phase==='waiting'?'admit':'revoke',{guestId:g.guestId})}>{g.phase==='waiting'?'Admit':'Remove'}</button></div>)}</section>}
+  {joined&&transcriptionEnabled&&role==='host'&&<section className="rounded-xl border border-line bg-surface-1 p-4"><h2 className="font-semibold">SETU Transcribe</h2><p className="text-sm">Transcript only. No audio or video recording is saved.</p><p aria-live="polite">{capturePhase} · {inputPhase}</p>{['off','saved','failed'].includes(capturePhase)?<button className={btn} onClick={()=>void startTranscript()}>Start transcript</button>:<button disabled={capturePhase==='stopping'} className={btn} onClick={()=>void stopTranscript()}>Stop transcript</button>}</section>}
   {ended&&<p>You may close this tab. {role==='host'?'The transcript is saved privately when processing completes.':''}</p>}
  </main>;
 }

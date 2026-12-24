@@ -18,7 +18,7 @@
 .safeHeader { padding-top: env(safe-area-inset-top, 0px); }
 /* Author-supplied HTML may carry its own light inline colors. Keep that document
    on an explicit light sheet rather than inverting logos or rewriting content. */
-.htmlMessage { color-scheme: only light; color: var(--sf-navy-950); background: var(--sf-action-primary-fg); padding: 16px; border-radius: var(--sf-radius-card); overflow-wrap: anywhere; }
+.htmlMessage { color-scheme: only light; color: #0f172a; background: #fff; padding: 16px; border-radius: var(--sf-radius-card); overflow-wrap: anywhere; }
 .appearance { display: grid; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--sf-border); color: var(--sf-text-primary); }
 .appearance label { font-size: 13px; font-weight: 600; }
 .appearance select { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--sf-border); border-radius: var(--sf-radius-ctl); color: var(--sf-text-primary); background: var(--sf-surface-1); color-scheme: inherit; }
@@ -133,3 +133,6 @@
 
 /* Scheduler bar must share the calendar surface, even inside the standalone white shell. */
 .calendarScheduler { background: var(--sf-surface-1); color: var(--sf-text-primary); }
+
+/* Email content is a document canvas, not application chrome. Preserve author-supplied colors and make unstyled links/text legible. */
+.htmlMessage a:not([style]) { color: #1d4ed8; text-decoration: underline; }

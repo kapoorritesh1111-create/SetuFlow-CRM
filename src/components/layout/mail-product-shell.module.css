@@ -1,7 +1,7 @@
 .shell {
   min-height: 100vh;
-  background: #f3f6fb;
-  color: #172033;
+  background: var(--sf-bg-app);
+  color: var(--sf-text-primary);
 }
 
 .topbar {
@@ -43,12 +43,12 @@
   z-index: 120;
   width: 280px;
   overflow: hidden;
-  border: 1px solid #dbe3ef;
+  border: 1px solid var(--sf-border);
   border-radius: 12px;
-  background: white;
+  background: var(--sf-surface-1);
   padding: 6px;
   box-shadow: 0 18px 50px rgb(15 23 42 / 0.2);
-  color: #172033;
+  color: var(--sf-text-primary);
 }
 .appMenu a, .appMenu button {
   display: flex;
@@ -59,14 +59,14 @@
   border-radius: 8px;
   background: transparent;
   padding: 10px;
-  color: #334155;
+  color: var(--sf-text-secondary);
   text-align: left;
 }
-.appMenu a:hover, .appMenu button:hover:not(:disabled) { background: #f1f5f9; color: #0b2e4a; }
-.appMenu button:disabled { color: #94a3b8; }
+.appMenu a:hover, .appMenu button:hover:not(:disabled) { background: var(--sf-surface-2); color: var(--sf-text-primary); }
+.appMenu button:disabled { color: var(--sf-text-muted); }
 .appMenu span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .appMenu strong { font-size: 13px; }
-.appMenu small { font-size: 11px; color: #94a3b8; }
+.appMenu small { font-size: 11px; color: var(--sf-text-muted); }
 .logo { width: 28px; height: 28px; border-radius: 6px; background: white; padding: 3px; object-fit: contain; }
 .brandText { display: flex; min-width: 0; align-items: baseline; gap: 8px; }
 .brandText strong { font-size: 14px; font-weight: 800; white-space: nowrap; }
@@ -83,10 +83,10 @@
   color: rgb(255 255 255 / 0.8);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
 }
-.searchBox:focus-within { background: white; color: #334155; border-color: white; }
+.searchBox:focus-within { background: var(--sf-surface-1); color: var(--sf-text-secondary); border-color: var(--sf-border-strong); }
 .searchBox input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: inherit; font-size: 13px; }
 .searchBox input::placeholder { color: rgb(255 255 255 / 0.65); }
-.searchBox:focus-within input::placeholder { color: #94a3b8; }
+.searchBox:focus-within input::placeholder { color: var(--sf-text-muted); }
 .mailboxForm select {
   max-width: 280px;
   height: 32px;
@@ -99,7 +99,7 @@
   font-weight: 650;
   outline: 0;
 }
-.mailboxForm select option { color: #0f172a; background: white; }
+.mailboxForm select option { color: var(--sf-text-primary); background: var(--sf-surface-1); }
 .mailboxLabel { max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: rgb(255 255 255 / 0.8); }
 .profileButton { border-radius: 999px; }
 .notificationWrap { position: relative; z-index: 100; }
@@ -115,8 +115,8 @@
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  border-right: 1px solid #dbe3ef;
-  background: #f8fafc;
+  border-right: 1px solid var(--sf-border);
+  background: var(--sf-surface-2);
   padding: 7px 4px;
 }
 .railButton {
@@ -130,12 +130,12 @@
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: #526174;
+  color: var(--sf-text-secondary);
   transition: background-color 140ms ease, color 140ms ease;
 }
-.railButton:hover:not(:disabled) { background: #e8eef6; color: #0b2e4a; }
-.railButton:disabled { color: #a8b3c2; cursor: not-allowed; }
-.railButton.active { background: #e4eef8; color: #0c6fae; }
+.railButton:hover:not(:disabled) { background: var(--sf-surface-3); color: var(--sf-text-primary); }
+.railButton:disabled { color: var(--sf-text-muted); cursor: not-allowed; }
+.railButton.active { background: var(--sf-info-bg); color: var(--sf-info-fg); }
 .railButton.active::before { content: ''; position: absolute; left: -4px; width: 3px; height: 22px; border-radius: 999px; background: #0c7fff; }
 .railBadge {
   position: absolute;
@@ -154,7 +154,7 @@
   font-weight: 900;
   line-height: 1;
 }
-.content { min-width: 0; flex: 1; height: calc(100vh - 48px); overflow: hidden; background: white; }
+.content { min-width: 0; flex: 1; height: calc(100vh - 48px); overflow: hidden; background: var(--sf-surface-1); }
 
 @media (max-width: 767px) {
   .shell { min-height: 0; background: var(--sf-bg-app); color: var(--sf-text-primary); }
@@ -168,3 +168,6 @@
   .brandText span { display: none; }
   .mailboxForm select { max-width: 190px; }
 }
+
+:global(.dark) .shell { color-scheme: dark; }
+:global(html:not(.dark)) .shell { color-scheme: light; }

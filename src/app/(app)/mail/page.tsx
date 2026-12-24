@@ -35,14 +35,14 @@ export default async function MailPage() {
   const [showMeetings, drive] = await Promise.all([canShowOwnerMeetings(host, workspace), getDriveAccess(host)]);
 
   return (
-    <>
-      {(showMeetings || drive) && <div className="border-b border-line px-4 py-2"><Link href="/mail/workspace/drive" className="text-sm font-medium text-brand-600">{showMeetings ? "Drive · Meetings" : "Drive"}</Link></div>}
+    <div className="flex min-h-0 flex-col bg-surface-1 md:h-full md:overflow-hidden">
+      {(showMeetings || drive) && <div className="shrink-0 border-b border-line bg-surface-1 px-4 py-2"><Link href="/mail/workspace/drive" className="text-sm font-medium text-info-fg">{showMeetings ? "Drive · Meetings" : "Drive"}</Link></div>}
       <div className="md:hidden">
         <MobileSetuMailWorkspace userName={userName} userEmail={userEmail} organizationName={organizationName} driveCanSaveAttachment={drive?.canOwn === true} />
       </div>
-      <div className={`hidden md:block ${styles.setuMailPremium}`}>
+      <div className={`hidden min-h-0 flex-1 md:block ${styles.setuMailPremium}`}>
         <SetuMailWorkspace userName={userName} userEmail={userEmail} organizationName={organizationName} driveCanSaveAttachment={drive?.canOwn === true} />
       </div>
-    </>
+    </div>
   );
 }

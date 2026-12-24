@@ -10,6 +10,7 @@ const target=process.argv[2]?resolve(process.argv[2]):'';
 if(!target||existsSync(target))throw Error('Requires a fresh local candidate directory');
 mkdirSync(target,{recursive:true});cpSync(src,target,{recursive:true});
 const copies=[
+ 'app/design-tokens.css',
  'components/workspace/multi-meet-room.tsx','components/workspace/multi-meet-capture-port.ts',
  'lib/workspace/meet-recovery/external-guest-media.ts','lib/workspace/meet-recovery/livekit-transport.ts',
  'lib/workspace/meet-recovery/organizer-transcript-capture.ts','lib/workspace/meet-recovery/organizer-capture-shapes.ts',

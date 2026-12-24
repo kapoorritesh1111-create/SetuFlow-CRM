@@ -57,7 +57,7 @@
 .editorLoading { min-height: 16rem; padding: 1rem; color: var(--sf-text-muted); border-bottom: 1px solid var(--sf-border); }
 .contextCard { display: flex; gap: .55rem; align-items: flex-start; margin: .75rem 1rem 0; padding: .7rem .8rem; border: 1px solid var(--sf-border); border-radius: var(--sf-radius-ctl); background: var(--sf-surface-2); color: var(--sf-text-secondary); font-size: var(--sf-text-small); }
 .contextCard a { display: inline-block; margin-left: .5rem; color: var(--sf-text-brand); font-weight: 700; }
-.guruBar { margin: .75rem 1rem; padding: .85rem; border: 1px solid color-mix(in srgb, var(--sf-action-primary-bg) 18%, var(--sf-border)); border-radius: var(--sf-radius-panel); background: color-mix(in srgb, var(--sf-action-primary-bg) 4%, white); }
+.guruBar { margin: .75rem 1rem; padding: .85rem; border: 1px solid color-mix(in srgb, var(--sf-action-primary-bg) 18%, var(--sf-border)); border-radius: var(--sf-radius-panel); background: color-mix(in srgb, var(--sf-action-primary-bg) 4%, var(--sf-surface-1)); }
 .guruLabel { display: flex; align-items: center; gap: .45rem; color: var(--sf-text-primary); font-size: var(--sf-text-small); }
 .guruLabel span { color: var(--sf-text-muted); font-size: var(--sf-text-caption); }
 .guruActions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .65rem; }

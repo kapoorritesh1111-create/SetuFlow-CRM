@@ -62,12 +62,21 @@ export function multiMeetCallGateway({rpc,verifyWorkload,provider,transcript,ena
     }
     if(!['status','join','ack','transcript_input'].includes(b.operation))return hidden();
     const r=await guest(b,'status');if(!r)return hidden();
-    const minimal=x=>({guestId:x.guestId,phase:x.phase,attemptId:x.attemptId,transcriptPhase:x.transcriptPhase,noticeRequired:x.noticeRequired});
-    if(b.operation==='status'&&shape(b.input,[]))return response(minimal(r));
+    async function minimal(x){
+      const shown=x.phase==='admitted'&&transcript&&x.transcriptPhase==='capturing'?
+        await transcript.input(scope(b.eventId,x),x.guestId,x.attemptId,'status',{}).catch(()=>null):null;
+      return {guestId:x.guestId,phase:x.phase,attemptId:x.attemptId,transcriptPhase:x.transcriptPhase,
+        noticeRequired:!!shown&&!shown.acknowledged,noticeConnectionEpoch:shown?.connectionEpoch??null};
+    }
+    if(b.operation==='status'&&shape(b.input,[]))return response(await minimal(r));
     if(r.phase!=='admitted')return hidden();
     if(transcript&&b.operation==='transcript_input'&&shape(b.input,['attemptId','op','data'])&&b.input.attemptId===r.attemptId)return response(await transcript.input(scope(b.eventId,r),r.guestId,r.attemptId,b.input.op,b.input.data));
-    if(b.operation==='ack'&&shape(b.input,['attemptId','noticeVersion'])&&uuid.test(b.input.attemptId)&&b.input.noticeVersion==='transcription-notice-v1'){
-      const x=await guest(b,'ack',b.input);return response(x?minimal(x):null);
+    // Existing wire label 'ack' records a delivered notice, never approval.
+    if(transcript&&b.operation==='ack'&&shape(b.input,['attemptId','connectionEpoch','noticeVersion'])&&
+       b.input.attemptId===r.attemptId&&r.transcriptPhase==='capturing'&&uuid.test(b.input.connectionEpoch)&&b.input.noticeVersion==='transcription-notice-v1'){
+      const x=await transcript.noticeDelivered(scope(b.eventId,r),r.guestId,r.attemptId,b.input.connectionEpoch,
+         observed=>guest(b,'ack',{...b.input,...observed}));
+      return response(x?await minimal(x):null);
     }
     if(b.operation==='join'&&shape(b.input,[])){
       const granted=await provider.guestToken(scope(b.eventId,r),r.guestId,r.name);

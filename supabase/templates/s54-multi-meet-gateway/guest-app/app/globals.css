@@ -1,6 +1,7 @@
+@import './design-tokens.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 html {color-scheme:light;}
-body {margin:0; min-height:100vh; background:#f6f8fb; font-family:system-ui,sans-serif;}
+body {margin:0; min-height:100vh; background:var(--sf-bg-app); color:var(--sf-text-primary); font-family:system-ui,sans-serif;}
 button {cursor:pointer;} button:disabled {cursor:not-allowed;}

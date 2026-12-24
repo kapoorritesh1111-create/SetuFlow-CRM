@@ -12,7 +12,7 @@ const {handleCrmV3TranscriptJob}=await import('data:text/javascript;base64,'+Buf
 const hash=x=>createHash('sha256').update(x).digest('hex');
 test('multi-room actual SQL, gateway and managed worker: host-only and host+guest speech with late guests; independent rooms, Drive/Guru scope',{skip:!PGlite},async()=>{
  const db=new PGlite(), origin='wss://synthetic.livekit.cloud';
- const jobs=new Map(),objects=new Map(),published=new Map(),scopeByEvent=new Map(),notices=new Map(),subscriptions=new Map(),listeners=new Map(), pubByEvent=new Map(),guestTrack=new Map();
+ const activeCall=new Map(),jobs=new Map(),objects=new Map(),published=new Map(),scopeByEvent=new Map(),notices=new Map(),subscriptions=new Map(),listeners=new Map(), pubByEvent=new Map(),guestTrack=new Map();
  const rpc=async(name,a)=>{
   let vals=[a.ev];
   if(name.includes('_guest_'))vals.push(a.op,a.proof,JSON.stringify(a.data));
@@ -32,7 +32,8 @@ test('multi-room actual SQL, gateway and managed worker: host-only and host+gues
     participantSid:'PA_cap'+scope.meetingId.replaceAll('-',''),tracks:[{sid:'TR_cap'+scope.meetingId.replaceAll('-',''),name:pubByEvent.get(scope.meetingId)}]
   }:null;},closeAuthorized:async()=>true};
  const callProvider={derive:s=>({name:'setu-ext-'+s.organizationId+'-'+s.eventId+'-'+s.revision}),
-  observe:async(s,p)=>({callSid:'PA_'+hash(p).slice(0,30),unmuted:p===s.ownerId||p==='guest-'+guestTrack.get(s.eventId)?.id})};
+  observe:async(s,p)=>activeCall.get(s.eventId)?.get(p)??null,
+  observeActive:async s=>activeCall.get(s.eventId)??null};
  const driveFor=async(org,owner)=>createTranscriptDrive({maxEndMs:30*60_000,ownerEntitled:async(o,u)=>o===org&&u===owner,files:{
   putPrivateIfAbsent:async x=>{const id=randomUUID();objects.set(id,{...x,objectId:id});return {objectId:id};},
   readPrivate:async x=>{const y=objects.get(x.objectId);return y?.organizationId===x.organizationId&&y.organizerId===x.organizerId?y:null;}
@@ -53,7 +54,13 @@ test('multi-room actual SQL, gateway and managed worker: host-only and host+gues
  create table public.mail_mailbox_access(mailbox_id uuid,organization_id uuid,user_id uuid,can_read bool);
  create table public.org_module_grants(organization_id uuid,module_key text,enabled bool);
  create table public.organization_member_product_access(organization_id uuid,user_id uuid,mail_enabled bool);`);
- await db.exec(readFileSync('supabase/templates/s54_multi_meet_candidate.sql','utf8'));
+ await db.exec(readFileSync('supabase/migrations/20261223185142_s54_multi_meet_private_prod.sql','utf8'));
+ await db.exec(readFileSync('supabase/templates/s54_active_transcript_notice_candidate.sql','utf8'));
+ for(const role of ['anon','authenticated']){
+  const acl=(await db.query("select has_function_privilege($1,'public.setu_workspace_meet_guest_v3(uuid,text,text,jsonb)','execute') f, has_table_privilege($1,'workspace_meet_private.notice_receipts','select') t",[role])).rows[0];
+  assert.deepEqual(acl,{f:false,t:false});
+ }
+ assert.equal((await gateway(new Request(url,{method:'POST',headers:{'content-type':'application/json'},body:'{}'}))).status,404);
  for(let j=0;j<2;j++){
   const e=randomUUID(),o=randomUUID(),u=randomUUID();
   await db.query("insert into calendar_events values($1,$2,$3,'confirmed','custom','{\"setu_meet_v3\":true}',false,true,now()-interval '1 minute',now()+interval '1 hour')",[e,o,u]);
@@ -61,14 +68,16 @@ test('multi-room actual SQL, gateway and managed worker: host-only and host+gues
   await db.query("insert into org_module_grants values($1,'setu_mail',true)",[o]);
   await db.query("insert into organization_member_product_access values($1,$2,true)",[o,u]);const mb=randomUUID();
   await db.query("insert into mail_mailboxes values($1,$2,'active')",[mb,o]);await db.query("insert into mail_mailbox_access values($1,$2,$3,true)",[mb,o,u]);
-  const s={eventId:e,organizationId:o,ownerId:u,speakingGuest:j===1};scopeByEvent.set(e,s);
+  const s={eventId:e,organizationId:o,ownerId:u,speakingGuest:j===1};scopeByEvent.set(e,s);activeCall.set(e,new Map([[u,{callSid:'PA_'+hash(u).slice(0,30),unmuted:true}]]));
   await host(s,'open');
   const invites=[];
   for(let i=0;i<4;i++){
     const id=randomUUID();await db.query('insert into calendar_attendees values($1,$2,$3,$4)',[id,e,o,'guest'+i+'@example.invalid']);
     invites.push(await host(s,'invite',{attendeeId:id}));
   }
-  s.invites=invites;s.attempt=(await host(s,'transcript_start')).attemptId;
+  s.invites=invites;
+  // Every invitee is absent. None can delay starting the transcript.
+  s.attempt=(await host(s,'transcript_start')).attemptId;
  }
  assert.equal(jobs.size,2);
  for(const s of scopeByEvent.values()){
@@ -84,7 +93,7 @@ test('multi-room actual SQL, gateway and managed worker: host-only and host+gues
   const done=await handleCrmV3TranscriptJob({job,stage:'production',slotPurpose:'multi-meet-v3-verified',providerOrigin:origin,
     fetcher:async(_,req)=>gateway(new Request(url+'/crm-transcript-worker',req)),openMedia:async()=>media,
     openRecognition:()=>{let spoke=false;return {push:f=>{spoke||=f.some(x=>x!==0);},finish:async()=>spoke?[{text:'Synthetic next steps',startMs:0,endMs:20}]:[],abort(){}};},
-    wait:async()=>{
+    wait:async()=>{try{
      if(++loops===1){
       const act=(op,data={})=>host(s,'transcript_input',{attemptId:s.attempt,op,data});
       const notice=await act('status');assert.equal(notice.acknowledged,true);notices.set(s.eventId,notice);
@@ -92,29 +101,64 @@ test('multi-room actual SQL, gateway and managed worker: host-only and host+gues
       const lease=await act('lease',data);assert.ok(lease?.publisher.token);pubByEvent.set(s.eventId,lease.publicationName);
       published.set(s.eventId,true);assert.equal((await act('bind',{...data,publicationName:lease.publicationName,trackSid:'TR_cap'+s.eventId.replaceAll('-','')})).bound,true);
       const renewal=await act('renew',{...data,publicationName:lease.publicationName,trackSid:'TR_cap'+s.eventId.replaceAll('-','')});assert.ok(renewal.expiresAt>Date.now());
-      // Four late guests, none speaks. Acknowledgements do not hold host speech.
-      for(const inv of s.invites){
-       const r=await guest(s,inv.invitation,'redeem',{name:'Guest'});
+      if(s.speakingGuest){
+       const r=await guest(s,s.invites[0].invitation,'redeem',{name:'Guest'});s.firstGuest=r;
+       assert.equal((await guest(s,r.session,'status')).phase,'waiting');
        await host(s,'admit',{guestId:r.guestId});
-       assert.equal((await guest(s,r.session,'status')).noticeRequired,true);
-       assert.equal((await guest(s,r.session,'ack',{attemptId:s.attempt,noticeVersion:'transcription-notice-v1'})).noticeRequired,false);
-       const n=await guest(s,r.session,'transcript_input',{attemptId:s.attempt,op:'status',data:{}});
-       assert.equal(n.acknowledged,true);
-       const inputData={connectionEpoch:n.connectionEpoch,noticeVersion:n.noticeVersion};
-       if(s.speakingGuest&&!guestTrack.has(s.eventId)){
-        guestTrack.set(s.eventId,{id:r.guestId,connectionEpoch:n.connectionEpoch,published:false});
-        const gl=await guest(s,r.session,'transcript_input',{attemptId:s.attempt,op:'lease',data:inputData});
-        assert.ok(gl?.publisher.token);Object.assign(guestTrack.get(s.eventId),{publicationName:gl.publicationName,published:true});
-        assert.equal((await guest(s,r.session,'transcript_input',{attemptId:s.attempt,op:'bind',data:{...inputData,publicationName:gl.publicationName,trackSid:'TR_guestcap'+s.eventId.replaceAll('-','')}})).bound,true);
-       }else assert.equal(await guest(s,r.session,'transcript_input',{attemptId:s.attempt,op:'lease',data:inputData}),null);
+       const gr=()=>guest(s,r.session,'status');
+       const receipt=n=>({attemptId:s.attempt,noticeVersion:'transcription-notice-v1',connectionEpoch:n.connectionEpoch});
+       const actGuest=(op,data={})=>guest(s,r.session,'transcript_input',{attemptId:s.attempt,op,data});
+       assert.equal((await gr()).transcriptPhase,'capturing'); // late guest sees notice before Join.
+       assert.equal((await gr()).noticeConnectionEpoch,null); // admitted is not connected.
+       assert.equal(await guest(s,r.session,'ack',{...receipt({connectionEpoch:randomUUID()})}),null);
+       const identity='guest-'+r.guestId,live={callSid:'PA_'+hash(identity).slice(0,30),unmuted:false};
+       activeCall.get(s.eventId).set(identity,live);
+       const n=await actGuest('status');s.initialNotice=n;
+       assert.equal(n.acknowledged,false);assert.equal((await gr()).noticeRequired,true);
+       const data={connectionEpoch:n.connectionEpoch,noticeVersion:n.noticeVersion};
+       assert.equal(await actGuest('lease',data),null);
+       assert.equal((await guest(s,r.session,'ack',receipt(n))).noticeRequired,false);
+       assert.equal(await actGuest('lease',data),null); // informed, still muted.
+       live.unmuted=true;
+       guestTrack.set(s.eventId,{id:r.guestId,connectionEpoch:n.connectionEpoch,published:false});
+       const gl=await actGuest('lease',data);
+       assert.ok(gl?.publisher.token);Object.assign(guestTrack.get(s.eventId),{publicationName:gl.publicationName,published:true});
+       assert.equal((await actGuest('bind',{...data,publicationName:gl.publicationName,trackSid:'TR_guestcap'+s.eventId.replaceAll('-','')})).bound,true);
+       const invited=(await host(s,'status')).guests.filter(g=>g.phase==='invited');
+       assert.equal(invited.length,3);
       }
      }else if(loops===2){
       assert.equal(handlers.size,s.speakingGuest?2:1);for(const fn of handlers.values())fn({pcm:new Int16Array(320).fill(5),sampleRate:16000,channels:1,samplesPerChannel:320});
+      if(s.speakingGuest){
+       const r=s.firstGuest,identity='guest-'+r.guestId,old=s.initialNotice;
+       const cap=JSON.parse(job.metadata).capability;
+       const run=(await db.query("select worker_run from workspace_meet_private.attempts where event_id=$1 and attempt_id=$2",[s.eventId,s.attempt])).rows[0].worker_run;
+       const authority=()=>transcript.worker(cap,'state',{runId:run});
+       activeCall.get(s.eventId).get(identity).unmuted=false;
+       const stopGuest=(await authority()).grants.find(g=>g.admission===r.guestId);
+       assert.equal(stopGuest.retainedOnly,true); // sidecar was deliberately left on.
+       assert.ok((await authority()).grants.some(g=>g.role==='organizer'&&!g.retainedOnly));
+       activeCall.get(s.eventId).delete(identity);
+       assert.equal((await guest(s,r.session,'status')).noticeConnectionEpoch,null);
+       const late=await guest(s,s.invites[1].invitation,'redeem',{name:'New guest'});
+       await host(s,'admit',{guestId:late.guestId});
+       activeCall.get(s.eventId).set('guest-'+late.guestId,{callSid:'PA_newlyjoined',unmuted:true});
+       const notice=await guest(s,late.session,'status');assert.equal(notice.noticeRequired,true);
+       const lateLease=()=>guest(s,late.session,'transcript_input',{attemptId:s.attempt,op:'lease',data:{connectionEpoch:notice.noticeConnectionEpoch,noticeVersion:'transcription-notice-v1'}});
+       assert.equal(await lateLease(),null);
+       assert.ok(!(await authority()).grants.some(g=>g.admission===late.guestId));
+       assert.equal((await guest(s,late.session,'ack',{attemptId:s.attempt,noticeVersion:'transcription-notice-v1',connectionEpoch:notice.noticeConnectionEpoch})).noticeRequired,false);
+       activeCall.get(s.eventId).set(identity,{callSid:'PA_rejoined',unmuted:true});
+       const next=await guest(s,r.session,'status');
+       assert.equal(next.noticeRequired,true);assert.notEqual(next.noticeConnectionEpoch,old.connectionEpoch);
+       assert.equal(await guest(s,r.session,'ack',{attemptId:s.attempt,noticeVersion:'transcription-notice-v1',connectionEpoch:old.connectionEpoch}),null);
+       assert.equal(await guest(s,r.session,'transcript_input',{attemptId:s.attempt,op:'lease',data:{connectionEpoch:next.noticeConnectionEpoch,noticeVersion:'transcription-notice-v1'}}),null);
+      }
       const current=media.list();published.set(s.eventId,false);if(guestTrack.has(s.eventId))guestTrack.get(s.eventId).published=false;for(const p of current)listeners.get(s.eventId)?.({type:'publication-ended',input:p});
      }else{assert.equal(handlers.size,0);assert.equal((await host(s,'transcript_stop',{attemptId:s.attempt})).phase,'stopping');}
      await new Promise(r=>setTimeout(r,25));
-    }});
-  assert.equal(done,true);
+    }catch(e){console.error("fixture in worker loop",loops,e);throw e;}}});
+  assert.equal(done,true,`worker failed after ${loops} loops`);
   const row=[...objects.values()].find(x=>x.organizationId===s.organizationId);assert.ok(row);
   const drive=await driveFor(s.organizationId,s.ownerId),actor={organizationId:s.organizationId,userId:s.ownerId,guest:false};
   const reopened=await drive.reopen(actor,row.objectId);assert.equal(reopened.body.lines[0].text,'Synthetic next steps');assert.deepEqual(reopened.body.lines.map(x=>x.speaker).sort(),s.speakingGuest?['Guest','Organizer']:['Organizer']);
@@ -123,5 +167,10 @@ test('multi-room actual SQL, gateway and managed worker: host-only and host+gues
   assert.equal((await guru(actor,row.objectId,'summary')).sent,false);
  }
  assert.equal(objects.size,2);
+ // A deployment rollback must not delete the durable notice evidence.
+ const receiptCount=await db.query('select count(*)::int n from workspace_meet_private.notice_receipts');
+ assert.equal(receiptCount.rows[0].n,2);
+ await db.exec(readFileSync('supabase/templates/s54_active_transcript_notice_rollback.sql','utf8'));
+ assert.equal((await db.query('select count(*)::int n from workspace_meet_private.notice_receipts')).rows[0].n,2);
  }finally{await db.close();}
 });

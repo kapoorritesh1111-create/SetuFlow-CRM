@@ -1,1 +1,10 @@
-module.exports={content:['./app/**/*.{ts,tsx}','./components/**/*.{ts,tsx}'],theme:{extend:{}},plugins:[]};
+module.exports={
+ darkMode:'class',
+ content:['./app/**/*.{ts,tsx}','./components/**/*.{ts,tsx}'],
+ theme:{extend:{colors:{
+  surface:{app:'var(--sf-bg-app)',1:'var(--sf-surface-1)',2:'var(--sf-surface-2)',3:'var(--sf-surface-3)'},
+  line:{DEFAULT:'var(--sf-border)'},
+  content:{primary:'var(--sf-text-primary)',secondary:'var(--sf-text-secondary)'},
+  danger:{border:'var(--sf-danger-border)',solid:'var(--sf-danger-solid)'},
+ }}},plugins:[]
+};

@@ -35,11 +35,20 @@ export function multiMeetCallProvider({env,sdk,rooms,now=Date.now}){
    canPublishSources:[sdk.TrackSource.MICROPHONE,sdk.TrackSource.CAMERA,sdk.TrackSource.SCREEN_SHARE]});
   return {providerOrigin:origin,roomName:room.name,roomSid:room.sid,token:await access.toJwt(),expiresAt:now()+ttl*1000};
  }
+ function active(x){
+  if(sdk.ParticipantInfo_State?.ACTIVE===undefined||x?.state!==sdk.ParticipantInfo_State.ACTIVE||!/^PA_[A-Za-z0-9]{3,96}$/.test(x.sid??''))return null;
+  return {callSid:x.sid,unmuted:x.tracks?.some(t=>t.source===sdk.TrackSource.MICROPHONE&&t.type===sdk.TrackType.AUDIO&&t.muted===false)===true};
+ }
  return {derive,existing,ensure,
   hostToken:(s,name)=>token(s,s.ownerId,name,true),
   guestToken:(s,guest,name)=>uuid.test(guest)?token(s,'guest-'+guest,name,false):null,
   async remove(s,guest){const room=await existing(s);if(!room||!uuid.test(guest))return false;await rooms.removeParticipant(room.name,'guest-'+guest,{revokeTokenTs:BigInt(Math.floor(now()/1000)+30)});return true;},
   async close(s){const room=await existing(s);if(!room)return false;await rooms.deleteRoom(room.name);return true;},
-  async observe(s,participant){const room=await existing(s);if(!room)return null;try{const x=await rooms.getParticipant(room.name,participant);if(x?.identity!==participant||!/^PA_[A-Za-z0-9]{3,96}$/.test(x.sid??''))return null;return {callSid:x.sid,unmuted:x.tracks.some(t=>t.source===sdk.TrackSource.MICROPHONE&&t.type===sdk.TrackType.AUDIO&&t.muted===false)};}catch{return null;}}
+  async observe(s,participant){const room=await existing(s);if(!room)return null;
+   try{const x=await rooms.getParticipant(room.name,participant);return x?.identity===participant?active(x):null;}catch{return null;}
+  },
+  async observeActive(s){const room=await existing(s);if(!room)return null;
+   try{const people=await rooms.listParticipants(room.name);return new Map(people.flatMap(p=>{const a=active(p);return a?[[p.identity,a]]:[];}));}catch{return null;}
+  }
  };
 }

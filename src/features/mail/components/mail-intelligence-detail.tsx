@@ -44,11 +44,11 @@ export function MailIntelligenceDetail({ messageId }: { messageId: string }) {
     <div className="flex items-center gap-2 font-black text-violet-950"><Sparkles size={16}/>Setu Guru · Reader intelligence</div>
     <p className="mt-1 text-xs text-violet-700">Evidence-backed suggestions only. Review every action before Setu Flow changes CRM or commercial state.</p>
     {loading ? <p className="mt-4 text-sm text-violet-800">Understanding this conversation…</p> : data?.intents?.length ? <div className="mt-4 space-y-3">
-      {data.intents.map(intent => <div key={intent.key} className="rounded-xl border border-violet-100 bg-white p-4 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2"><strong className="text-sm text-slate-950">{intent.label}</strong><span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-black uppercase text-violet-700">{intent.confidence}</span></div>
-        <p className="mt-2 text-sm text-slate-700">{intent.suggestedAction}</p>
-        {intent.evidence ? <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600"><span className="font-black text-slate-700">Evidence:</span> {intent.evidence}</p> : null}
-        {intent.actionHref && intent.actionLabel ? <a href={intent.actionHref} className="mt-3 inline-flex rounded-lg bg-[#0b2e4a] px-3 py-2 text-xs font-black text-white">{intent.actionLabel}</a> : null}
+      {data.intents.map(intent => <div key={intent.key} className="rounded-xl border border-violet-100 bg-surface-1 p-4 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2"><strong className="text-sm text-content-primary">{intent.label}</strong><span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-black uppercase text-violet-700">{intent.confidence}</span></div>
+        <p className="mt-2 text-sm text-content-secondary">{intent.suggestedAction}</p>
+        {intent.evidence ? <p className="mt-2 rounded-lg bg-surface-2 px-3 py-2 text-xs leading-5 text-content-secondary"><span className="font-black text-content-secondary">Evidence:</span> {intent.evidence}</p> : null}
+        {intent.actionHref && intent.actionLabel ? <a href={intent.actionHref} className="mt-3 inline-flex rounded-lg bg-brand-800 px-3 py-2 text-xs font-black text-white">{intent.actionLabel}</a> : null}
       </div>)}
     </div> : <p className="mt-4 text-sm text-violet-800">No high-value trade intent was detected in this message.</p>}
     <p className="mt-3 text-[10px] font-semibold text-violet-700">Autonomous CRM actions: off.</p>

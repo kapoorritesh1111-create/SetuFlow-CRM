@@ -29,18 +29,18 @@ export default async function MailMessagePage({ params }: { params: { id: string
   const peer = message.direction === 'inbound' ? message.from_address : (message.to_addresses ?? []).join(', ');
   const timestamp = message.direction === 'inbound' ? message.received_at : message.sent_at;
 
-  return <div className="h-full overflow-y-auto bg-slate-50 p-4 md:p-6">
-    <div className="mx-auto max-w-4xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-        <div className="min-w-0"><div className="text-[10px] font-black uppercase tracking-[.16em] text-blue-600">Setu Mail</div><h1 className="mt-1 truncate text-xl font-black text-slate-950">{message.subject || '(No subject)'}</h1></div>
-        <Link href="/mail" className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-black text-slate-600 hover:bg-slate-50">Back to Inbox</Link>
+  return <div className="h-full overflow-y-auto bg-surface-2 p-4 md:p-6">
+    <div className="mx-auto max-w-4xl overflow-hidden rounded-2xl border border-line bg-surface-1 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
+        <div className="min-w-0"><div className="text-[10px] font-black uppercase tracking-[.16em] text-info-fg">Setu Mail</div><h1 className="mt-1 truncate text-xl font-black text-content-primary">{message.subject || '(No subject)'}</h1></div>
+        <Link href="/mail" className="rounded-lg border border-line px-4 py-2 text-xs font-black text-content-secondary hover:bg-surface-2">Back to Inbox</Link>
       </div>
-      <div className="border-b border-slate-100 px-5 py-4 text-sm">
-        <div className="font-bold text-slate-900">{peer}</div>
-        <div className="mt-1 text-xs text-slate-500">{message.direction === 'inbound' ? `To ${(message.to_addresses ?? []).join(', ')}` : `From ${message.from_address}`}{timestamp ? <> · <SystemTime timestamp={timestamp} /></> : null}</div>
-        {(message.cc_addresses ?? []).length ? <div className="mt-1 text-xs text-slate-400">Cc {(message.cc_addresses ?? []).join(', ')}</div> : null}
+      <div className="border-b border-line px-5 py-4 text-sm">
+        <div className="font-bold text-content-primary">{peer}</div>
+        <div className="mt-1 text-xs text-content-secondary">{message.direction === 'inbound' ? `To ${(message.to_addresses ?? []).join(', ')}` : `From ${message.from_address}`}{timestamp ? <> · <SystemTime timestamp={timestamp} /></> : null}</div>
+        {(message.cc_addresses ?? []).length ? <div className="mt-1 text-xs text-content-muted">Cc {(message.cc_addresses ?? []).join(', ')}</div> : null}
       </div>
-      <div className="whitespace-pre-wrap break-words px-5 py-6 text-sm leading-7 text-slate-700">{message.text_body || 'No plain-text message body was provided.'}</div>
+      <div className="whitespace-pre-wrap break-words px-5 py-6 text-sm leading-7 text-content-secondary">{message.text_body || 'No plain-text message body was provided.'}</div>
     </div>
   </div>;
 }

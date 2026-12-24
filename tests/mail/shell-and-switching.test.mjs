@@ -67,7 +67,7 @@ test('communications shell preserves Mail behavior while exposing live Calendar 
 
 test('desktop mail workspace is full-height and removes the duplicate in-pane search visual', () => {
   const source = read('src/app/(app)/mail/mail-premium.module.css');
-  assert.match(source, /height: calc\(100vh - 48px\) !important/);
+  assert.match(source, /height: 100% !important/);
   assert.match(source, /border-radius: 0 !important/);
   assert.match(source, /clip-path: inset\(50%\)/);
   assert.match(read('src/components/layout/mail-product-shell.module.css'), /flex-shrink: 0/);

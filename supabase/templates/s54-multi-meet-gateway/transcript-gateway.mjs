@@ -58,6 +58,16 @@ export function multiTranscriptControl({rpc,provider,callProvider,secret,submit,
   }
   return stopped;
  },
+ // Receipt of informational UI is connection-scoped. Do not accept a browser
+ // SID, a roster, or a stale delivery report for a reconnected guest.
+ async noticeDelivered(s,participant,attemptId,noticeEpoch,record){
+  if(!enabled()||!uid.test(participant)||participant===s.ownerId||!uid.test(attemptId)||!uid.test(noticeEpoch))return null;
+  const row=await worker({...s,attemptId},'lookup');
+  if(!row||row.phase!=='capturing'||!row.workerReady)return null;
+  const observed=await callProvider.observe({...s,revision:row.roomRevision},'guest-'+participant);
+  if(!sid(observed?.callSid)||epoch(observed.callSid,attemptId)!==noticeEpoch)return null;
+  return record({callSid:observed.callSid});
+ },
  async input(s,participant,attemptId,op,data){
   if(!enabled()||!uid.test(participant)||!uid.test(attemptId))return null;
   const row=await worker({...s,attemptId},'lookup');
@@ -66,7 +76,7 @@ export function multiTranscriptControl({rpc,provider,callProvider,secret,submit,
   const identity=participant===q.ownerId?participant:'guest-'+participant;
   const obs=await callProvider.observe(normal(q),identity);if(!obs||!sid(obs.callSid))return null;
   const connectionEpoch=epoch(obs.callSid,attemptId),auth={callSid:obs.callSid,connectionEpoch};
-  const state=await input(q,participant,'status');
+  const state=await input(q,participant,'status',auth);
   if(!state)return null;
   if(op==='status')return {attemptId,connectionEpoch,noticeVersion:note,acknowledged:state.acknowledged===true};
   if(!state.acknowledged||data.connectionEpoch!==connectionEpoch||data.noticeVersion!==note)return null;
@@ -105,13 +115,21 @@ export function multiTranscriptControl({rpc,provider,callProvider,secret,submit,
    if(!row.workerReady&&await worker(s,'ready',base)!==true)return null;
    const state=await worker(s,'state',base);
    if(!state)return null;
+   // One provider-observed normal-call roster per authority snapshot.
+   // The sidecar by itself cannot prove the speaker is still in the call
+   // or unmuted. A missing/failed observation allows no live input.
+   const active=state.phase==='capturing'&&state.grants.length?
+     callProvider.observeActive(normal(s)).catch(()=>null):Promise.resolve(null);
    const grants=await Promise.all(state.grants.map(async x=>{
      const role=x.participantId===s.ownerId?'organizer':'guest',callIdentity=role==='organizer'?s.ownerId:'guest-'+x.participantId;
      const session={rehearsalId:s.eventId,attemptId:s.attemptId,callIdentity,callParticipantSid:x.callSid,connectionEpoch:x.epoch,acknowledged:true,current:true};
      const identity='setu-caption-'+hash(JSON.stringify([s.eventId,s.attemptId,callIdentity,x.callSid,x.epoch])).slice(0,35);
-     let observed=null;
-     if(state.phase==='capturing')try{observed=await provider.observePublisher(binding,ref,session);}catch{}
-     const retainedOnly=state.phase==='capturing'&&(x.leaseExpiresAt<=now()||!observed||observed.identity!==identity||observed.participantSid!==x.privateSid||!observed.tracks.some(t=>t.sid===x.trackSid&&t.name===x.publicationName));
+     // Fetch both observations in parallel under the existing worker deadline.
+     const [ordinaryRoster,observed]=await Promise.all([active,state.phase==='capturing'?
+       provider.observePublisher(binding,ref,session).catch(()=>null):null]);
+     const ordinary=ordinaryRoster?.get(callIdentity);
+     const stillSpeaking=ordinary?.callSid===x.callSid&&ordinary.unmuted===true;
+     const retainedOnly=state.phase==='capturing'&&(!stillSpeaking||x.leaseExpiresAt<=now()||!observed||observed.identity!==identity||observed.participantSid!==x.privateSid||!observed.tracks.some(t=>t.sid===x.trackSid&&t.name===x.publicationName));
      return {roomSid:s.roomSid,attemptId:s.attemptId,epoch:s.roomRevision,identity,admission:x.participantId,participantSid:x.privateSid,trackSid:x.trackSid,connectionEpoch:x.epoch,role,name:cleanName(x.name,role==='organizer'?'Organizer':'Guest'),allowedSinceMs:x.ackedMs,...(role==='guest'?{noticeVersion:note,acknowledgedAtMs:x.ackedMs}:{}),publicationName:x.publicationName,boundAtMs:x.boundMs,...(retainedOnly?{retainedOnly:true}:{})};
    }));
    const fresh=await worker(s,'state',base),issuedMs=now();
