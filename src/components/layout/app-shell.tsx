@@ -19,7 +19,8 @@ import { CrmPushRegistrar } from '@/components/notifications/crm-push-registrar'
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { getPrimaryWorkspaceRole, getWorkspaceRoleDisplayName, normalizeWorkspaceRoles } from '@/lib/workspace/roles';
-import { getEnabledModuleSet, getModuleForNavHref, type ModuleKey, type OrgModuleGrant } from '@/lib/modules/module-grants';
+import { useInFlightModuleGrants } from '@/lib/modules/use-inflight-grants';
+import { getEnabledModuleSet, getModuleForNavHref, type ModuleKey } from '@/lib/modules/module-grants';
 import type { Database } from '@/types/database';
 import type { MyCardSettingsInput } from '@/lib/contact-exchange/my-card-settings-shared';
 
@@ -31,7 +32,7 @@ type DesktopSidebarMode = 'collapsed' | 'expanded' | 'hidden';
 type AppShellProps = { children: ReactNode; profile: Profile; organization: Organization; membership: Membership; currentRoles?: string[]; cardSettings?: MyCardSettingsInput | null; cardShareSlug?: string | null; organizationId?: string; userId?: string; packagingEnabled?: boolean };
 type DesktopNavItem = { href: string; label: string; expandedLabel: string; icon: string };
 type DesktopNavGroup = { title: string; items: DesktopNavItem[] };
-type GrantsResponse = { grants?: OrgModuleGrant[]; enabledModules?: ModuleKey[] };
+
 
 const GLOBAL_SCOPE_KEY = 'setuflow-global-workspace-scope';
 const DESKTOP_SIDEBAR_KEY = 'setuflow-desktop-sidebar-mode';
@@ -100,7 +101,7 @@ export function AppShell({ children, profile, organization, membership, currentR
   const [globalScope, setGlobalScope] = useState<WorkspaceScope>(() => normalizeScope(searchParams.get('mode')));
   const [desktopSidebarMode, setDesktopSidebarMode] = useState<DesktopSidebarMode>('collapsed');
   const [notificationResetKey, setNotificationResetKey] = useState(0);
-  const [moduleGrants, setModuleGrants] = useState<OrgModuleGrant[] | null>(null);
+  const moduleGrants = useInFlightModuleGrants(organizationId, userId);
   const enabledModules = useMemo<ReadonlySet<ModuleKey>>(() => moduleGrants === null ? new Set<ModuleKey>() : getEnabledModuleSet(moduleGrants), [moduleGrants]);
   const supplierEnabled = enabledModules.has('supplier_procurement');
   const shareHref = useMemo(() => shareLinkFor(profile, organization, cardSettings, cardShareSlug, roleLabel), [cardSettings, cardShareSlug, organization, profile, roleLabel]);
@@ -111,20 +112,6 @@ export function AppShell({ children, profile, organization, membership, currentR
   const desktopOnlyRoutes = ['/pipeline', '/products', '/admin', '/approval-send', '/reports'];
   const isDesktopOnlyRoute = desktopOnlyRoutes.some((route) => pathname === route || pathname.startsWith(`${route}/`));
   const isAdminFullBleed = pathname === '/admin' || pathname.startsWith('/admin/');
-
-  useEffect(() => {
-    let active = true;
-    fetch('/api/modules/grants', { cache: 'no-store' })
-      .then((response) => response.json() as Promise<GrantsResponse>)
-      .then((payload) => {
-        if (!active) return;
-        if (payload.grants?.length) setModuleGrants(payload.grants);
-        else if (payload.enabledModules?.length) setModuleGrants(payload.enabledModules.map((moduleKey) => ({ module_key: moduleKey, enabled: true })));
-        else setModuleGrants([]);
-      })
-      .catch(() => { if (active) setModuleGrants([]); });
-    return () => { active = false; };
-  }, [organizationId]);
 
   useEffect(() => { setDesktopSidebarMode(normalizeSidebarMode(window.localStorage.getItem(DESKTOP_SIDEBAR_KEY))); }, []);
   useEffect(() => { setNotificationResetKey((current) => current + 1); }, [pathname]);

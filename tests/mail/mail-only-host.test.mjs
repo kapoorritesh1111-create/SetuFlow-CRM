@@ -51,7 +51,7 @@ test('standalone Mail checks the active tenant on the server and never calls the
   assert.match(mailBranch, /<AuthenticatedShellRouter mailOnly/);
   assert.match(mailBranch, /\{children\}/);
   assert.doesNotMatch(mailBranch, /ModuleAccessGuard/);
-  assert.match(layout.slice(layout.indexOf('  const supabase = await createClient();')), /<ModuleAccessGuard>\{children\}<\/ModuleAccessGuard>/);
+  assert.match(layout.slice(layout.indexOf('  const supabase = await createClient();')), /<ModuleAccessGuard organizationId=\{workspace\.organization\.id\} userId=\{workspace\.user\.id\}>\{children\}<\/ModuleAccessGuard>/);
 });
 
 test('only exact standalone Calendar/People pages and scoped methods are accessible',()=>{

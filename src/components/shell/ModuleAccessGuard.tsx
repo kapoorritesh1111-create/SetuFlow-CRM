@@ -1,11 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
-import { getEnabledModuleSet, getModuleForPath, isPathEnabled, type ModuleKey, type OrgModuleGrant } from '@/lib/modules/module-grants';
+import { useInFlightModuleGrants } from '@/lib/modules/use-inflight-grants';
+import { getEnabledModuleSet, getModuleForPath, isPathEnabled, type ModuleKey } from '@/lib/modules/module-grants';
 
-type GrantsResponse = { grants?: OrgModuleGrant[]; enabledModules?: ModuleKey[] };
+
 
 type TrialPreviewCopy = {
   eyebrow: string;
@@ -206,28 +207,9 @@ function FullPreviewFallback({ preview }: { preview: TrialPreviewCopy }) {
   );
 }
 
-export function ModuleAccessGuard({ children }: { children: ReactNode }) {
+export function ModuleAccessGuard({ children, organizationId, userId }: { children: ReactNode; organizationId: string; userId: string }) {
   const pathname = usePathname();
-  const [grants, setGrants] = useState<OrgModuleGrant[] | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    fetch('/api/modules/grants', { cache: 'no-store' })
-      .then((response) => response.json() as Promise<GrantsResponse>)
-      .then((payload) => {
-        if (!active) return;
-        if (payload.grants?.length) setGrants(payload.grants);
-        else if (payload.enabledModules?.length) setGrants(payload.enabledModules.map((moduleKey) => ({ module_key: moduleKey, enabled: true })));
-        else setGrants([]);
-      })
-      .catch(() => {
-        if (active) setGrants([]);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
+  const grants = useInFlightModuleGrants(organizationId, userId);
 
   const enabledModules = useMemo(() => getEnabledModuleSet(grants), [grants]);
   const moduleDef = getModuleForPath(pathname);

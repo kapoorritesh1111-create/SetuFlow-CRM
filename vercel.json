@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["pdx1"],
   "installCommand": "npm ci --no-audit --no-fund",
   "crons": [
     {

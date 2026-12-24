@@ -161,7 +161,7 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
       <SetuGuruFeedbackBridge />
       <GlobalCallTracker whatsappMode={isStarkPackmate} />
       <LeadCoverageRecoveryBoundary />
-      <ModuleAccessGuard>{children}</ModuleAccessGuard>
+      <ModuleAccessGuard organizationId={workspace.organization.id} userId={workspace.user.id}>{children}</ModuleAccessGuard>
     </>
   );
 
