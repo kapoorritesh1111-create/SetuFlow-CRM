@@ -206,16 +206,27 @@ export async function readInboundWorkCounts(verifiedWorkspace?: WorkspaceAccess)
   // A route that already authenticated this request can reuse that server-only
   // resolution rather than serially repeating auth, membership and role reads.
   const workspace = await requireStark(verifiedWorkspace);
-  const payload = await readInboundRpcCached('stark_inbound_workspace_page',
-    workspace.organization.id, inboundAssignmentScope(workspace), null, 'all', 'all', 'all', 'all', null, 'recent', 1, 0);
+  const organizationId = workspace.organization.id;
+  const assignedUserId = inboundAssignmentScope(workspace);
+  const payload = await unstable_cache(async (orgId: string, userId: string | null) => {
+    const db: any = createAdminSupabaseClient();
+    if (!db) throw new Error('Database admin client unavailable.');
+    const { data, error } = await db.rpc('stark_inbound_work_counts', {
+      p_organization_id: orgId, p_assigned_user_id: userId,
+    });
+    if (error) throw new Error(String(error.message ?? 'Inbound work counts unavailable'));
+    return data ?? {};
+  }, ['stark-inbound-work-counts'], {
+    revalidate: 5, tags: [inboundWorkCacheTag(organizationId)],
+  })(organizationId, assignedUserId);
   return {
     followUpsToday: nonnegativeCount(payload.stats?.dueToday),
     overdue: nonnegativeCount(payload.stats?.overdue),
   };
 }
 
-export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
-  const workspace = await requireStark();
+export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}, verifiedWorkspace?: WorkspaceAccess) {
+  const workspace = await requireStark(verifiedWorkspace);
   const organizationId = workspace.organization.id;
   const scopedUserId = inboundAssignmentScope(workspace);
   const canSeeAll = scopedUserId === null;

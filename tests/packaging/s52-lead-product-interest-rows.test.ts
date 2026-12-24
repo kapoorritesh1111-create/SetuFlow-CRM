@@ -17,17 +17,14 @@ function fixture(fetch: (url: URL) => Promise<Response>) {
   });
 }
 
-test('interest reads use database-side authorized ID batches, parent RLS and cursor paging', async () => {
+test('large interest cohorts use parent RLS, cursor paging and final authorized-ID intersection', async () => {
   const leadIds = Array.from({ length: 663 }, (_, index) => id(index + 1));
   const source = [
     ...Array.from({ length: 180 }, (_, index) => projected(index + 1000, leadIds[0])),
     ...leadIds.slice(1).map((leadId, index) => projected(index + 2000, leadId)),
     projected(3000, foreignLeadId),
   ];
-  let active = 0;
-  let peak = 0;
   let requests = 0;
-  const requestedIds = new Set<string>();
   const caller = fixture(async url => {
     const params = url.searchParams;
     assert.equal(url.pathname, '/rest/v1/lead_product_interests');
@@ -35,20 +32,12 @@ test('interest reads use database-side authorized ID batches, parent RLS and cur
     assert.equal(params.get('parent.organization_id'), `eq.${org}`);
     assert.match(params.get('select') ?? '', /parent:leads!lead_product_interests_lead_id_fkey!inner\(id\)/);
     assert.match(params.get('select') ?? '', /family_id:source_context->>family_id/);
-    assert.equal(params.get('limit'), '128');
+    assert.equal(params.get('limit'), '256');
     assert.equal(params.get('order'), 'id.asc');
-    const targetIds = new Set(params.get('lead_id')?.slice(4, -1).split(','));
-    assert.ok(targetIds.size > 0 && targetIds.size <= 48);
-    for (const target of targetIds) {
-      assert.ok(leadIds.includes(target));
-      requestedIds.add(target);
-    }
+    assert.equal(params.get('lead_id'), null);
     requests++;
-    peak = Math.max(peak, ++active);
-    await new Promise(resolve => setTimeout(resolve, 1));
-    active--;
     const cursor = params.get('id')?.slice(3);
-    return ok(source.filter(row => targetIds.has(row.lead_id) && (!cursor || row.id > cursor)).slice(0, 128));
+    return ok(source.filter(row => !cursor || row.id > cursor).slice(0, 256));
   });
 
   const result = await readLeadProductInterestRows(caller, org, [...leadIds, leadIds[0]], true);
@@ -56,9 +45,7 @@ test('interest reads use database-side authorized ID batches, parent RLS and cur
   assert.equal(result.data.length, 842);
   assert.equal(new Set(result.data.map(row => row.id)).size, 842);
   assert.equal(result.data.some(row => row.lead_id === foreignLeadId), false);
-  assert.equal(requestedIds.size, 663);
-  assert.equal(requests, 15);
-  assert.equal(peak, 2);
+  assert.equal(requests, 4);
 });
 
 test('an interest-page timeout surfaces as partial data, not as a successful empty set', async () => {
@@ -77,4 +64,21 @@ test('an interest-page timeout surfaces as partial data, not as a successful emp
   assert.equal(requests, 2);
   assert.equal(result.data.length, 128);
   assert.match(result.error?.message ?? '', /statement timeout/);
+});
+
+test('small owner filter uses bounded scoped requests and parent tenant isolation', async () => {
+  const leadIds=Array.from({length:95},(_,index)=>id(index+1));
+  let calls=0, active=0, peak=0;
+  const caller=fixture(async url=>{
+    calls++;peak=Math.max(peak,++active);
+    const p=url.searchParams;
+    assert.equal(p.get('organization_id'), `eq.${org}`);
+    assert.equal(p.get('parent.organization_id'), `eq.${org}`);
+    const ids=p.get('lead_id')?.slice(4,-1).split(',')??[];
+    assert.ok(ids.length>0&&ids.length<=48&&ids.every(x=>leadIds.includes(x)));
+    await new Promise(resolve=>setTimeout(resolve,1));active--;
+    return ok(ids.map(x=>projected(Number(x.slice(-12))+1000,x)));
+  });
+  const result=await readLeadProductInterestRows(caller,org,leadIds,true);
+  assert.equal(result.error,null);assert.equal(result.data.length,95);assert.equal(calls,2);assert.equal(peak,2);
 });

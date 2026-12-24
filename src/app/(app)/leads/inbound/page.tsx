@@ -246,7 +246,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const view = searchParams.view === 'list' ? 'list' : 'review';
   const rawPage = Number(searchParams.page ?? '1');
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 1_000_000 ? rawPage : 1;
-  const workspaceData = await readInboundWorkspaceV2({ page, pageSize: view === 'list' ? 30 : 15, q: searchParams.q, status: searchParams.status, guru: searchParams.guru, source: searchParams.source, provider: searchParams.provider, owner: searchParams.owner, inboxScope: searchParams.inbox, sort: searchParams.sort, queue: searchParams.queue }).catch(error => {
+  const workspaceData = await readInboundWorkspaceV2({ page, pageSize: view === 'list' ? 30 : 15, q: searchParams.q, status: searchParams.status, guru: searchParams.guru, source: searchParams.source, provider: searchParams.provider, owner: searchParams.owner, inboxScope: searchParams.inbox, sort: searchParams.sort, queue: searchParams.queue }, workspace).catch(error => {
     if (error instanceof InboundWorkspaceUnavailableError) return 'inbox-unavailable' as const;
     if (error instanceof InboundActionQueueUnavailableError) return null;
     throw error;
