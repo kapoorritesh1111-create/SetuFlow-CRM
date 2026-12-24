@@ -35,6 +35,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     preferences: {
       timezone: preference?.timezone || fallbackZone,
+      timezoneConfigured: isValidTimeZone(String(preference?.timezone||'')) || isValidTimeZone(String(availability?.[0]?.timezone||'')),
       defaultReminderMinutes: Number(preference?.default_reminder_minutes ?? 15),
       defaultReminderChannels: Array.isArray(preference?.default_reminder_channels) && preference.default_reminder_channels.length ? preference.default_reminder_channels : ['in_app'],
     },
@@ -74,6 +75,7 @@ export async function PUT(req: NextRequest) {
     ok: true,
     preferences: {
       timezone: data.timezone,
+      timezoneConfigured: true,
       defaultReminderMinutes: data.default_reminder_minutes,
       defaultReminderChannels: data.default_reminder_channels,
     },

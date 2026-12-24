@@ -56,6 +56,17 @@ function formatWhen(event: any) {
   return `${date} · ${start} – ${end}`;
 }
 
+function nativeRescheduleWhen(event: any) {
+  const formatter = new Intl.DateTimeFormat('en-US', {timeZone:event.timezone,weekday:'short',
+    year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'shortOffset'});
+  return `${formatter.format(new Date(event.starts_at))} to ${formatter.format(new Date(event.ends_at))} (${event.timezone})`;
+}
+
+function nativeRescheduleHtml(event: any, organizerName: string) {
+  const location=event.location?`<p><strong>Location:</strong> ${escapeHtml(event.location)}</p>`:'';
+  return `<div style="font-family:Arial,sans-serif;max-width:620px;color:#0f172a"><h2>Updated: ${escapeHtml(event.title)}</h2><p>${escapeHtml(nativeRescheduleWhen(event))}</p>${location}<p>Use the <strong>Join meeting</strong> button in your original invitation at the updated time. The meeting link has not changed.</p><p>Organized by ${escapeHtml(organizerName)}</p><p>Setu Calendar · Updated calendar invitation attached.</p></div>`;
+}
+
 function invitationHtml(event: any, attendee: any, organizerName: string, origin: string, method: 'REQUEST' | 'CANCEL', guestOnly=false) {
   const responseBase = `${origin}/rsvp/${attendee.response_token}`;
   const responses = guestOnly ? '<p style="color:#475569">Open the link in your browser, check your camera and microphone, and wait for the host to admit you. No SETU account is needed.</p>' : method === 'REQUEST'
@@ -194,9 +205,12 @@ export async function deliverCalendarInvitations(options: {
     approvedGuestOrigin:string;
     verifiedGuestPreviewShare?:URL;
     productionMultiMeet?:true;
+    /** Verified original organizer; matches both sender selection and historical iTIP identity. */
+    originalOrganizer?:string;
+    useOriginalGuestPass?:true;
     outsideAttendeeIds:ReadonlySet<string>;
     clickTrackingDisabled:(senderAddress:string)=>Promise<boolean>;
-    perRecipientLink:(eventId:string,recipient:string)=>Promise<string|null>;
+    perRecipientLink?:(eventId:string,recipient:string)=>Promise<string|null>;
   };
 }): Promise<InviteResult> {
   const { db, event, organizerEmail, organizerName, origin, force = false } = options;
@@ -220,9 +234,15 @@ export async function deliverCalendarInvitations(options: {
   const pilot=event.meeting_metadata?.external_guest_email_pilot===true;
   const multi=event.meeting_metadata?.setu_meet_v3===true;
   const scoped=pilot||multi;
+  const nativeReschedule=multi&&options.outsideMeet?.useOriginalGuestPass===true;
+  if (nativeReschedule && (!options.outsideMeet?.originalOrganizer || !Number.isInteger(event.ics_sequence) ||
+    event.ics_sequence < 1 || typeof event.updated_at !== 'string' || !Number.isFinite(Date.parse(event.updated_at)) ||
+    attendees.some((a:any)=>!Number.isInteger(a.last_invited_sequence)||a.last_invitation_method!=='REQUEST'))) {
+    return {ok:false,sent:0,skipped:0,failed:attendees.length,partial:false,error:'The original invitation cannot be verified.'};
+  }
   // No generic invite/re-send/cancel path may email an ordinary Workspace
   // link for this special event, or send to a different recipient set.
-  if(scoped!==Boolean(options.outsideMeet)||scoped&&(method!=='REQUEST'||action!=='request'||
+  if(scoped!==Boolean(options.outsideMeet)||scoped&&(method!=='REQUEST'||action!==(nativeReschedule?'update':'request')||
     (pilot&&(multi||options.outsideMeet?.productionMultiMeet===true||attendees.length!==1||!options.outsideMeet?.verifiedGuestPreviewShare))||
     (multi&&(options.outsideMeet?.productionMultiMeet!==true||attendees.length<1||attendees.length>4))||
     attendees.some((a:any)=>!options.outsideMeet?.outsideAttendeeIds.has(String(a.id))))){
@@ -230,7 +250,8 @@ export async function deliverCalendarInvitations(options: {
   }
   const admin = createAdminSupabaseClient() as any;
   const sender = await resolveCalendarSender(admin, event, organizerName, options.standaloneSender);
-  if (!sender || (scoped||options.standaloneSender)&&(!sender.authorized||!sender.address)) {
+  if (!sender || (scoped||options.standaloneSender)&&(!sender.authorized||!sender.address)||
+      options.outsideMeet?.originalOrganizer&&sender.address!==options.outsideMeet.originalOrganizer) {
     return { ok: false, sent: 0, skipped: 0, failed: attendees.length, partial: false, error: 'No verified Setu sending mailbox is available for Calendar invitations.' };
   }
 
@@ -258,6 +279,7 @@ export async function deliverCalendarInvitations(options: {
     attendees: icsAttendees,
     meetingUrl: event.meeting_url,
     sequence,
+    revisionTimestamp:nativeReschedule?event.updated_at:undefined,
     showAs: event.show_as,
     recurrenceRule: event.recurrence_series_id ? null : event.recurrence_rule,
     recurrenceId: event.recurrence_series_id ? event.recurrence_original_start : null,
@@ -283,11 +305,13 @@ export async function deliverCalendarInvitations(options: {
         let mailEvent=event,mailIcs=ics;
         if(outside){
           if(!sender.address||!await outside.clickTrackingDisabled(sender.address))return {ok:false};
-          const raw=await outside.perRecipientLink(String(event.id),email);
-          const meetingUrl=multi?calendarGuestEmailLink(raw,outside.approvedGuestOrigin,String(event.id)):
-            outside.verifiedGuestPreviewShare?calendarGuestEmailLinkWithShare(raw,outside.approvedGuestOrigin,String(event.id),outside.verifiedGuestPreviewShare):null;
-          if(!meetingUrl)return {ok:false};
-          mailEvent={...event,meeting_url:meetingUrl};
+          if (!nativeReschedule) {
+            const raw=await outside.perRecipientLink?.(String(event.id),email) ?? null;
+            const meetingUrl=multi?calendarGuestEmailLink(raw,outside.approvedGuestOrigin,String(event.id)):
+              outside.verifiedGuestPreviewShare?calendarGuestEmailLinkWithShare(raw,outside.approvedGuestOrigin,String(event.id),outside.verifiedGuestPreviewShare):null;
+            if(!meetingUrl)return {ok:false};
+            mailEvent={...event,meeting_url:meetingUrl};
+          }
           // Keep the bearer at the direct email action. A forwarded event
           // attachment cannot carry this recipient's one-use join pass.
           mailIcs=buildIcs({...calendarDefinition,meetingUrl:null,description:null,location:null,
@@ -299,7 +323,7 @@ export async function deliverCalendarInvitations(options: {
           to: [email],
           reply_to: replyTo,
           subject: `${subjectPrefix}: ${event.title}`,
-          html: invitationHtml(mailEvent, attendee, organizerName, origin, method,Boolean(outside)),
+          html: nativeReschedule?nativeRescheduleHtml(mailEvent,organizerName):invitationHtml(mailEvent, attendee, organizerName, origin, method,Boolean(outside)),
           attachments: [{
             filename: method === 'CANCEL' ? 'cancelled-event.ics' : 'invite.ics',
             content: Buffer.from(mailIcs).toString('base64'),
@@ -308,11 +332,15 @@ export async function deliverCalendarInvitations(options: {
         },outside?`calendar-guest/${event.id}/${attendee.id}/${sequence}`:undefined);
         if(outside&&(typeof response?.id!=='string'||!response.id.trim()))return {ok:false};
         await meterInvitation(admin, event, attendee, sequence, method);
-        await db.from('calendar_attendees').update({
+        const mark=db.from('calendar_attendees').update({
           last_invited_at: new Date().toISOString(),
           last_invited_sequence: sequence,
           last_invitation_method: method,
         }).eq('id', attendee.id).eq('organization_id', event.organization_id);
+        if (nativeReschedule) {
+          const marked=await mark.eq('event_id',event.id).eq('last_invited_sequence',attendee.last_invited_sequence).select('id').maybeSingle();
+          if (marked.error || marked.data?.id!==attendee.id) return {ok:false};
+        } else await mark;
         return { ok: true };
       } catch (error) {
         console.warn('[setu-calendar:invite] delivery failed', {

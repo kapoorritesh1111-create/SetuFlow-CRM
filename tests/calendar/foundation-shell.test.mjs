@@ -83,8 +83,10 @@ test('Calendar keeps CRUD, reminders, CRM links and conflict protection', () => 
 test('Desktop Calendar uses the hardened Batch 1 workspace and mobile remains isolated', () => {
   assert.match(page, /CalendarBatchOneWorkspace/);
   assert.match(page, /MobileCalendarWorkspace/);
-  assert.match(page, /md:hidden/);
-  assert.match(page, /hidden h-full md:block/);
+  assert.match(page, /CalendarResponsiveLayout/);
+  const layout=fs.readFileSync('src/features/calendar/components/calendar-responsive-layout.tsx','utf8');
+  assert.match(layout, /md:hidden/);
+  assert.match(layout, /hidden min-h-0 flex-1 md:block/);
 });
 
 test('Event composer follows familiar scheduling hierarchy and prevents end-before-start', () => {

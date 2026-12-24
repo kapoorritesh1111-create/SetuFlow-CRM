@@ -1,7 +1,7 @@
 import {resolveUserMailbox} from '@/lib/mail/resolve-user-mailbox';
 import {randomUUID} from 'node:crypto';
 import {productionMultiMeetEnabled} from '@/lib/workspace/meet-recovery/multi-meet-route.mjs';
-import {isValidTimeZone,localDateTimeToUtc} from './recurrence';
+import {dateTimeLocalValue,isValidTimeZone,localDateTimeToUtc} from './recurrence';
 import {deliverCalendarInvitations,preflightScopedCalendarSender} from './invite-delivery';
 import {calendarGuestEmailLink} from './calendar-guest-email-link';
 const headers={'Cache-Control':'private,no-store','X-Robots-Tag':'noindex','X-Content-Type-Options':'nosniff'};
@@ -9,6 +9,13 @@ const reply=(code:number,body?:object)=>body?Response.json(body,{status:code,hea
 const address=/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$/;
 const uid=/^[a-f0-9-]{36}$/;
 const jwt=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+// Calendar's datetime-local field has no UTC offset. Reject repeated DST
+// times rather than silently moving a guest by an hour (or a half-hour).
+function ambiguousWallTime(date:Date,zone:string) {
+ const local=dateTimeLocalValue(date,zone);
+ return [-180,-120,-90,-60,-45,-30,30,45,60,90,120,180].some(
+  minutes=>dateTimeLocalValue(new Date(+date+minutes*60_000),zone)===local);
+}
 export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCalendarDb,loadAdminDb,fetcher=(...args)=>fetch(...args),deliver=deliverCalendarInvitations,preflight=preflightScopedCalendarSender,now=Date.now}:{
  env:NodeJS.ProcessEnv;loadWorkspace:()=>Promise<any>;verifySession:(id:string)=>Promise<boolean>;loadCalendarDb:()=>Promise<any>;loadAdminDb?:()=>any;fetcher?:typeof fetch;deliver?:typeof deliverCalendarInvitations;preflight?:typeof preflightScopedCalendarSender;now?:()=>number;
 }){
@@ -38,7 +45,15 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
      const d=r.ok?await r.json():null;return d?.id===id&&d.name===domain&&d.status==='verified'&&d.capabilities?.sending==='enabled'&&d.click_tracking===false;
     }catch{return false;}
    };
-   const organizerName=w.profile?.full_name??'SETU Calendar';
+   const organizerName=String(w.profile?.full_name??'SETU Calendar').replace(/[\p{C}\p{Zl}\p{Zp}]/gu,' ').trim().slice(0,120)||'SETU Calendar';
+   const rescheduleEnabled=env.SETU_WORKSPACE_MEET_RESCHEDULE_ENABLED==='true';
+   const scope={organization_id:organizationId,owner_user_id:ownerId};
+   const textOK=(x:unknown,max:number)=>x===undefined||(typeof x==='string'&&x.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(x));
+   const nativeInvitationWarning:Record<string,string>={
+    partial:'Meeting saved, but only some guest updates were confirmed.',
+    not_sent:'Meeting saved, but the updated invitations were not sent.',
+    not_confirmed:'Meeting saved, but guest updates could not be confirmed. Do not resend by saving again.',
+   };
 
    if(b?.operation==='edit'||b?.operation==='forward'){
     if(!uid.test(b.eventId)||!loadAdminDb)return reply(404);
@@ -46,22 +61,71 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
     const {data:event,error}=await db.from('calendar_events').select('*,calendar_attendees(*)').eq('id',eventId).eq('owner_user_id',ownerId).eq('organization_id',organizationId).single();
     if(error||event?.mail_private!==true||event?.visibility!=='private'||event?.meeting_metadata?.setu_meet_v3!==true||event?.meeting_url!=='/meet/event/'+eventId||event.status!=='confirmed')return reply(404);
     const admin=loadAdminDb();if(!admin)return reply(503);
+    const attendees=Array.isArray(event.calendar_attendees)?event.calendar_attendees:[];
+    const withGuests=b.operation==='edit'&&attendees.length>0;
+    if(withGuests&&!rescheduleEnabled)return reply(409,{error:'This meeting already has invitations. Rescheduling isn’t available for it yet.'});
+    const manage=(op:string,data:object)=>admin.rpc('setu_workspace_calendar_owner_v3',{ev:eventId,org:organizationId,actor:ownerId,op,data});
     let payload:any;
     if(b.operation==='edit'){
      const start=localDateTimeToUtc(b.localStartsAt,b.timezone),end=localDateTimeToUtc(b.localEndsAt,b.timezone);
      if(!start||!end||!isValidTimeZone(b.timezone)||typeof b.title!=='string'||!b.title.trim()||b.title.length>128||/[\p{C}\p{Zl}\p{Zp}]/u.test(b.title))return reply(400,{error:'Enter valid meeting dates and title.'});
+     if(withGuests&&(ambiguousWallTime(start,b.timezone)||ambiguousWallTime(end,b.timezone)))return reply(400,{error:'Choose an unambiguous meeting time outside the daylight-saving clock change.'});
+     if (!textOK(b.description,2000)||!textOK(b.location,256)||!['busy','free','tentative','out_of_office','working_elsewhere'].includes(b.showAs)||
+       !Number.isInteger(b.reminderMinutes)||b.reminderMinutes<0||b.reminderMinutes>10080||!Array.isArray(b.reminderChannels)||
+       b.reminderChannels.length<1||b.reminderChannels.length>2||b.reminderChannels.some((c:unknown)=>c!=='in_app'&&c!=='email'))return reply(400,{error:'Check the meeting details and reminder.'});
      payload={title:b.title.trim(),startsAt:start.toISOString(),endsAt:end.toISOString(),timezone:b.timezone,description:b.description,location:b.location,showAs:b.showAs,reminderMinutes:b.reminderMinutes,reminderChannels:b.reminderChannels};
+     if(withGuests){
+      if(!Number.isSafeInteger(b.expectedSequence)||b.expectedSequence<0)return reply(409,{error:'Refresh Calendar before editing this meeting.'});
+      const guests=Array.isArray(b.guests)?b.guests:[];
+      const optional=Array.isArray(b.optionalGuests)?b.optionalGuests:[];
+      if(guests.length!==attendees.length||new Set(guests).size!==guests.length||new Set(optional).size!==optional.length||
+       optional.some((x:unknown)=>!guests.includes(x))||attendees.some((a:any)=>!guests.includes(a.email)||optional.includes(a.email)!==(a.attendee_type==='optional')))
+       return reply(409,{error:'The guest list must stay the same. Use Forward invitation to add a guest.'});
+      payload.expectedSequence=b.expectedSequence;
+      payload.audience=attendees.slice().sort((a:any,j:any)=>a.id.localeCompare(j.id)).map((a:any)=>[a.email,a.attendee_type]);
+     }
     }else{
      if(typeof b.email!=='string'||!address.test(b.email.trim()))return reply(400,{error:'Enter the guest email address.'});
      payload={email:b.email.trim().toLowerCase()};
     }
-    const sender=b.operation==='forward'?await preflight({organization_id:organizationId,owner_user_id:ownerId},organizerName,verifySender):null;
-    if(b.operation==='forward'&&!sender)return reply(409,{error:'No verified SETU invitation sender. No guest was added.'});
-    const {data:changed,error:changeError}=await admin.rpc('setu_workspace_calendar_owner_v3',{ev:eventId,org:organizationId,actor:ownerId,op:b.operation,data:payload});
+    const sender=b.operation==='forward'||withGuests?await preflight(scope,organizerName,verifySender):null;
+    if((b.operation==='forward'||withGuests)&&!sender)return reply(409,{error:'No verified SETU invitation sender. Nothing changed.'});
+    if(withGuests)payload.sender=sender;
+    let boundForForward=false;
+    if(b.operation==='forward'&&rescheduleEnabled){
+      const {data:binding,error:bindingError}=await manage('bind_invite_sender',{sender});
+      if(bindingError||(!binding?.bound&&!binding?.legacy))return reply(409,{error:'This meeting’s original invitation sender couldn’t be confirmed. No guest was added.'});
+      boundForForward=binding.bound===true;
+    }
+    const {data:changed,error:changeError}=await manage(withGuests?'reschedule':b.operation,payload);
     if(changeError)return reply(503,{error:'Meeting update could not be confirmed.'});
     if(!changed)return reply(404);
-    if(changed.error){const messages:Record<string,string>={closed:'This meeting has ended.',already_invited:'This guest is already on the meeting. Ask them to use their original invitation.',capacity:'This meeting already has four guests.',invite_exists:'Guests have already been invited. Rescheduling and cancellation with sent invitations are not yet supported.',started:'A meeting can be edited before its joining window opens.',invalid:'Check the meeting dates and details.'};return reply(409,{error:messages[changed.error]??'Meeting update not available.'});}
-    if(b.operation==='edit')return changed.edited===true?reply(200,{edited:true}):reply(503);
+    if(changed.error){const messages:Record<string,string>={closed:'This meeting has ended.',already_invited:'This guest is already on the meeting. Ask them to use their original invitation.',capacity:'This meeting already has four guests.',invite_exists:'This meeting already has invitations. Rescheduling isn’t available for it yet.',started:'A meeting can only be edited before its joining window opens.',unverified_sender:'This meeting’s original invitation sender couldn’t be verified. Nothing changed.',stale:'The meeting has changed. Refresh Calendar and reopen it before saving.',unconfirmed_attendees:'One or more original invitations couldn’t be confirmed. Nothing changed.',delivery_in_progress:'Guest updates are still processing. Refresh Calendar in a moment.',invalid:'Check the meeting dates and details.'};return reply(409,{error:messages[changed.error]??'Meeting update not available.'});}
+    if(b.operation==='edit'){
+     if(!withGuests)return changed.edited===true?reply(200,{edited:true}):reply(503);
+     const result=(status:string,sent:number,total:number)=>reply(200,{edited:changed.edited===true,unchanged:changed.unchanged===true,warning:nativeInvitationWarning[status],invitation:{status,sent,total}});
+     if(changed.unchanged===true)return result(changed.status,changed.sent,changed.total);
+     if(changed.edited!==true||!Number.isSafeInteger(changed.sequence)||changed.total!==attendees.length)return reply(503,{error:'Meeting update could not be confirmed.'});
+     let status='not_sent',sent=0;
+     try{
+      const {data:current,error:reloadError}=await db.from('calendar_events').select('*,calendar_attendees(*)').eq('id',eventId).eq('owner_user_id',ownerId).eq('organization_id',organizationId).single();
+      if(!reloadError&&current?.ics_sequence===changed.sequence&&current.mail_private===true&&current.visibility==='private'&&current.status==='confirmed'&&
+       current.meeting_metadata?.setu_meet_v3===true&&current.meeting_url==='/meet/event/'+eventId&&current.calendar_attendees.length===attendees.length&&
+       current.calendar_attendees.every((a:any)=>attendees.some((old:any)=>old.id===a.id&&old.email===a.email&&old.attendee_type===a.attendee_type))){
+       const delivered=await deliver({db,event:current,organizerName,organizerEmail:sender??'',origin:url.origin,action:'update',outsideMeet:{
+        approvedGuestOrigin:origin,productionMultiMeet:true,originalOrganizer:sender??undefined,useOriginalGuestPass:true,outsideAttendeeIds:new Set(attendees.map((a:any)=>a.id)),
+        clickTrackingDisabled:async address=>address===sender&&await verifySender(address),
+       }});
+       sent=delivered.sent;
+       status=sent===changed.total&&delivered.ok?'accepted':sent>0?'partial':delivered.outsideSubmissionAttempted?'not_confirmed':'not_sent';
+      }
+     }catch{status='not_confirmed';}
+     try{
+      const {data:done,error:doneError}=await manage('finish_reschedule',{sequence:changed.sequence,status,accepted:sent});
+      if(doneError||done!==true)return result('not_confirmed',sent,changed.total);
+     }catch{return result('not_confirmed',sent,changed.total);}
+     return result(status,sent,changed.total);
+    }
     if(!uid.test(changed.attendeeId))return reply(503);
     const gateway=async(operation:string,input:object={})=>{
      const r=await fetcher('https://sjzfzloggabsmcuxktnl.supabase.co/functions/v1/setu-workspace-meet-v3',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({eventId,ownerId,organizationId,operation,input}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
@@ -75,7 +139,7 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
      const attendee=current.calendar_attendees?.find((a:any)=>a.id===changed.attendeeId&&a.email===payload.email);
      if(!attendee)return result('not_sent');
      const delivered=await deliver({db,event:{...current,calendar_attendees:[attendee]},organizerName,organizerEmail:sender??'',origin:url.origin,action:'request',outsideMeet:{
-      approvedGuestOrigin:origin,productionMultiMeet:true,outsideAttendeeIds:new Set([attendee.id]),
+      approvedGuestOrigin:origin,productionMultiMeet:true,originalOrganizer:boundForForward?sender??undefined:undefined,outsideAttendeeIds:new Set([attendee.id]),
       clickTrackingDisabled:async address=>address===sender&&await verifySender(address),
       perRecipientLink:async(id,email)=>{if(id!==eventId||email!==payload.email)return null;const proof=await gateway('invite',{attendeeId:attendee.id});return proof?.invitation?calendarGuestEmailLink(origin+'/join/'+eventId+'#invite='+proof.invitation,origin,eventId):null;}
      }});
@@ -85,7 +149,6 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
    if(!b||typeof b.title!=='string'||!b.title.trim()||b.title.length>128||/[\p{C}\p{Zl}\p{Zp}]/u.test(b.title)||!Array.isArray(b.guests)||b.guests.length>4||b.guests.some((x:unknown)=>typeof x!=='string'||!address.test(x.trim()))||!isValidTimeZone(b.timezone))return reply(400,{error:'Enter a title and up to four attendee email addresses.'});
    const guests=[...new Set<string>(b.guests.map((x:string)=>x.trim().toLowerCase()))];
    const optionalGuests=b.optionalGuests??[];
-   const textOK=(x:unknown,max:number)=>x===undefined||(typeof x==='string'&&x.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(x));
    if(!Array.isArray(optionalGuests)||optionalGuests.some((x:unknown)=>typeof x!=='string'||!guests.includes(x))||!textOK(b.description,2000)||!textOK(b.location,256)||b.showAs!==undefined&&!['busy','free','tentative','out_of_office','working_elsewhere'].includes(b.showAs))return reply(400,{error:'Check the meeting details and optional attendee addresses.'});
    const reminder=b.reminderMinutes,channels=b.reminderChannels??['in_app'];
    if(reminder!==undefined&&(!Number.isInteger(reminder)||reminder<0||reminder>10080||!Array.isArray(channels)||!channels.length||channels.some((x:unknown)=>x!=='in_app'&&x!=='email')))return reply(400,{error:'Choose a valid reminder.'});
@@ -107,6 +170,11 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
    if(reminder!==undefined){try{const {error}=await db.from('calendar_reminders').insert([...new Set<string>(channels)].map(channel=>({organization_id:organizationId,event_id:eventId,channel,minutes_before:reminder})));if(error)warning='Meeting saved, but the reminder was not confirmed.';}catch{warning='Meeting saved, but the reminder was not confirmed.';}}
    const result=(status:string,sent=0)=>reply(201,{warning,event:{id:eventId,meeting_url:path,starts_at:payload.starts_at,ends_at:payload.ends_at},invitation:{status,sent,total:guests.length}});
    try{
+    if(guests.length&&rescheduleEnabled){
+     const admin=loadAdminDb?.();
+     const binding=await admin?.rpc('setu_workspace_calendar_owner_v3',{ev:eventId,org:organizationId,actor:ownerId,op:'bind_invite_sender',data:{sender}});
+     if(binding?.error||binding?.data?.bound!==true)return result('not_sent');
+    }
     const opened=await gateway('open',{name:organizerName});if(opened?.eventId!==eventId||opened.ownerId!==ownerId||opened.organizationId!==organizationId)return result('not_sent');
     if(!guests.length)return result('not_needed');
     const insert=await db.from('calendar_attendees').insert(guests.map(email=>({event_id:eventId,organization_id:organizationId,email,attendee_type:optionalGuests.includes(email)?'optional':'required'})));
@@ -114,7 +182,7 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
     const {data:event,error}=await db.from('calendar_events').select('*,calendar_attendees(*)').eq('id',eventId).eq('owner_user_id',ownerId).eq('organization_id',organizationId).single();
     if(error||event?.mail_private!==true||event?.meeting_metadata?.setu_meet_v3!==true||event.meeting_url!==path||event.calendar_attendees?.length!==guests.length||event.calendar_attendees.some((a:any)=>!guests.includes(a.email)||!uid.test(a.id)))return result('not_sent');
     const delivered=await deliver({db,event,organizerName,organizerEmail:sender??'',origin:url.origin,action:'request',outsideMeet:{
-     approvedGuestOrigin:origin,productionMultiMeet:true,outsideAttendeeIds:new Set(event.calendar_attendees.map((a:any)=>a.id)),
+     approvedGuestOrigin:origin,productionMultiMeet:true,originalOrganizer:rescheduleEnabled?sender??undefined:undefined,outsideAttendeeIds:new Set(event.calendar_attendees.map((a:any)=>a.id)),
      clickTrackingDisabled:async address=>address===sender&&await verifySender(address),
      perRecipientLink:async(id,email)=>{
       const a=event.calendar_attendees.find((x:any)=>x.email===email);

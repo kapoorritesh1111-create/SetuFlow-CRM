@@ -3,7 +3,7 @@
 import themeStyles from '@/components/layout/communication-theme.module.css';
 import { CommunicationAppearanceControl } from '@/components/layout/communication-appearance-control';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { calendarTimeZoneOptions, safeCalendarTimeZone } from '@/lib/calendar/display-timezone';
 import { Bell, CalendarClock, CheckCircle2, ExternalLink, Mail, RefreshCw, Save, Video, XCircle } from 'lucide-react';
 
@@ -11,7 +11,7 @@ type AvailabilityRow = { weekday: number; start_time: string; end_time: string; 
 type DayModel = { weekday: number; enabled: boolean; startTime: string; endTime: string };
 type ZoomState = { configured: boolean; connected: boolean; accountEmail?: string | null; status?: string };
 type PreferencesPayload = {
-  preferences?: { timezone?: string; defaultReminderMinutes?: number; defaultReminderChannels?: string[] };
+  preferences?: { timezone?: string; timezoneConfigured?:boolean; defaultReminderMinutes?: number; defaultReminderChannels?: string[] };
   communications?: { enabled?: boolean; canManage?: boolean; adminUrl?: string };
 };
 
@@ -29,6 +29,11 @@ export function CalendarSettingsWorkspace({mailOnly=false}:{mailOnly?:boolean}={
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
+  const [zoneSaving, setZoneSaving] = useState(false);
+  const [zoneNotice, setZoneNotice] = useState('');
+  const savedPreferences = useRef({ timezone: browserTimezone, defaultReminderMinutes:15, defaultReminderChannels:['in_app'] });
+  const requestBusy = useRef(false);
+  const configuredZone = useRef(true);
 
   async function load() {
     setLoading(true); setNotice('');
@@ -52,7 +57,10 @@ export function CalendarSettingsWorkspace({mailOnly=false}:{mailOnly?:boolean}={
         }));
       }
       const preference = preferencePayload.preferences;
-      setTimezone(safeCalendarTimeZone(preference?.timezone || rows[0]?.timezone, browserTimezone));
+      configuredZone.current = preference?.timezoneConfigured !== false;
+      const savedZone = safeCalendarTimeZone(configuredZone.current?preference?.timezone || rows[0]?.timezone:null, browserTimezone);
+      savedPreferences.current = { timezone:savedZone, defaultReminderMinutes:Number(preference?.defaultReminderMinutes ?? 15), defaultReminderChannels:preference?.defaultReminderChannels?.length ? preference.defaultReminderChannels : ['in_app'] };
+      setTimezone(savedZone);
       setDefaultReminder(Number(preference?.defaultReminderMinutes ?? 15));
       setEmailReminder(Boolean(preference?.defaultReminderChannels?.includes('email')));
       setCommunications(preferencePayload.communications || null);
@@ -69,12 +77,24 @@ export function CalendarSettingsWorkspace({mailOnly=false}:{mailOnly?:boolean}={
   const timezoneOptions = useMemo(() => calendarTimeZoneOptions(timezone,browserTimezone),[timezone,browserTimezone]);
   const enabledCount = useMemo(() => days.filter(day => day.enabled).length, [days]);
 
+  async function saveTimezone(nextZone:string) {
+    if (requestBusy.current || (nextZone === savedPreferences.current.timezone && configuredZone.current)) return;
+    requestBusy.current = true; setTimezone(nextZone); setZoneSaving(true); setZoneNotice('Saving time zone…');
+    try {
+      const response = await fetch('/api/calendar/preferences', { method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({...savedPreferences.current,timezone:nextZone}),keepalive:true });
+      const result = await response.json().catch(()=>({}));
+      if (!response.ok || result.preferences?.timezone !== nextZone) throw new Error(result.error || 'Time zone could not be confirmed. Please try again.');
+      savedPreferences.current = {...savedPreferences.current,timezone:nextZone};configuredZone.current=true;
+      setZoneNotice(`Saved · Calendar now uses ${nextZone}.`);
+    } catch(error) {setTimezone(savedPreferences.current.timezone);setZoneNotice(error instanceof Error?error.message:'Unable to save time zone. Try again.');}
+    finally {requestBusy.current=false;setZoneSaving(false);}
+  }
   async function saveCalendarSettings() {
-    if (saving) return;
+    if (requestBusy.current) return;
     const enabled = days.filter(day => day.enabled);
     if (!enabled.length) { setNotice('Choose at least one work day.'); return; }
     if (enabled.some(day => !day.startTime || !day.endTime || day.endTime <= day.startTime)) { setNotice('Each work day needs a valid start and end time.'); return; }
-    setSaving(true); setNotice('');
+    requestBusy.current=true;setSaving(true); setNotice('');
     try {
       const [availabilityResponse, preferenceResponse] = await Promise.all([
         fetch('/api/calendar/availability', {
@@ -92,11 +112,12 @@ export function CalendarSettingsWorkspace({mailOnly=false}:{mailOnly?:boolean}={
       const preferencePayload = await preferenceResponse.json().catch(() => ({}));
       if (!availabilityResponse.ok) throw new Error(availabilityPayload.error || 'Unable to save working hours.');
       if (!preferenceResponse.ok) throw new Error(preferencePayload.error || 'Unable to save Calendar preferences.');
+      configuredZone.current=true;savedPreferences.current={timezone,defaultReminderMinutes:defaultReminder,defaultReminderChannels:emailReminder?['in_app','email']:['in_app']};
       setNotice('Calendar settings saved. New events will use this time zone and reminder default.');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Unable to save Calendar settings.');
     } finally {
-      setSaving(false);
+      requestBusy.current=false;setSaving(false);
     }
   }
 
@@ -104,20 +125,20 @@ export function CalendarSettingsWorkspace({mailOnly=false}:{mailOnly?:boolean}={
 
   return <div className={`${themeStyles.scope} h-full overflow-y-auto bg-surface-app p-5 md:p-8`}>
     <div className="mx-auto max-w-5xl">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="sticky top-0 z-10 flex flex-wrap items-start justify-between gap-3 bg-surface-app py-2">
         <div><div className="text-[11px] font-bold uppercase tracking-[.14em] text-content-accent">Setu Calendar</div><h1 className="mt-1 text-2xl font-bold text-content-primary">Calendar settings</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-content-muted">Set your canonical time zone, work week, reminder defaults and meeting-provider readiness for Setu Communications.</p></div>
-        <div className="flex gap-2">{!mailOnly?<a href="/calendar/booking" className="rounded-lg border border-line border-line bg-surface-1 px-4 py-2 text-xs font-bold text-content-secondary">Booking page</a>:null}<a href="/calendar" className="rounded-lg border border-line border-line bg-surface-1 px-4 py-2 text-xs font-bold text-content-secondary">Back to calendar</a></div>
+        <div className="flex flex-wrap gap-2"> <button onClick={() => void saveCalendarSettings()} disabled={saving || zoneSaving || !communications?.enabled} className="inline-flex items-center gap-2 rounded-lg bg-brand-800 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"><Save size={15}/>{saving ? 'Saving…' : 'Save settings'}</button>{!mailOnly?<a href="/calendar/booking" className="rounded-lg border border-line border-line bg-surface-1 px-4 py-2 text-xs font-bold text-content-secondary">Booking page</a>:null}<a href="/calendar" aria-disabled={zoneSaving||saving} onClick={e=>{if(zoneSaving||saving)e.preventDefault();}} className="rounded-lg border border-line border-line bg-surface-1 px-4 py-2 text-xs font-bold text-content-secondary">Back to calendar</a></div>
       </div>
 
       {notice ? <div className={`mt-5 rounded-xl border border-line p-3 text-sm font-bold ${notice.includes('saved') ? 'border-success-border bg-success-bg text-success-fg' : 'border-warning-border bg-warning-bg text-warning-fg'}`}>{notice}</div> : null}
 
-      <div className="mt-6 grid gap-5 lg:grid-cols-[1fr_330px]">
+      <div className="mt-6 grid gap-4 lg:grid-cols-[1fr_330px]">
         <section className="rounded-2xl border border-line border-line bg-surface-1 p-5 shadow-sm">
           <div className="flex items-start justify-between gap-4"><div><CalendarClock size={22} className="text-content-accent"/><h2 className="mt-3 text-base font-bold text-content-primary">Time zone & working hours</h2><p className="mt-1 text-xs leading-5 text-content-muted">Events are stored in UTC with this source time zone so wall-clock schedules stay predictable across daylight-saving changes.</p></div><span className="rounded-full bg-surface-2 px-3 py-1 text-[10px] font-bold text-content-accent">{enabledCount} WORK DAYS</span></div>
-          <label className="mt-5 block text-xs font-bold text-content-secondary">Calendar time zone<select aria-label="Calendar time zone" value={timezone} onChange={event => setTimezone(event.target.value)} className="mt-1 w-full rounded-xl border border-line bg-surface-1 p-3 text-sm outline-none focus:border-accent-500">{timezoneOptions.map(value => <option value={value} key={value}>{value.replaceAll('_',' ')}</option>)}</select></label>
-          <p className="mt-2 text-[11px] font-semibold text-content-muted">Browser detected: {browserTimezone}. Choose your calendar time zone; existing event times remain unchanged.</p>
+          <label className="mt-5 block text-xs font-bold text-content-secondary">Calendar time zone<select aria-label="Calendar time zone" value={timezone} disabled={zoneSaving||saving||!communications?.enabled} onChange={event => void saveTimezone(event.target.value)} className="mt-1 w-full rounded-xl border border-line bg-surface-1 p-3 text-sm outline-none focus:border-accent-500">{timezoneOptions.map(value => <option value={value} key={value}>{value.replaceAll('_',' ')}</option>)}</select></label>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-content-muted"><span>Time zone saves automatically. Existing meeting times are unchanged.</span><button type="button" disabled={zoneSaving||saving||(timezone===browserTimezone&&configuredZone.current)||!communications?.enabled} onClick={()=>void saveTimezone(browserTimezone)} className="rounded-md border border-line px-2.5 py-1.5 font-bold text-content-accent disabled:opacity-50">Use device time zone ({browserTimezone})</button></div>{zoneNotice?<p role="status" className={`mt-2 text-xs font-semibold ${zoneNotice.startsWith('Saved')?'text-success-fg':zoneSaving?'text-content-muted':'text-danger-fg'}`}>{zoneNotice}</p>:null}
           <div className="mt-5 overflow-hidden rounded-xl border border-line border-line">
-            {days.map(day => <div key={day.weekday} className="grid grid-cols-2 items-center gap-3 border-b border-line border-line p-3 last:border-b-0 sm:grid-cols-[130px_1fr_1fr]">
+            {days.map(day => <div key={day.weekday} className="grid grid-cols-2 items-center gap-2 border-b border-line border-line p-2 last:border-b-0 sm:grid-cols-[130px_1fr_1fr]">
               <label className="col-span-2 flex items-center gap-2 text-xs font-bold text-content-secondary sm:col-span-1"><input type="checkbox" checked={day.enabled} onChange={event => setDays(current => current.map(item => item.weekday === day.weekday ? { ...item, enabled: event.target.checked } : item))} className="h-4 w-4"/>{DAYS[day.weekday]}</label>
               {day.enabled ? <><input type="time" aria-label={`${DAYS[day.weekday]} start time`} value={day.startTime} onChange={event => setDays(current => current.map(item => item.weekday === day.weekday ? { ...item, startTime: event.target.value } : item))} className="rounded-lg border border-line border-line p-2 text-xs font-semibold"/><input type="time" aria-label={`${DAYS[day.weekday]} end time`} value={day.endTime} onChange={event => setDays(current => current.map(item => item.weekday === day.weekday ? { ...item, endTime: event.target.value } : item))} className="rounded-lg border border-line border-line p-2 text-xs font-semibold"/></> : <span className="col-span-2 text-xs font-semibold text-content-muted">Not a working day</span>}
             </div>)}
@@ -129,7 +150,7 @@ export function CalendarSettingsWorkspace({mailOnly=false}:{mailOnly?:boolean}={
             <p className="mt-2 text-[11px] leading-5 text-content-muted">In-app reminders are always enabled. This default applies to new events and can still be changed per event.</p>
           </div>
 
-          <div className="mt-5 flex justify-end"><button onClick={() => void saveCalendarSettings()} disabled={saving || !communications?.enabled} className="inline-flex items-center gap-2 rounded-xl bg-brand-800 px-5 py-3 text-sm font-bold text-white disabled:opacity-50"><Save size={16}/>{saving ? 'Saving…' : 'Save Calendar settings'}</button></div>
+          <div className="mt-5 flex justify-end"><button onClick={() => void saveCalendarSettings()} disabled={saving || zoneSaving || !communications?.enabled} className="inline-flex items-center gap-2 rounded-xl bg-brand-800 px-5 py-3 text-sm font-bold text-white disabled:opacity-50"><Save size={16}/>{saving ? 'Saving…' : 'Save working hours & reminders'}</button></div>
         </section>
 
         <aside className="space-y-4"><section className="rounded-panel border border-line bg-surface-1 p-5"><CommunicationAppearanceControl/></section>

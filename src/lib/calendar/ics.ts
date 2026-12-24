@@ -20,6 +20,8 @@ export type IcsEvent = {
   attendees: IcsAttendee[];
   meetingUrl?: string | null;
   sequence?: number;
+  /** Server-owned event revision time for retry-stable invitation updates. */
+  revisionTimestamp?: string;
   showAs?: string | null;
   recurrenceRule?: string | null;
   recurrenceId?: string | null;
@@ -109,7 +111,7 @@ export function buildIcs(event: IcsEvent, method: 'REQUEST' | 'CANCEL' = 'REQUES
     ? `RRULE:${String(event.recurrenceRule).replace(/^RRULE:/i, '')}`
     : '';
   const transparent = event.showAs === 'free' ? 'TRANSPARENT' : 'OPAQUE';
-  const now = new Date().toISOString();
+  const now = event.revisionTimestamp ?? new Date().toISOString();
 
   const lines = [
     'BEGIN:VCALENDAR',

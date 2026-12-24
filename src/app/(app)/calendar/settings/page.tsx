@@ -12,5 +12,5 @@ export default async function CalendarSettingsPage() {
   if (!workspace.user || !workspace.organization || !workspace.membership) {
     return <WorkspaceState eyebrow="Calendar settings" title="Workspace membership needed" description="Your account is signed in, but no active organization workspace could be loaded." primaryActionHref="/calendar" primaryActionLabel="Back to calendar" />;
   }
-  return <div className={`${mobileStyles.settingsPage} pb-24 md:pb-0`}><CalendarSettingsWorkspace mailOnly={Boolean(getMailOnlyHost(headers().get('host')))} /></div>;
+  return <div className={`${mobileStyles.settingsPage} pb-24 md:h-full md:min-h-0 md:pb-0`}><CalendarSettingsWorkspace mailOnly={Boolean(getMailOnlyHost(headers().get('host')))} /></div>;
 }

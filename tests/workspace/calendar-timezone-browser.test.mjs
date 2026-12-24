@@ -39,10 +39,10 @@ test('Calendar settings, desktop selected-zone current line and slot, mobile dis
   const select=p.getByRole('combobox',{name:'Calendar time zone',exact:true});
   await select.waitFor();assert.ok(await select.locator('option').count()>300);
   await select.selectOption('Asia/Tbilisi');
-  await p.getByRole('button',{name:'Save Calendar settings'}).click();
-  await p.getByText('Calendar settings saved.',{exact:false}).waitFor();
+  await p.getByText('Saved · Calendar now uses Asia/Tbilisi.',{exact:true}).waitFor();
+  assert.ok(await p.getByRole('button',{name:'Save settings',exact:true}).isVisible());
   assert.equal(await p.evaluate(()=>localStorage.getItem('calendar-zone')),'Asia/Tbilisi');
-  assert.deepEqual(await p.evaluate(()=>window.requests.map(r=>[r.url,r.body.timezone])),[['/api/calendar/availability','Asia/Tbilisi'],['/api/calendar/preferences','Asia/Tbilisi']]);
+  assert.deepEqual(await p.evaluate(()=>window.requests.map(r=>[r.url,r.body.timezone])),[['/api/calendar/preferences','Asia/Tbilisi']]);
   await p.reload();await p.getByRole('combobox',{name:'Calendar time zone',exact:true}).waitFor();assert.equal(await p.getByRole('combobox',{name:'Calendar time zone',exact:true}).inputValue(),'Asia/Tbilisi');
   await p.goto(url+'/desktop');
   const marker=p.locator('[data-calendar-current-time]');
@@ -63,10 +63,11 @@ test('Calendar settings, desktop selected-zone current line and slot, mobile dis
   // Existing event opens in its original timezone, not the display timezone.
   await p.getByRole('button',{name:/Existing UTC event/}).click({force:true});
   assert.equal(await p.locator('input[type=datetime-local]').first().inputValue(),'2026-12-27T06:00');
+  assert.match(await p.getByText(/Your time:/).innerText(),/10:00 AM/);
   await p.goto(url+'/mobile');await p.setViewportSize({width:390,height:844});
-  await p.getByText('Existing UTC event',{exact:true}).waitFor();
+  await p.getByText('Existing UTC event',{exact:true}).last().waitFor();
   assert.match(await p.locator('header time').innerText(),/Now 2:3[78] AM/);
-  assert.match(await p.getByText('Existing UTC event',{exact:true}).locator('xpath=ancestor::article').innerText(),/10:00 AM/);
+  assert.match(await p.getByText('Existing UTC event',{exact:true}).last().locator('xpath=ancestor::article').innerText(),/10:00 AM/);
   await p.getByRole('button',{name:'Create calendar event'}).click({timeout:5000});
   await p.getByLabel('Title').waitFor();
   assert.match(await p.locator('input[type=datetime-local]').first().inputValue(),/^2026-12-27T03:00/);

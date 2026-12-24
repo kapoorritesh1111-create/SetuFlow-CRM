@@ -26,7 +26,7 @@ export function MultiMeetScheduler(){
    const result=await response.json();
    if(!response.ok)throw Error(result.error||'Unable to load Calendar time zone.');
    if(request!==zoneRequest.current)return;
-   const zone=safeCalendarTimeZone(result.preferences?.timezone,Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');
+   const zone=safeCalendarTimeZone(result.preferences?.timezoneConfigured===false?null:result.preferences?.timezone,Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');
    const start=nextMeetingSlot(new Date(),zone);
    setTimezone(zone);setDate(start.slice(0,10));setClock(start.slice(11,16));
   }catch(err){if(request===zoneRequest.current)setMessage(err instanceof Error?err.message:'Unable to load Calendar time zone. Open scheduling again.');}
@@ -50,9 +50,9 @@ export function MultiMeetScheduler(){
    if(focus)window.dispatchEvent(new CustomEvent(CALENDAR_MEETING_SCHEDULED,{detail:focus}));
   }catch(err){setMessage(err instanceof Error?err.message:'Meeting unavailable.');}finally{submitting.current=false;setBusy(false);}
  }
- return <section aria-label="SETU Meet scheduling" className="border-b border-line p-3">
-  <div className="flex flex-wrap gap-2"><button disabled={busy} className="rounded-ctl border px-3 py-2 text-sm font-semibold" onClick={()=>void openScheduler(true)}>Meet now</button><button disabled={busy} aria-expanded={open} className="rounded-ctl border px-3 py-2 text-sm font-semibold" onClick={()=>{if(open&&!instant){zoneRequest.current++;setOpen(false);setLoadingZone(false);}else void openScheduler(false);}}>Schedule SETU meeting</button></div>
-  {open&&<div className="mt-3 max-w-lg space-y-3">
+ return <section aria-label="SETU Meet scheduling" className="border-b border-line bg-surface-1 px-3 py-2 text-content-primary">
+  <div className="flex flex-wrap gap-2"><button disabled={busy} className="rounded-ctl bg-brand-800 px-3 py-2 text-sm font-semibold text-white" onClick={()=>void openScheduler(true)}>Meet now</button><button disabled={busy} aria-expanded={open} className="rounded-ctl border border-line bg-surface-2 px-3 py-2 text-sm font-semibold text-content-primary" onClick={()=>{if(open&&!instant){zoneRequest.current++;setOpen(false);setLoadingZone(false);}else void openScheduler(false);}}>Schedule SETU meeting</button></div>
+  {open&&<div className="fixed inset-0 z-[600] grid place-items-center bg-slate-950/50 p-3" role="presentation"><div role="dialog" aria-modal="true" aria-label={instant?'Meet now':'Schedule SETU meeting'} className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-line bg-surface-1 p-4 text-content-primary shadow-xl"><div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-bold">{instant?'Meet now':'Schedule SETU meeting'}</h2><button type="button" aria-label="Close scheduler" disabled={busy} onClick={()=>{zoneRequest.current++;setOpen(false);setLoadingZone(false);}} className="rounded-lg border border-line px-3 py-2">Close</button></div><div className="space-y-3">
    {loadingZone?<p role="status" className="text-sm">Loading Calendar time zone…</p>:path?<a href={path} target="_blank" rel="noopener noreferrer" className="font-semibold text-content-accent">Open meeting in new tab</a>:timezone?<form onSubmit={schedule} className="space-y-3">
     <p className="text-xs font-semibold text-content-muted">Calendar time zone: {timezone}</p>
     <label className="block text-sm">Meeting title<input name="title" maxLength={128} required className={field}/></label>
@@ -68,6 +68,6 @@ export function MultiMeetScheduler(){
     <button disabled={busy||!preview} className="rounded-ctl bg-brand-800 px-3 py-2 text-white text-sm font-semibold disabled:opacity-50">{busy?'Saving…':'Save meeting and send invitations'}</button>
    </form>:<button onClick={()=>void openScheduler(instant)} className="rounded-ctl border px-3 py-2 text-sm font-semibold">Retry time zone</button>}
    {message&&<p role="status" className="text-sm">{message}</p>}
-  </div>}
+  </div></div></div>}
  </section>;
 }

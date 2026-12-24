@@ -30,7 +30,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const SERIES_CONFLICT_DAYS = 730;
 
 type LifecycleWarning = { area: 'zoom' | 'invitation'; message: string };
-type CalendarPreference = { timezone: string; defaultReminderMinutes: number; defaultReminderChannels: string[] };
+type CalendarPreference = { timezone: string; timezoneConfigured?: boolean; defaultReminderMinutes: number; defaultReminderChannels: string[] };
 type ConflictExclusion = { eventId?: string; seriesId?: string; occurrenceKey?: string };
 
 async function context(req: NextRequest, mutation = false) {
@@ -61,6 +61,7 @@ async function preferences(db: any, organizationId: string, userId: string): Pro
       : 'UTC';
   return {
     timezone,
+    timezoneConfigured:isValidTimeZone(String(preference?.timezone || ''))||isValidTimeZone(String(availability?.[0]?.timezone || '')),
     defaultReminderMinutes: Number(preference?.default_reminder_minutes ?? 15),
     defaultReminderChannels: Array.isArray(preference?.default_reminder_channels) && preference.default_reminder_channels.length ? preference.default_reminder_channels : ['in_app'],
   };

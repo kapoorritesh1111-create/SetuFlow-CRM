@@ -1,4 +1,4 @@
-import themeStyles from '@/components/layout/communication-theme.module.css';
+import { CalendarResponsiveLayout } from '@/features/calendar/components/calendar-responsive-layout';
 import { getMailOnlyHost } from '@/lib/mail/mail-only-host';
 import { headers } from 'next/headers';
 import { canShowOwnerMeetings } from '@/lib/workspace/transcript/owner-session';
@@ -49,9 +49,9 @@ export default async function CalendarPage({ searchParams }: { searchParams?: Re
   const scheduleEnabled = !mailOnly && process.env.SETU_WORKSPACE_EXTERNAL_GUEST_PILOT==='true' &&
     process.env.SETU_WORKSPACE_EXTERNAL_GUEST_MAIL_ENABLED==='true' &&
     await canShowOwnerMeetings(headers().get('host'),workspace);
-  return <>
-    {multiMeetEnabled ? <div className={themeStyles.calendarScheduler}><MultiMeetScheduler /></div> : scheduleEnabled && <div className={themeStyles.calendarScheduler}><CrmMeetScheduler /></div>}
-    <div className="md:hidden"><MobileCalendarWorkspace mailOnly={mailOnly} nativeMeetAvailable={multiMeetEnabled} /></div>
-    <div className={`${themeStyles.calendarDesktop} hidden h-full md:block`}><CalendarBatchOneWorkspace userName={userName} mailOnly={mailOnly} nativeMeetAvailable={multiMeetEnabled} /></div>
-  </>;
+  return <CalendarResponsiveLayout
+    scheduler={multiMeetEnabled ? <MultiMeetScheduler /> : scheduleEnabled ? <CrmMeetScheduler /> : null}
+    mobile={<MobileCalendarWorkspace mailOnly={mailOnly} nativeMeetAvailable={multiMeetEnabled} />}
+    desktop={<CalendarBatchOneWorkspace userName={userName} mailOnly={mailOnly} nativeMeetAvailable={multiMeetEnabled} />}
+  />;
 }
