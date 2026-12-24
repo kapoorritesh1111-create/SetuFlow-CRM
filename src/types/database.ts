@@ -454,6 +454,10 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
+      crm_read_current_quote_version_page_v1: {
+        Args: { p_organization_id: string; p_version_ids: string[]; p_after_line_id: string | null };
+        Returns: Json;
+      };
       app_s52_list_chat_pricing_help: {
         Args: { p_organization_id: string; p_actor: string };
         Returns: { case_id: string; conversation_id: string; question: string; answer: string | null }[];

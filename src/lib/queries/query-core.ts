@@ -1,3 +1,4 @@
+import { readCurrentQuoteVersionRows } from './current-quote-version-rows';
 import { resolveBoundedQueryReads } from './bounded-query-reads';
 import { buildLeadServiceFamilyFilter, type LeadFamilyFilter } from '@/features/leads/lib/service-family-filter';
 import { readLeadMarketRows } from './lead-market-rows';
@@ -2342,7 +2343,7 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
   const quoteIds = quotes.map((item) => item.id);
   const currentVersionIds = quotes.map((item: any) => item.current_version_id).filter(Boolean);
 
-  const [rfqLineItemsResult, quoteLineItemsResult, versionLineItemsResult, quoteDocumentsResult, quoteVersionsResult] = await Promise.all([
+  const [rfqLineItemsResult, quoteLineItemsResult, currentVersionsResult, quoteDocumentsResult] = await Promise.all([
     readRelated(rfqIds, ids => supabase
           .from('rfq_line_items')
           .select(
@@ -2355,10 +2356,7 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
             'id, quote_id, product_id, product_variant_id, catalog_price_id, catalog_price_amount, catalog_price_currency, quantity, unit_price, currency, is_price_overridden, override_reason, overridden_by, overridden_at, notes, line_type, packaging_family_id'
           )
           .in('quote_id', ids)),
-    readRelated(currentVersionIds, ids => supabase
-          .from('quote_version_line_items')
-          .select('id, quote_version_id, product_id, product_variant_id, moq, final_unit_price, display_currency, is_overridden, override_reason, overridden_by, overridden_at, line_notes')
-          .in('quote_version_id', ids)),
+    readCurrentQuoteVersionRows(supabase, organizationId, currentVersionIds, readRelated),
     readRelated(quoteIds, ids => supabase
           .from('documents')
           .select('id, related_entity, related_id, requirement_code, status, expires_at, uploaded_at, doc_type, file_name, uploaded_by, reviewer_user_id, review_notes')
@@ -2366,12 +2364,9 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
           .eq('related_entity', 'quote')
           .in('related_id', ids)
           .order('uploaded_at', { ascending: false }), 'uploaded_at'),
-    readRelated(currentVersionIds, ids => supabase
-          .from('quote_versions')
-          .select('id, quote_id, version_no, status, created_at, approved_at, sent_at, pdf_document_id')
-          .in('id', ids)),
   ]);
 
+  const { versions: quoteVersionsResult, lines: versionLineItemsResult } = currentVersionsResult;
   addIssue(issues, 'lead rfq line items', rfqLineItemsResult.error);
   addIssue(issues, 'lead quote line items', quoteLineItemsResult.error);
   addIssue(issues, 'lead version line items', versionLineItemsResult.error);
