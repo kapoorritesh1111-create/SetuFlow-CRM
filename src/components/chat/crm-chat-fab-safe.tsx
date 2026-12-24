@@ -6,6 +6,7 @@ import { publishChatUnread, clearChatUnread } from "@/components/notifications/c
 import { ChatThread } from "@/components/chat/chat-thread";
 import { DiscountApprovalThread } from "@/features/setu-chat/discount-approval-ui";
 import { OPEN_SETU_CHAT_APPROVAL } from "@/lib/chat/open-approval";
+import { startForegroundPoll } from "@/lib/chat/foreground-poll";
 import { OPEN_CHAT_CONVERSATION } from "@/lib/chat/open-conversation";
 import { CHAT_CONVERSATION_ID, setuChatInboxPath, STARK_CHAT_ORG } from "@/features/setu-chat/pilot";
 
@@ -94,19 +95,19 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
   // Preserve workspace presence; standalone Home stays read-only until Chat opens.
   useEffect(() => {
     if (!organizationId || (standalone && !open)) return;
-    const beat = () => { void fetch("/api/chat/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId }) }).catch(() => {}); };
-    beat();
-    const t = setInterval(beat, 60000);
-    return () => clearInterval(t);
+    const controller = new AbortController();
+    const beat = () => fetch("/api/chat/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organization_id: organizationId }), signal: controller.signal });
+    const stop = startForegroundPoll(beat, 60000);
+    return () => { stop(); controller.abort(); };
   }, [organizationId, standalone, open]);
 
-  // Presence polling
+  // Online-status display is only visible when Chat is open.
   useEffect(() => {
-    if (!organizationId || (standalone && !open)) return;
-    const load = () => fetch(`/api/chat/presence?organization_id=${organizationId}`, { cache: "no-store" }).then((r) => r.json()).then((d) => setPresence(d.presence ?? {})).catch(() => {});
-    load();
-    const t = setInterval(load, 30000);
-    return () => clearInterval(t);
+    if (!organizationId || !open) return;
+    const controller = new AbortController();
+    const load = () => fetch(`/api/chat/presence?organization_id=${organizationId}`, { cache: "no-store", signal: controller.signal }).then((r) => r.ok ? r.json() : null).then((d) => { if (!controller.signal.aborted && d) setPresence(d.presence ?? {}); });
+    const stop = startForegroundPoll(load, 30000);
+    return () => { stop(); controller.abort(); };
   }, [organizationId, standalone, open]);
 
   // Conversations + DMs polling (NO realtime — safe from subscribe crash)
@@ -151,11 +152,8 @@ export function CrmChatFab({ organizationId, currentUserId, currentUserName, org
         }
       })
       .catch(() => {});
-    load();
-    const t = setInterval(load, open ? 5000 : 15000);
-    const foreground = () => { if (document.visibilityState === "visible") load(); };
-    document.addEventListener("visibilitychange", foreground);
-    return () => { controller.abort(); clearInterval(t); document.removeEventListener("visibilitychange", foreground); };
+    const stop = startForegroundPoll(load, open ? 5000 : 15000);
+    return () => { stop(); controller.abort(); };
   }, [organizationId, activeChannel, view, open, deepLinkedConversationId, standalone, pilot]);
 
   useEffect(() => {

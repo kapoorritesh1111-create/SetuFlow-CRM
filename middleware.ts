@@ -1,6 +1,5 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
-import { NextResponse } from 'next/server';
-import type { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { isSetuChatEntryPath } from '@/features/setu-chat/pilot';
 import { isPublicInvitationPath } from '@/lib/invitation-route';
 
@@ -285,8 +284,15 @@ function createMiddlewareClient(request: NextRequest, response: NextResponse) {
     {
       cookies: {
         get(name: string) { return request.cookies.get(name)?.value; },
-        set(name: string, value: string, options: CookieOptions) { response.cookies.set({ name, value, ...options }); },
-        remove(name: string, options: CookieOptions) { response.cookies.set({ name, value: '', ...options }); },
+        set(name: string, value: string, options: CookieOptions) {
+          // Make the just-refreshed session available to downstream SSR/API auth.
+          request.cookies.set(name, value);
+          response.cookies.set({ name, value, ...options });
+        },
+        remove(name: string, options: CookieOptions) {
+          request.cookies.delete(name);
+          response.cookies.set({ name, value: '', ...options });
+        },
       },
     },
   );
@@ -335,8 +341,10 @@ export async function middleware(request: NextRequest) {
     return applySecurityHeaders(applyAcademyCanonical(response, host, pathname), nonce);
   }
 
-  const response = NextResponse.next({ request: { headers: requestHeaders } });
-  const supabase = createMiddlewareClient(request, response);
+  let response = NextResponse.next({ request: { headers: requestHeaders } });
+  // Keep the original cookie names available for expired-session cleanup.
+  const authRequest = new NextRequest(request.url, { headers: requestHeaders });
+  const supabase = createMiddlewareClient(authRequest, response);
   let authUser = null;
   let authError: unknown = null;
 
@@ -346,6 +354,17 @@ export async function middleware(request: NextRequest) {
     authError = authResult.error;
   } catch (caught) {
     authError = caught;
+  }
+
+  // NextResponse.next snapshots its request-header overrides at creation.
+  // Rebuild only when auth changed cookies; preserve all Set-Cookie options.
+  const refreshedCookies = response.cookies.getAll();
+  if (refreshedCookies.length > 0) {
+    const updatedCookieHeader = authRequest.headers.get('cookie');
+    if (updatedCookieHeader) requestHeaders.set('cookie', updatedCookieHeader);
+    else requestHeaders.delete('cookie');
+    response = NextResponse.next({ request: { headers: requestHeaders } });
+    refreshedCookies.forEach((cookie) => response.cookies.set(cookie));
   }
 
   const isPendingPasswordReset = request.cookies.get(PASSWORD_RESET_PENDING_COOKIE)?.value === '1';

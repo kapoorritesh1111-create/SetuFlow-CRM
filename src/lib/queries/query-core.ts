@@ -1,3 +1,4 @@
+import { resolveBoundedQueryReads } from './bounded-query-reads';
 import { buildLeadServiceFamilyFilter, type LeadFamilyFilter } from '@/features/leads/lib/service-family-filter';
 import { readLeadMarketRows } from './lead-market-rows';
 import { readLeadProductInterestRows } from './lead-product-interest-rows';
@@ -2624,7 +2625,7 @@ export async function getLeadProfileData(organizationId: string, leadId: string)
     communicationsResult,
     contractsResult,
     scheduledTasksResult,
-  ] = await Promise.all([
+  ] = await resolveBoundedQueryReads([
     (supabase as any)
       .from('leads')
       .select(
@@ -2641,8 +2642,8 @@ export async function getLeadProfileData(organizationId: string, leadId: string)
     supabase.from('lead_follow_ups').select('id, lead_id, scheduled_at, status, created_at, completed_at, notes').eq('organization_id', organizationId).eq('lead_id', leadId).order('scheduled_at', { ascending: false }),
     supabase.from('lead_activities').select('id, lead_id, kind, message, occurred_at, created_at').eq('organization_id', organizationId).eq('lead_id', leadId).order('occurred_at', { ascending: false }),
     supabase.from('lead_stage_history').select('id, from_stage_id, to_stage_id, changed_at, note').eq('organization_id', organizationId).eq('lead_id', leadId).order('changed_at', { ascending: false }),
-    supabase.from('lead_markets').select('lead_id, market_id').eq('lead_id', leadId),
-    supabase.from('lead_product_interests').select('lead_id, product_id, label, interest_type, source_context').eq('lead_id', leadId),
+    supabase.from('lead_markets').select('lead_id, market_id').eq('organization_id', organizationId).eq('lead_id', leadId),
+    supabase.from('lead_product_interests').select('lead_id, product_id, label, interest_type, source_context').eq('organization_id', organizationId).eq('lead_id', leadId),
     supabase.from('rfqs').select('id, lead_id, status, currency, validity_date, created_at, updated_at, notes').eq('organization_id', organizationId).eq('lead_id', leadId).order('created_at', { ascending: false }),
     supabase.from('quotes').select('id, lead_id, rfq_id, status, currency, display_currency, pricing_basis, created_at, updated_at, sent_at, valid_until, notes, notes_internal, quote_number, current_version_id, sent_version_id, accepted_version_id, approval_required, approved_at, approved_by, industry_metadata').eq('organization_id', organizationId).eq('lead_id', leadId).order('created_at', { ascending: false }),
     supabase.from('lead_compliance_items').select('id, lead_id, compliance_item_id, document_id, status, created_at, submitted_at, approved_at, due_at, severity, reviewed_at').eq('lead_id', leadId).order('created_at', { ascending: false }),
@@ -2672,7 +2673,7 @@ export async function getLeadProfileData(organizationId: string, leadId: string)
       .eq('lead_id', leadId)
       .order('scheduled_for', { ascending: true })
       .limit(40),
-  ]);
+  ], 8);
 
   // The lead viewer must remain available even if optional shipping-profile columns
   // have not reached this environment yet. Retry with the stable core lead fields.

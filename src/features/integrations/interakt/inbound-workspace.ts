@@ -8,7 +8,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { requireWorkspace } from '@/lib/workspace/auth';
 import { createClient } from '@/lib/supabase/server';
 import { classifyInboundAction, type InboundActionMessage } from './actionable-queue';
-import { activeInboundQueue, ACTIVE_INBOUND_QUEUES, hasCompleteInboundQueuePage, InboundActionQueueUnavailableError, type ActiveInboundQueue, type InboundInboxFacet, type InboundQueueFilter } from './inbound-action-page';
+import { activeInboundQueue, ACTIVE_INBOUND_QUEUES, hasCompleteInboundQueuePage, InboundActionQueueUnavailableError, readInboundPageWithRolloutFallback, type ActiveInboundQueue, type InboundInboxFacet, type InboundQueueFilter } from './inbound-action-page';
 import { readPackagingKpiPages } from '@/lib/reporting/packaging-kpis';
 
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
@@ -146,7 +146,7 @@ async function readInboundRpc(
       p_offset: offset,
       ...(rpcName === 'stark_inbound_workspace_action_page' ? { p_action_queue: queue, p_count_only: countOnly } : {}),
     });
-    if (error) throw new Error(String(error.message ?? 'unknown database error'));
+    if (error) throw Object.assign(new Error(String(error.message ?? 'unknown database error')), { code: error.code });
     return data ?? {};
 }
 
@@ -235,12 +235,7 @@ export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}) {
   const offset = (page - 1) * pageSize;
   const readPage = (rpc: string) => readInboundRpcCached(rpc, organizationId, effectiveUserId,
     q || null, status, guru, source, provider, owner || null, sort, pageSize, offset, queue);
-  const data = await readPage('stark_inbound_workspace_action_page').catch(async error => {
-    // Preserve the ordinary inbox during a rollout mismatch, but never
-    // display a partial sample or a zero as the selected global queue.
-    if (queue || unassignedOnly) throw new InboundActionQueueUnavailableError(error);
-    return readPage('stark_inbound_workspace_page');
-  });
+  const data = await readInboundPageWithRolloutFallback(readPage, Boolean(queue || unassignedOnly));
   const payload = (data ?? {}) as { rows?: any[]; stats?: Record<string, number> & { actionCounts?: ActionCounts; actionTotal?: number; inboxFacets?: InboxFacets } };
   const actionSummary = actionCountSummary(payload.stats);
   const rawFacets = payload.stats?.inboxFacets;

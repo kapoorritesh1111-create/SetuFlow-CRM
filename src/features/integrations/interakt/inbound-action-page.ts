@@ -67,3 +67,35 @@ export function hasCompleteInboundQueuePage(
   const expected = Math.min(pageSize, Math.max(filteredCount - offset, 0));
   return rows.length === expected && rows.every(row => matchesInboundActionQueue(queue, row?.next_action));
 }
+
+/** Distinguish a temporarily unavailable inbox from a confirmed empty inbox. */
+export class InboundWorkspaceUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super('The inbound inbox is temporarily unavailable.', { cause });
+    this.name = 'InboundWorkspaceUnavailableError';
+  }
+}
+
+/** Only a known action-RPC rollout mismatch permits the legacy read.
+ * Timeout, permission, transport and other database failures cannot safely
+ * be resolved by immediately issuing a second expensive query. */
+export async function readInboundPageWithRolloutFallback<T>(
+  readPage: (rpc: string) => Promise<T>,
+  requireExact: boolean,
+): Promise<T> {
+  try {
+    return await readPage('stark_inbound_workspace_action_page');
+  } catch (error) {
+    if (requireExact) throw new InboundActionQueueUnavailableError(error);
+    const failure = error as { code?: unknown; message?: unknown } | null;
+    const missingActionRpc = (failure?.code === 'PGRST202' || failure?.code === '42883')
+      && typeof failure.message === 'string'
+      && failure.message.includes('stark_inbound_workspace_action_page');
+    if (!missingActionRpc) throw new InboundWorkspaceUnavailableError(error);
+    try {
+      return await readPage('stark_inbound_workspace_page');
+    } catch (fallbackError) {
+      throw new InboundWorkspaceUnavailableError(fallbackError);
+    }
+  }
+}

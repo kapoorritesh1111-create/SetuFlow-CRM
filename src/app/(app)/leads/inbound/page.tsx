@@ -23,7 +23,7 @@ import {
 } from '@/features/integrations/interakt/server';
 import { readSharedInboundConversation } from '@/features/integrations/interakt/shared-inbound-conversation';
 import { readExactActiveInboundInquiry, readLinkedInboundHistory } from '@/features/integrations/interakt/inbound-workspace';
-import { activeInboundQueue, InboundActionQueueUnavailableError, inboundScopeMetricHref } from '@/features/integrations/interakt/inbound-action-page';
+import { activeInboundQueue, InboundActionQueueUnavailableError, InboundWorkspaceUnavailableError, inboundScopeMetricHref } from '@/features/integrations/interakt/inbound-action-page';
 import type { InboundActionResult } from '@/features/integrations/interakt/actionable-queue';
 import {
   addStarkInboundQuickNote,
@@ -247,9 +247,13 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const rawPage = Number(searchParams.page ?? '1');
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 1_000_000 ? rawPage : 1;
   const workspaceData = await readInboundWorkspaceV2({ page, pageSize: view === 'list' ? 30 : 15, q: searchParams.q, status: searchParams.status, guru: searchParams.guru, source: searchParams.source, provider: searchParams.provider, owner: searchParams.owner, inboxScope: searchParams.inbox, sort: searchParams.sort, queue: searchParams.queue }).catch(error => {
+    if (error instanceof InboundWorkspaceUnavailableError) return 'inbox-unavailable' as const;
     if (error instanceof InboundActionQueueUnavailableError) return null;
     throw error;
   });
+  if (workspaceData === 'inbox-unavailable') return <WorkspaceState eyebrow="Leads · Inbound" title="Inbound temporarily unavailable"
+    description="We couldn't verify the inbox records or counts. Wait a moment, then reload this page to retry."
+    primaryActionHref="/leads" primaryActionLabel="Back to Leads" />;
   if (!workspaceData) return <WorkspaceState eyebrow="Leads · Inbound" title="Selected action queue unavailable"
     description="We couldn't verify this queue's records or counts. Reload this page to retry, or return to all matching inquiries."
     primaryActionHref={paramsHref(searchParams, { queue: undefined, inbox: undefined, page: undefined, review: undefined, panel: undefined })}
