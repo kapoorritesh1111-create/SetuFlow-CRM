@@ -32,7 +32,7 @@ import {
   readInboundWorkspaceV2,
 } from '@/features/integrations/interakt/workspace-v2';
 import { clearStarkInboundReview, markStarkInboundBadInquiry, setStarkInboundReview } from '@/features/integrations/interakt/inbound-actions';
-import { getWorkspaceAccess } from '@/lib/workspace/auth';
+import { getWorkspaceRenderAccess } from '@/lib/workspace/render-access';
 
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const STARK_PACKMATE_SLUG = 'starkpackmate';
@@ -233,7 +233,7 @@ function selectedColumns(raw: string | undefined) {
 export default async function InboundLeadsPage({ searchParams = {} }: { searchParams?: SearchParams }) {
   const workStatus = inboundWorkStatus(searchParams.work);
   if (workStatus) searchParams = { ...searchParams, status: workStatus, queue: undefined, work: undefined };
-  const workspace = await getWorkspaceAccess();
+  const workspace = await getWorkspaceRenderAccess();
   if (!workspace.membership || !workspace.organization) return <WorkspaceState eyebrow="Leads · Inbound" title="Workspace membership needed" description="Sign in to your organization to review inbound inquiries." primaryActionHref="/leads" primaryActionLabel="Back to Leads" />;
   const isStark = workspace.organization.id === STARK_PACKMATE_ORG_ID || String(workspace.organization.slug ?? '').toLowerCase() === STARK_PACKMATE_SLUG;
   if (!isStark) return <WorkspaceState eyebrow="Leads · Inbound" title="Inbound connector not enabled" description="The inbound qualification workspace is currently enabled for Stark Packmate." primaryActionHref="/leads" primaryActionLabel="Back to Leads" />;

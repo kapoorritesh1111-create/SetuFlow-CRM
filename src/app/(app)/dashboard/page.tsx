@@ -14,7 +14,7 @@ import {
   SetuGuruDashboardStripLoading,
 } from '@/features/setu-guru/setu-guru-dashboard-strip';
 import { parseWorkspaceMode } from '@/features/workspace/mode';
-import { getWorkspaceAccess } from '@/lib/workspace/auth';
+import { getWorkspaceRenderAccess } from '@/lib/workspace/render-access';
 import { getPrimaryWorkspaceRole } from '@/lib/workspace/roles';
 import { isMobileAppV1Enabled } from '@/features/mobile/lib/mobile-feature-flag';
 import { createClient } from '@/lib/supabase/server';
@@ -45,7 +45,7 @@ export default async function DashboardPage({
   // S27-STARK-A3: Design and Dispatch/Operations land on a role-specific home
   // view for packaging-enabled orgs, instead of the generic sales/exec
   // dashboard. ?mode=all always opts back into the generic dashboard.
-  const workspace = await getWorkspaceAccess();
+  const workspace = await getWorkspaceRenderAccess();
   if (!explicitAll && workspace.membership && workspace.organization) {
     const primaryRole = getPrimaryWorkspaceRole(workspace.currentRoles);
     if (primaryRole === 'design' || primaryRole === 'operations') {

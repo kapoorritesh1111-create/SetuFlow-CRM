@@ -7,7 +7,7 @@ import { LeadEventFilterNarrower } from '@/features/leads/components/lead-event-
 import { LeadsMobileSurface } from '@/features/leads/components/leads-mobile-surface';
 import { QuoteReviewInlineComplianceFix } from '@/features/leads/components/quote-review-inline-compliance-fix';
 import { getLeadsPageData } from '@/lib/queries/leads';
-import { getWorkspaceAccess } from '@/lib/workspace/auth';
+import { getWorkspaceRenderAccess } from '@/lib/workspace/render-access';
 import { getTrialCapability } from '@/lib/trial/capability';
 import { TrialBlockedNotice } from '@/components/ui/trial-blocked-notice';
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
@@ -70,7 +70,7 @@ export default async function LeadsPage({
     redirect(requestedView === 'quote' ? `/leads/${requestedLeadId}/quote${legacyQuery ? `?${legacyQuery}` : ''}` : `/leads/${requestedLeadId}${legacyQuery ? `?${legacyQuery}` : ''}`);
   }
 
-  const workspace = await getWorkspaceAccess();
+  const workspace = await getWorkspaceRenderAccess();
 
   if (!workspace.membership || !workspace.organization) {
     return (

@@ -8,7 +8,7 @@ import { MobileDashboardHome } from '@/features/mobile/components/mobile-navigat
 import { MobilePermissionsProvider } from '@/features/mobile/components/mobile-permissions';
 import { getDashboardData } from '@/lib/queries/dashboard';
 import { createClient } from '@/lib/supabase/server';
-import { getWorkspaceAccess } from '@/lib/workspace/auth';
+import { getWorkspaceRenderAccess } from '@/lib/workspace/render-access';
 import { getReadOnlyWorkspaceMessage, hasWorkspaceCapability } from '@/lib/workspace/permissions';
 import { getOrganizationVerticals } from '@/lib/verticals/capability';
 
@@ -112,7 +112,7 @@ function workspaceModeToDashboardScope(mode: WorkspaceMode): DashboardScope {
 
 export async function renderDashboardPage(mode: WorkspaceMode, explicitAll = false) {
   const scope = workspaceModeToDashboardScope(mode);
-  const workspace = await getWorkspaceAccess();
+  const workspace = await getWorkspaceRenderAccess();
   if (!workspace.membership || !workspace.organization) {
     return (
       <EmptyState

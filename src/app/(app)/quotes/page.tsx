@@ -45,6 +45,7 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { EmptyState } from '@/components/ui/empty-state';
 import { getWorkspaceAccess } from '@/lib/workspace/auth';
+import { getWorkspaceRenderAccess } from '@/lib/workspace/render-access';
 import { hasSupabaseEnv } from '@/lib/env';
 import { createClient } from '@/lib/supabase/server';
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
@@ -485,8 +486,8 @@ async function SupplierCostRequestsData({ db, organizationId, selectedId }: { db
 }
 
 export default async function QuotesPage({ searchParams }: { searchParams?: { quoteId?: string|string[]; q?: string|string[]; status?: string|string[]; company?: string|string[]; from?: string|string[]; to?: string|string[]; mode?: string|string[]; group?: string|string[]; notice?: string|string[]; reason?: string|string[] } }) {
-  let workspace: Awaited<ReturnType<typeof getWorkspaceAccess>>|null = null;
-  try { workspace = await getWorkspaceAccess(); } catch { return <EmptyState title="Workspace unavailable" description="Could not load workspace." />; }
+  let workspace: Awaited<ReturnType<typeof getWorkspaceRenderAccess>>|null = null;
+  try { workspace = await getWorkspaceRenderAccess(); } catch { return <EmptyState title="Workspace unavailable" description="Could not load workspace." />; }
   if (!hasSupabaseEnv || workspace?.missingEnv) return <EmptyState title="Configuration required" description="SETU Flow needs Supabase environment values." />;
   if (!workspace?.organization) return <EmptyState title="Workspace membership needed" description="No active organization membership." />;
 

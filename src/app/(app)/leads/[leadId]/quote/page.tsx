@@ -9,7 +9,7 @@ import { redirect } from 'next/navigation';
 import { EmptyState } from '@/components/ui/empty-state';
 import { hasSupabaseEnv } from '@/lib/env';
 import { getLeadProfileData } from '@/lib/queries/leads';
-import { getWorkspaceAccess } from '@/lib/workspace/auth';
+import { getWorkspaceRenderAccess } from '@/lib/workspace/render-access';
 import { canShareStarkCustomerQuote } from '@/lib/workspace/permissions';
 import WorkflowToast from '@/features/leads/canonical/WorkflowToast';
 import { CHAT_CONVERSATION_ID } from '@/features/setu-chat/pilot';
@@ -65,9 +65,9 @@ export default async function QuotePage({
   params: { leadId: string };
   searchParams?: { quoteId?: string | string[]; step?: string | string[]; editLine?: string | string[]; quoteDraftError?: string | string[]; quoteActionError?: string | string[]; saved?: string | string[]; start?: string | string[]; chatApproval?: string | string[] };
 }) {
-  let workspace: Awaited<ReturnType<typeof getWorkspaceAccess>> | null = null;
+  let workspace: Awaited<ReturnType<typeof getWorkspaceRenderAccess>> | null = null;
   try {
-    workspace = await boundedQuoteRead(getWorkspaceAccess(), 'Quote workspace');
+    workspace = await boundedQuoteRead(getWorkspaceRenderAccess(), 'Quote workspace');
   } catch {
     return <EmptyState title="Workspace unavailable" description="We were unable to load your workspace. Please refresh or try again later." />;
   }

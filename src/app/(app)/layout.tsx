@@ -22,7 +22,7 @@ import { TrialTourProvider } from '@/features/trial/tour-provider';
 import { getTrialCapability } from '@/lib/trial/capability';
 import { getOrganizationVerticals } from '@/lib/verticals/capability';
 import { hasSupabaseEnv } from '@/lib/env';
-import { getWorkspaceAccess } from '@/lib/workspace/auth';
+import { getWorkspaceRenderAccess } from '@/lib/workspace/render-access';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { getMyCardSettingsForUser } from '@/lib/contact-exchange/my-card-settings';
@@ -52,7 +52,7 @@ function safeReturnPath(value: string | null) {
 export default async function AuthenticatedLayout({ children }: { children: ReactNode }) {
   noStore();
 
-  const workspace = await getWorkspaceAccess();
+  const workspace = await getWorkspaceRenderAccess();
   const requestHeaders = headers();
   const mailOnly = Boolean(getMailOnlyHost(requestHeaders.get('host')));
 
