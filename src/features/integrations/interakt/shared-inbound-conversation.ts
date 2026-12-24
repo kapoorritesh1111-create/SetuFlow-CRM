@@ -55,25 +55,40 @@ export async function readSharedInboundConversation(intakeId: string, options?: 
 
   const selectedPhone = normalizedPhone(selected);
   let relatedRows: any[] = [selected];
+  let relatedHistoryLimited = false;
+  let relatedError: string | null = null;
   if (selectedPhone && !options?.exactIntakeOnly) {
-    const { data } = await db
-      .from('lead_intake_staging')
-      .select('id,source_provider,full_phone_number,phone_number,person_name,contact_name,first_inquiry_at,source_created_at,traits')
-      .eq('organization_id', organization.id)
-      .in('source_provider', SUPPORTED_INBOUND_PROVIDERS)
-      .limit(2000);
-    relatedRows = (data ?? []).filter((row: any) => normalizedPhone(row) === selectedPhone);
-    if (!relatedRows.some((row: any) => row.id === selected.id)) relatedRows.push(selected);
+    const { data, error } = await Promise.resolve(db.rpc('stark_inbound_related_phone_rows', {
+      p_organization_id: organization.id,
+      p_phone: selectedPhone,
+    })).catch(() => ({ data: null, error: true }));
+    if (error || !Array.isArray(data)) {
+      // The selected inquiry is still authorized. Preserve its visible history,
+      // but never imply that an unsuccessful lookup proved no related history.
+      relatedHistoryLimited = true;
+      relatedError = 'Related conversation history is temporarily unavailable.';
+    } else {
+      relatedHistoryLimited = data.length > 100;
+      relatedRows = data.slice(0, 100).filter((row: any) => row?.id && normalizedPhone(row) === selectedPhone);
+      if (relatedRows.length !== Math.min(data.length, 100) || (!relatedHistoryLimited && !relatedRows.some(row => row.id === selected.id))) {
+        relatedHistoryLimited = true;
+        relatedError = 'Related conversation history is temporarily incomplete.';
+      }
+      if (!relatedRows.some(row => row.id === selected.id)) relatedRows.push(selected);
+    }
   }
 
   const intakeIds = [...new Set(relatedRows.map((row: any) => String(row.id)).filter(Boolean))];
   const [messagesResult, answersResult] = await Promise.all([
     db.from('lead_intake_messages').select('*').eq('organization_id', organization.id).in('intake_id', intakeIds).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(501),
-    db.from('lead_intake_workflow_answers').select('*').eq('organization_id', organization.id).in('intake_id', intakeIds).order('answered_at', { ascending: true }).limit(500),
+    db.from('lead_intake_workflow_answers').select('*').eq('organization_id', organization.id).in('intake_id', intakeIds).order('answered_at', { ascending: true }).limit(501),
   ]);
 
   const receivedRows = messagesResult.data ?? [];
   const messages = receivedRows.slice(0, 500);
+
+  const answerRows = answersResult.data ?? [];
+  const answers = answerRows.slice(0, 500);
 
   // Interakt workflow webhooks historically stored the customer answer but not the bot prompt.
   // Reconstruct those prompts so the sales view shows the actual back-and-forth conversation.
@@ -82,7 +97,7 @@ export async function readSharedInboundConversation(intakeId: string, options?: 
       .filter((message: any) => message.event_type === 'workflow_prompt')
       .map((message: any) => String(message.external_message_id ?? ''))
   );
-  for (const answer of answersResult.data ?? []) {
+  for (const answer of answers) {
     const payload = answer?.raw_payload && typeof answer.raw_payload === 'object' ? answer.raw_payload as Record<string, any> : {};
     const question = payload.question && typeof payload.question === 'object' ? payload.question as Record<string, any> : {};
     const questionId = clean(question.id || answer.question_id);
@@ -143,8 +158,8 @@ export async function readSharedInboundConversation(intakeId: string, options?: 
   const phones = new Map<string, string>(relatedRows.map(row => [String(row.id), normalizedPhone(row)]));
   return {
     ...reconcileInteraktConversation(messages, phones),
-    historyLimited: receivedRows.length > 500,
-    answers: answersResult.data ?? [],
-    error: messagesResult.error?.message ?? answersResult.error?.message ?? null,
+    historyLimited: relatedHistoryLimited || receivedRows.length > 500 || answerRows.length > 500 || Boolean(messagesResult.error || answersResult.error),
+    answers,
+    error: relatedError ?? messagesResult.error?.message ?? answersResult.error?.message ?? null,
   };
 }

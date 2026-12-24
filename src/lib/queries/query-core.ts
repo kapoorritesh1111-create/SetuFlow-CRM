@@ -3,6 +3,7 @@ import { buildLeadServiceFamilyFilter, type LeadFamilyFilter } from '@/features/
 import { readLeadMarketRows } from './lead-market-rows';
 import { readLeadProductInterestRows } from './lead-product-interest-rows';
 import { createScopedIdBatchReader } from './scoped-id-batches';
+import { createLeadListRelatedReader } from './lead-list-related-rows';
 import { PRODUCT_ROUTES } from '@/lib/product-contract';
 import { hasSupabaseEnv } from '@/lib/env';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -2276,6 +2277,7 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
 
   const leadIds = (rows(leadsResult.data) as LeadsPageData['leads']).map((lead) => lead.id);
   const readRelated = createScopedIdBatchReader();
+  const readSparseLeadRows = createLeadListRelatedReader(supabase, organizationId, leadIds, readRelated);
   const [
     profiles,
     leadMarketsRows,
@@ -2293,43 +2295,17 @@ export async function getLeadsPageData(organizationId: string): Promise<LeadsPag
     getOrganizationProfiles(memberUserIds, issues),
     readLeadMarketRows(supabase, organizationId, leadIds),
     readLeadProductInterestRows(supabase, organizationId, leadIds, useServiceFamilies),
-    readRelated(leadIds, ids => supabase
-          .from('lead_follow_ups')
-          .select('id, lead_id, scheduled_at, status, created_at, completed_at, notes')
-          .eq('organization_id', organizationId)
-          .in('lead_id', ids)
-          .order('scheduled_at', { ascending: false }), 'scheduled_at'),
+    readSparseLeadRows('lead_follow_ups', 'id, lead_id, scheduled_at, status, created_at, completed_at, notes', 'scheduled_at'),
     readRelated(leadIds, ids => supabase
           .from('lead_activities')
           .select('id, lead_id, kind, message, occurred_at')
           .eq('organization_id', organizationId)
           .in('lead_id', ids)
           .order('occurred_at', { ascending: false }), 'occurred_at'),
-    readRelated(leadIds, ids => supabase
-          .from('lead_stage_history')
-          .select('id, lead_id, from_stage_id, to_stage_id, changed_at, note')
-          .eq('organization_id', organizationId)
-          .in('lead_id', ids)
-          .order('changed_at', { ascending: false }), 'changed_at'),
-    readRelated(leadIds, ids => supabase
-          .from('rfqs')
-          .select('id, lead_id, status, currency, validity_date, created_at, updated_at, notes')
-          .eq('organization_id', organizationId)
-          .in('lead_id', ids)
-          .order('created_at', { ascending: false }), 'created_at'),
-    readRelated(leadIds, ids => supabase
-          .from('quotes')
-          .select('id, lead_id, rfq_id, status, currency, created_at, updated_at, notes, notes_internal, quote_number, current_version_id, sent_version_id, accepted_version_id, approval_required, approved_at, approved_by')
-          .eq('organization_id', organizationId)
-          .in('lead_id', ids)
-          .order('created_at', { ascending: false }), 'created_at'),
-    readRelated(leadIds, ids => supabase
-          .from('lead_compliance_items')
-          .select(
-            'id, lead_id, compliance_item_id, document_id, status, created_at, submitted_at, approved_at, due_at, severity, reviewed_at'
-          )
-          .in('lead_id', ids)
-          .order('created_at', { ascending: false }), 'created_at'),
+    readSparseLeadRows('lead_stage_history', 'id, lead_id, from_stage_id, to_stage_id, changed_at, note', 'changed_at'),
+    readSparseLeadRows('rfqs', 'id, lead_id, status, currency, validity_date, created_at, updated_at, notes', 'created_at'),
+    readSparseLeadRows('quotes', 'id, lead_id, rfq_id, status, currency, created_at, updated_at, notes, notes_internal, quote_number, current_version_id, sent_version_id, accepted_version_id, approval_required, approved_at, approved_by', 'created_at'),
+    readSparseLeadRows('lead_compliance_items', 'id, lead_id, compliance_item_id, document_id, status, created_at, submitted_at, approved_at, due_at, severity, reviewed_at', 'created_at'),
     supabase.from('compliance_checklist_items').select('id, code, description').order('created_at', { ascending: false }),
     readRelated(leadIds, ids => supabase
           .from('documents')

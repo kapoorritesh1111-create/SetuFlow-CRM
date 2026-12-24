@@ -16,7 +16,7 @@ export function createScopedIdBatchReader(batchSize = 64, maxInFlight = 8) {
     }
   }
 
-  return async function readRelated<Row, Issue>(
+  async function readRelated<Row, Issue>(
     ids: readonly string[],
     query: (ids: string[]) => PromiseLike<{ data: Row[] | null; error: Issue | null }>,
     newestBy?: keyof Row,
@@ -36,5 +36,6 @@ export function createScopedIdBatchReader(batchSize = 64, maxInFlight = 8) {
       data.sort((a,b) => stamp(b) - stamp(a));
     }
     return { data, error: results.find(result => result.error)?.error ?? null };
-  };
+  }
+  return Object.assign(readRelated, { run });
 }
