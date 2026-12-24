@@ -24,6 +24,7 @@ test('visible organizer and fresh guest browser: schedule, lobby, admit, transcr
  }}]});
  const server=createServer(async(req,res)=>{
    if(req.url==='/bundle.js'){res.setHeader('content-type','application/javascript');res.end(bundle.outputFiles[0].text);return;}
+   if(req.url==='/api/calendar/preferences'){res.setHeader('content-type','application/json');res.end(JSON.stringify({preferences:{timezone:'UTC'}}));return;}
    if(req.url?.startsWith('/api/')){
     let body='';for await(const c of req)body+=c;
     const b=JSON.parse(body),host=req.url.includes('/workspace/');

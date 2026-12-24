@@ -4,6 +4,7 @@ import themeStyles from '@/components/layout/communication-theme.module.css';
 import { CommunicationAppearanceControl } from '@/components/layout/communication-appearance-control';
 
 import { useEffect, useMemo, useState } from 'react';
+import { calendarTimeZoneOptions, safeCalendarTimeZone } from '@/lib/calendar/display-timezone';
 import { Bell, CalendarClock, CheckCircle2, ExternalLink, Mail, RefreshCw, Save, Video, XCircle } from 'lucide-react';
 
 type AvailabilityRow = { weekday: number; start_time: string; end_time: string; timezone: string; is_active?: boolean };
@@ -15,7 +16,6 @@ type PreferencesPayload = {
 };
 
 const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-const COMMON_TIMEZONES = ['UTC','America/New_York','America/Chicago','America/Denver','America/Los_Angeles','Europe/London','Europe/Dublin','Europe/Sofia','Europe/Tirane','Asia/Dubai','Asia/Kolkata','Asia/Singapore'];
 const defaultDays = (): DayModel[] => DAYS.map((_, weekday) => ({ weekday, enabled: weekday >= 1 && weekday <= 5, startTime: '09:00', endTime: '17:00' }));
 
 export function CalendarSettingsWorkspace({mailOnly=false}:{mailOnly?:boolean}={}) {
@@ -52,7 +52,7 @@ export function CalendarSettingsWorkspace({mailOnly=false}:{mailOnly?:boolean}={
         }));
       }
       const preference = preferencePayload.preferences;
-      setTimezone(preference?.timezone || rows[0]?.timezone || browserTimezone);
+      setTimezone(safeCalendarTimeZone(preference?.timezone || rows[0]?.timezone, browserTimezone));
       setDefaultReminder(Number(preference?.defaultReminderMinutes ?? 15));
       setEmailReminder(Boolean(preference?.defaultReminderChannels?.includes('email')));
       setCommunications(preferencePayload.communications || null);
@@ -66,6 +66,7 @@ export function CalendarSettingsWorkspace({mailOnly=false}:{mailOnly?:boolean}={
 
   useEffect(() => { void load(); }, []);
 
+  const timezoneOptions = useMemo(() => calendarTimeZoneOptions(timezone,browserTimezone),[timezone,browserTimezone]);
   const enabledCount = useMemo(() => days.filter(day => day.enabled).length, [days]);
 
   async function saveCalendarSettings() {
@@ -92,7 +93,6 @@ export function CalendarSettingsWorkspace({mailOnly=false}:{mailOnly?:boolean}={
       if (!availabilityResponse.ok) throw new Error(availabilityPayload.error || 'Unable to save working hours.');
       if (!preferenceResponse.ok) throw new Error(preferencePayload.error || 'Unable to save Calendar preferences.');
       setNotice('Calendar settings saved. New events will use this time zone and reminder default.');
-      await load();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Unable to save Calendar settings.');
     } finally {
@@ -114,9 +114,8 @@ export function CalendarSettingsWorkspace({mailOnly=false}:{mailOnly?:boolean}={
       <div className="mt-6 grid gap-5 lg:grid-cols-[1fr_330px]">
         <section className="rounded-2xl border border-line border-line bg-surface-1 p-5 shadow-sm">
           <div className="flex items-start justify-between gap-4"><div><CalendarClock size={22} className="text-content-accent"/><h2 className="mt-3 text-base font-bold text-content-primary">Time zone & working hours</h2><p className="mt-1 text-xs leading-5 text-content-muted">Events are stored in UTC with this source time zone so wall-clock schedules stay predictable across daylight-saving changes.</p></div><span className="rounded-full bg-surface-2 px-3 py-1 text-[10px] font-bold text-content-accent">{enabledCount} WORK DAYS</span></div>
-          <label className="mt-5 block text-xs font-bold text-content-secondary">Calendar time zone<input list="calendar-timezones" value={timezone} onChange={event => setTimezone(event.target.value)} className="mt-1 w-full rounded-xl border border-line border-line p-3 text-sm outline-none focus:border-accent-500"/></label>
-          <datalist id="calendar-timezones">{[browserTimezone, ...COMMON_TIMEZONES].filter((value, index, list) => list.indexOf(value) === index).map(value => <option value={value} key={value}/>)}</datalist>
-          <p className="mt-2 text-[11px] font-semibold text-content-muted">Browser detected: {browserTimezone}. Use an IANA zone such as Europe/Sofia or America/New_York.</p>
+          <label className="mt-5 block text-xs font-bold text-content-secondary">Calendar time zone<select aria-label="Calendar time zone" value={timezone} onChange={event => setTimezone(event.target.value)} className="mt-1 w-full rounded-xl border border-line bg-surface-1 p-3 text-sm outline-none focus:border-accent-500">{timezoneOptions.map(value => <option value={value} key={value}>{value.replaceAll('_',' ')}</option>)}</select></label>
+          <p className="mt-2 text-[11px] font-semibold text-content-muted">Browser detected: {browserTimezone}. Choose your calendar time zone; existing event times remain unchanged.</p>
           <div className="mt-5 overflow-hidden rounded-xl border border-line border-line">
             {days.map(day => <div key={day.weekday} className="grid grid-cols-2 items-center gap-3 border-b border-line border-line p-3 last:border-b-0 sm:grid-cols-[130px_1fr_1fr]">
               <label className="col-span-2 flex items-center gap-2 text-xs font-bold text-content-secondary sm:col-span-1"><input type="checkbox" checked={day.enabled} onChange={event => setDays(current => current.map(item => item.weekday === day.weekday ? { ...item, enabled: event.target.checked } : item))} className="h-4 w-4"/>{DAYS[day.weekday]}</label>

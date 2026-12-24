@@ -10,6 +10,8 @@ import { useSearchParams } from 'next/navigation';
 import { dateTimeLocalValue, localDateTimeToUtc, wallClockParts } from '@/lib/calendar/recurrence';
 import { NativeMeetForward } from './native-meet-forward';
 import { CalendarPeopleInput } from './calendar-people-input';
+import { calendarEventDateKey, formatCalendarTime, nominalDateFromKey, nominalDateInZone, nominalDateKey as localDateKey, roundCalendarInstant, safeCalendarTimeZone } from '@/lib/calendar/display-timezone';
+import { useCalendarNow } from './use-calendar-now';
 import { MobileCommunicationDrawer } from '@/components/layout/mobile-communication-drawer';
 import mobileStyles from '@/components/layout/mobile-communication-surfaces.module.css';
 
@@ -52,24 +54,20 @@ type ComposerProps = {
   mailThread: string;
   mailOnly?:boolean;
   nativeMeetAvailable?:boolean;
+  calendarTimezone:string;
   onClose: () => void;
   onSaved: () => Promise<void> | void;
 };
 
-const toLocalInput = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const parseEmails = (value: string) => [...new Set(value.split(/[;,\n]/).map(item => item.trim().toLowerCase()).filter(item => item.includes('@')))];
-const localDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-const dayKeyForEvent = (event: MobileEvent) => event.is_all_day ? wallClockParts(event.starts_at,event.timezone || 'UTC').dateKey : localDateKey(new Date(event.starts_at));
-const nominalDateFromKey = (key:string) => {const [year,month,day]=key.split('-').map(Number);return new Date(year,month-1,day);};
-const startOfLocalDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+const startOfLocalDay = (date: Date) => nominalDateFromKey(localDateKey(date));
 const isRecurring = (event: MobileEvent | null) => Boolean(event?.recurrence_rule || event?.recurrence_series_id || event?.source_event_id || event?.series_recurrence_rule);
 
 function warningMessages(payload: any) {
   return Array.isArray(payload?.warnings) ? payload.warnings.map((warning: any) => String(warning?.message || '')).filter(Boolean) : [];
 }
 
-function relativeDayLabel(date: Date) {
-  const today = startOfLocalDay(new Date());
+function relativeDayLabel(date: Date, today: Date) {
   const target = startOfLocalDay(date);
   const diff = Math.round((target.getTime() - today.getTime()) / 86400000);
   if (diff === 0) return 'Today';
@@ -109,7 +107,13 @@ export function MobileCalendarWorkspace({mailOnly=false,nativeMeetAvailable=fals
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<CalendarView>('agenda');
-  const [anchorDate, setAnchorDate] = useState(() => startOfLocalDay(new Date()));
+  const browserTimezone=Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const [calendarTimezone,setCalendarTimezone]=useState('UTC');
+  const now=useCalendarNow();
+  const todayKey=wallClockParts(now,calendarTimezone).dateKey;
+  const today=useMemo(()=>nominalDateFromKey(todayKey),[todayKey]);
+  const [anchorDate, setAnchorDate] = useState(() => nominalDateInZone(new Date(),'UTC'));
+  const loadedInitialZone=useRef(false);
   const openedEventParam = useRef<string | null>(null);
 
   async function load() {
@@ -120,6 +124,9 @@ export function MobileCalendarWorkspace({mailOnly=false,nativeMeetAvailable=fals
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Unable to load calendar.');
       setEvents(payload.events ?? []);
+      const zone=safeCalendarTimeZone(payload.preferences?.timezone,browserTimezone);
+      setCalendarTimezone(zone);
+      if(!loadedInitialZone.current){setAnchorDate(nominalDateInZone(new Date(),zone));loadedInitialZone.current=true;}
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : 'Unable to load calendar.');
     } finally {
@@ -149,7 +156,6 @@ export function MobileCalendarWorkspace({mailOnly=false,nativeMeetAvailable=fals
     setComposerOpen(false);
   }, [params, events]);
 
-  const today = useMemo(() => startOfLocalDay(new Date()), []);
   const monthTitle = anchorDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   const weekDates = useMemo(() => {
     const start = new Date(anchorDate);
@@ -165,19 +171,19 @@ export function MobileCalendarWorkspace({mailOnly=false,nativeMeetAvailable=fals
   }, [events, search]);
 
   const eventsByDay = useMemo(() => filteredEvents.reduce<Record<string, MobileEvent[]>>((acc, event) => {
-    const key = dayKeyForEvent(event);
+    const key = calendarEventDateKey(event,calendarTimezone);
     (acc[key] ??= []).push(event);
     return acc;
-  }, {}), [filteredEvents]);
+  }, {}), [filteredEvents,calendarTimezone]);
 
   const agendaDays = useMemo(() => {
     const days = new Map<string, Date>();
     if (!search.trim()) {
       for (let index = 0; index < 14; index += 1) { const date = new Date(today); date.setDate(today.getDate() + index); days.set(localDateKey(date), date); }
     }
-    filteredEvents.forEach(event => { const key=dayKeyForEvent(event);const date=nominalDateFromKey(key);days.set(key,date); });
+    filteredEvents.forEach(event => { const key=calendarEventDateKey(event,calendarTimezone);const date=nominalDateFromKey(key);days.set(key,date); });
     return [...days.values()].sort((a, b) => a.getTime() - b.getTime());
-  }, [filteredEvents, search, today]);
+  }, [filteredEvents, search, today,calendarTimezone]);
 
   const monthDays = useMemo(() => {
     const first = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1);
@@ -206,6 +212,7 @@ export function MobileCalendarWorkspace({mailOnly=false,nativeMeetAvailable=fals
           <button type="button" onClick={() => setSearchOpen(open => !open)} className={mobileStyles.iconButton} aria-label="Search calendar"><Search size={21} /></button>
           <Link href="/calendar/settings" className={mobileStyles.iconButton} aria-label="Calendar settings"><Settings2 size={21}/></Link>
         </div>
+        <div className="px-3 pb-2 text-[11px] font-semibold text-white"><time suppressHydrationWarning dateTime={now.toISOString()}>Now {formatCalendarTime(now,calendarTimezone)}</time> · {calendarTimezone}</div>
         <div className="grid grid-cols-3 gap-1 px-3 pb-3">
           {(['agenda','week','month'] as CalendarView[]).map(view => <button key={view} type="button" onClick={()=>setViewMode(view)} className={`h-9 rounded-lg text-xs font-bold capitalize ${viewMode===view?'bg-white text-brand-900':'bg-white/10 text-white'}`}>{view}</button>)}
         </div>
@@ -218,47 +225,46 @@ export function MobileCalendarWorkspace({mailOnly=false,nativeMeetAvailable=fals
 
     <main className="pb-8">
       {loadError ? <div className="m-4 rounded-xl border border-danger-border bg-danger-bg p-4 text-sm font-semibold text-danger-fg">{loadError}<button onClick={()=>void load()} className="ml-2 underline">Try again</button></div>:null}
-      {loading ? <div className="py-16 text-center text-sm font-semibold text-content-muted">Loading schedule…</div> : viewMode === 'month' ? <MonthView days={monthDays} anchor={anchorDate} eventsByDay={eventsByDay} onOpen={openEvent} /> : viewMode === 'week' ? <WeekView days={weekDates} eventsByDay={eventsByDay} onOpen={openEvent} /> : <AgendaView days={agendaDays} eventsByDay={eventsByDay} onOpen={openEvent} />}
+      {loading ? <div className="py-16 text-center text-sm font-semibold text-content-muted">Loading schedule…</div> : viewMode === 'month' ? <MonthView days={monthDays} anchor={anchorDate} eventsByDay={eventsByDay} todayKey={todayKey} onOpen={openEvent} /> : viewMode === 'week' ? <WeekView days={weekDates} eventsByDay={eventsByDay} todayKey={todayKey} calendarTimezone={calendarTimezone} onOpen={openEvent} /> : <AgendaView days={agendaDays} eventsByDay={eventsByDay} today={today} calendarTimezone={calendarTimezone} onOpen={openEvent} />}
     </main>
 
     <button type="button" onClick={createEvent} aria-label="Create calendar event" className="fixed bottom-[82px] right-5 z-[410] grid h-14 w-14 place-items-center rounded-full bg-brand-800 text-3xl font-light text-white shadow-card">+</button>
 
-    {detailOpen && selected ? <MobileEventDetail mailOnly={mailOnly} event={selected} onClose={()=>setDetailOpen(false)} onEdit={()=>editEvent(selected)} onSaved={async()=>{setDetailOpen(false);await load();}} /> : null}
-    {composerOpen ? <MobileEventComposer key={selected?.id ?? 'new'} event={selected} defaultStart={draftStart ?? new Date()} guest={params.get('guest') || ''} lead={mailOnly?'':params.get('lead') || ''} mailThread={mailOnly?'':params.get('mailThread') || ''} mailOnly={mailOnly} nativeMeetAvailable={nativeMeetAvailable} onClose={()=>setComposerOpen(false)} onSaved={async()=>{setComposerOpen(false);await load();}} /> : null}
+    {detailOpen && selected ? <MobileEventDetail calendarTimezone={calendarTimezone} mailOnly={mailOnly} event={selected} onClose={()=>setDetailOpen(false)} onEdit={()=>editEvent(selected)} onSaved={async()=>{setDetailOpen(false);await load();}} /> : null}
+    {composerOpen && !loading ? <MobileEventComposer calendarTimezone={calendarTimezone} key={selected?.id ?? 'new'} event={selected} defaultStart={draftStart ?? new Date()} guest={params.get('guest') || ''} lead={mailOnly?'':params.get('lead') || ''} mailThread={mailOnly?'':params.get('mailThread') || ''} mailOnly={mailOnly} nativeMeetAvailable={nativeMeetAvailable} onClose={()=>setComposerOpen(false)} onSaved={async()=>{setComposerOpen(false);await load();}} /> : null}
   </div>;
 }
 
-function AgendaView({ days, eventsByDay, onOpen }: { days: Date[]; eventsByDay: Record<string, MobileEvent[]>; onOpen: (event: MobileEvent)=>void }) {
-  return <>{days.map(date=>{const key=localDateKey(date);const list=eventsByDay[key]??[];const relative=relativeDayLabel(date);return <section id={`mobile-calendar-${key}`} key={key} className="scroll-mt-40 border-b border-line px-4 py-3"><div className="mb-2 flex items-baseline gap-2"><span className="text-[22px] font-medium">{date.getDate()}</span><span className="text-[17px] font-medium">{date.toLocaleDateString(undefined,{weekday:'long'})}</span>{relative?<span className="text-[17px] font-medium text-content-accent">{relative}</span>:null}</div>{list.length?<div className="space-y-2">{list.map(event=><EventRow key={event.id} event={event} onOpen={onOpen}/>)}</div>:<div className="pb-2 text-[13px] text-content-muted">No plans yet</div>}</section>})}</>;
+function AgendaView({ days, eventsByDay, today, calendarTimezone, onOpen }: { days: Date[]; eventsByDay: Record<string, MobileEvent[]>; today:Date; calendarTimezone:string; onOpen: (event: MobileEvent)=>void }) {
+  return <>{days.map(date=>{const key=localDateKey(date);const list=eventsByDay[key]??[];const relative=relativeDayLabel(date,today);return <section id={`mobile-calendar-${key}`} key={key} className="scroll-mt-40 border-b border-line px-4 py-3"><div className="mb-2 flex items-baseline gap-2"><span className="text-[22px] font-medium">{date.getDate()}</span><span className="text-[17px] font-medium">{date.toLocaleDateString(undefined,{weekday:'long'})}</span>{relative?<span className="text-[17px] font-medium text-content-accent">{relative}</span>:null}</div>{list.length?<div className="space-y-2">{list.map(event=><EventRow key={event.id} event={event} calendarTimezone={calendarTimezone} onOpen={onOpen}/>)}</div>:<div className="pb-2 text-[13px] text-content-muted">No plans yet</div>}</section>})}</>;
 }
 
-function WeekView({ days, eventsByDay, onOpen }: { days: Date[]; eventsByDay: Record<string, MobileEvent[]>; onOpen: (event: MobileEvent)=>void }) {
-  return <div className="grid grid-cols-7 min-h-[70vh] divide-x divide-line border-b border-line">{days.map(date=>{const key=localDateKey(date);const list=eventsByDay[key]??[];const active=localDateKey(date)===localDateKey(new Date());return <section key={key} className="min-w-0 px-1 py-2"><div className={`mx-auto mb-2 grid h-8 w-8 place-items-center rounded-full text-xs font-bold ${active?'bg-brand-800 text-white':''}`}>{date.getDate()}</div><div className="space-y-1">{list.map(event=><button key={event.id} onClick={()=>onOpen(event)} className="block w-full rounded-md border-l-2 border-accent-500 bg-surface-2 p-1 text-left"><div className="truncate text-[9px] font-bold">{event.title}</div><div className="text-[8px] text-content-muted">{new Date(event.starts_at).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}</div></button>)}</div></section>})}</div>;
+function WeekView({ days, eventsByDay, todayKey,calendarTimezone,onOpen }: { days: Date[]; eventsByDay: Record<string, MobileEvent[]>; todayKey:string; calendarTimezone:string; onOpen: (event: MobileEvent)=>void }) {
+  return <div className="grid grid-cols-7 min-h-[70vh] divide-x divide-line border-b border-line">{days.map(date=>{const key=localDateKey(date);const list=eventsByDay[key]??[];const active=key===todayKey;return <section key={key} className="min-w-0 px-1 py-2"><div className={`mx-auto mb-2 grid h-8 w-8 place-items-center rounded-full text-xs font-bold ${active?'bg-brand-800 text-white':''}`}>{date.getDate()}</div><div className="space-y-1">{list.map(event=><button key={event.id} onClick={()=>onOpen(event)} className="block w-full rounded-md border-l-2 border-accent-500 bg-surface-2 p-1 text-left"><div className="truncate text-[9px] font-bold">{event.title}</div><div className="text-[8px] text-content-muted">{event.is_all_day?'All day':formatCalendarTime(event.starts_at,calendarTimezone)}</div></button>)}</div></section>})}</div>;
 }
 
-function MonthView({ days, anchor, eventsByDay, onOpen }: { days: Date[]; anchor: Date; eventsByDay: Record<string, MobileEvent[]>; onOpen: (event: MobileEvent)=>void }) {
-  return <div className="grid grid-cols-7 border-l border-t border-line">{days.map(date=>{const key=localDateKey(date);const list=eventsByDay[key]??[];const inMonth=date.getMonth()===anchor.getMonth();const today=key===localDateKey(new Date());return <div key={key} className="min-h-[86px] border-b border-r border-line p-1"><div className={`mb-1 grid h-6 w-6 place-items-center rounded-full text-[10px] font-bold ${today?'bg-brand-800 text-white':inMonth?'text-content-primary':'text-content-muted opacity-50'}`}>{date.getDate()}</div>{list.slice(0,3).map(event=><button key={event.id} onClick={()=>onOpen(event)} className="mb-1 block w-full truncate rounded bg-surface-2 px-1 py-0.5 text-left text-[8px] font-semibold">{event.title}</button>)}{list.length>3?<div className="text-[8px] text-content-muted">+{list.length-3} more</div>:null}</div>})}</div>;
+function MonthView({ days, anchor, eventsByDay, todayKey,onOpen }: { days: Date[]; anchor: Date; eventsByDay: Record<string, MobileEvent[]>; todayKey:string; onOpen: (event: MobileEvent)=>void }) {
+  return <div className="grid grid-cols-7 border-l border-t border-line">{days.map(date=>{const key=localDateKey(date);const list=eventsByDay[key]??[];const inMonth=date.getMonth()===anchor.getMonth();const today=key===todayKey;return <div key={key} className="min-h-[86px] border-b border-r border-line p-1"><div className={`mb-1 grid h-6 w-6 place-items-center rounded-full text-[10px] font-bold ${today?'bg-brand-800 text-white':inMonth?'text-content-primary':'text-content-muted opacity-50'}`}>{date.getDate()}</div>{list.slice(0,3).map(event=><button key={event.id} onClick={()=>onOpen(event)} className="mb-1 block w-full truncate rounded bg-surface-2 px-1 py-0.5 text-left text-[8px] font-semibold">{event.title}</button>)}{list.length>3?<div className="text-[8px] text-content-muted">+{list.length-3} more</div>:null}</div>})}</div>;
 }
 
-function EventRow({ event, onOpen }: { event: MobileEvent; onOpen: (event: MobileEvent)=>void }) {
+function EventRow({ event, calendarTimezone,onOpen }: { event: MobileEvent; calendarTimezone:string; onOpen: (event: MobileEvent)=>void }) {
   const start=new Date(event.starts_at);const end=new Date(event.ends_at);const minutes=Math.max(0,Math.round((end.getTime()-start.getTime())/60000));
-  return <article className="flex gap-3"><div className="w-[58px] shrink-0 pt-2 text-right"><div className="text-[13px] font-medium">{event.is_all_day?'All day':start.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}</div>{!event.is_all_day&&minutes?<div className="mt-0.5 text-[10px] text-content-muted">{minutes>=60?`${Math.round(minutes/60)}h`:`${minutes}m`}</div>:null}</div><div className="min-w-0 flex-1 rounded-md border-l-4 border-accent-500 bg-surface-2 px-3 py-2.5"><button type="button" onClick={()=>onOpen(event)} className="block w-full text-left"><h2 className="truncate text-[13px] font-semibold">{event.title}</h2><p className="mt-1 truncate text-[11px] text-content-secondary">{event.location || (event.meeting_metadata?.setu_meet_v3?'SETU Meet':event.meeting_provider==='zoom'?'Zoom meeting':'Calendar event')}</p></button>{event.meeting_url?<a href={event.meeting_url} target="_blank" rel="noreferrer" className="mt-2 inline-flex h-8 items-center rounded-lg bg-brand-800 px-3 text-[11px] font-semibold text-white">{event.meeting_metadata?.setu_meet_v3?'Join SETU Meet':'Join meeting'}</a>:null}</div></article>;
+  return <article className="flex gap-3"><div className="w-[58px] shrink-0 pt-2 text-right"><div className="text-[13px] font-medium">{event.is_all_day?'All day':formatCalendarTime(start,calendarTimezone)}</div>{!event.is_all_day&&minutes?<div className="mt-0.5 text-[10px] text-content-muted">{minutes>=60?`${Math.round(minutes/60)}h`:`${minutes}m`}</div>:null}</div><div className="min-w-0 flex-1 rounded-md border-l-4 border-accent-500 bg-surface-2 px-3 py-2.5"><button type="button" onClick={()=>onOpen(event)} className="block w-full text-left"><h2 className="truncate text-[13px] font-semibold">{event.title}</h2><p className="mt-1 truncate text-[11px] text-content-secondary">{event.location || (event.meeting_metadata?.setu_meet_v3?'SETU Meet':event.meeting_provider==='zoom'?'Zoom meeting':'Calendar event')}</p></button>{event.meeting_url?<a href={event.meeting_url} target="_blank" rel="noreferrer" className="mt-2 inline-flex h-8 items-center rounded-lg bg-brand-800 px-3 text-[11px] font-semibold text-white">{event.meeting_metadata?.setu_meet_v3?'Join SETU Meet':'Join meeting'}</a>:null}</div></article>;
 }
 
-function MobileEventDetail({ event, onClose, onEdit, onSaved,mailOnly=false }: { event: MobileEvent; mailOnly?:boolean; onClose:()=>void; onEdit:()=>void; onSaved:()=>Promise<void>|void }) {
+function MobileEventDetail({ event, calendarTimezone,onClose, onEdit, onSaved,mailOnly=false }: { event: MobileEvent; calendarTimezone:string; mailOnly?:boolean; onClose:()=>void; onEdit:()=>void; onSaved:()=>Promise<void>|void }) {
   const [busy,setBusy]=useState(false); const [notice,setNotice]=useState('');
   const start=new Date(event.starts_at); const end=new Date(event.ends_at); const metadata=event.meeting_metadata||{};
   const organizerName=String(metadata.organizer_name||'').trim(); const organizerEmail=String(metadata.organizer_email||'').trim();
   const imported=Boolean(metadata.source_message_id&&metadata.source_attachment_id);
   async function respond(response:'accepted'|'tentative'|'declined') { setBusy(true);setNotice('');try{const res=await fetch('/api/mail/calendar-invite',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({messageId:metadata.source_message_id,attachmentId:metadata.source_attachment_id,response})});const body=await res.json();if(!res.ok)throw new Error(body.error||'Unable to update RSVP.');await onSaved();}catch(error){setNotice(error instanceof Error?error.message:'Unable to update RSVP.');setBusy(false);} }
   async function cancel(scope:RecurrenceScope) { const label=scope==='series'?'entire series':'this event';if(!confirm(`Cancel ${label}?`))return;setBusy(true);setNotice('');try{const res=await fetch(`/api/calendar?id=${encodeURIComponent(event.id)}&scope=${scope}`,{method:'DELETE'});const body=await res.json();if(!res.ok)throw new Error(body.error||'Unable to cancel event.');await onSaved();}catch(error){setNotice(error instanceof Error?error.message:'Unable to cancel event.');setBusy(false);} }
-  return <div className={`${themeStyles.scope} ${mobileStyles.fullScreen} fixed inset-0 z-[500] overflow-y-auto bg-surface-1`}><header className="sticky top-0 z-10 flex h-16 items-center border-b border-line bg-surface-1 px-4"><button onClick={onClose} className="mr-3 text-3xl leading-none">‹</button><div className="min-w-0 flex-1"><h1 className="truncate text-lg font-bold">Calendar</h1><p className="truncate text-xs text-content-muted">{organizerEmail || event.timezone}</p></div>{!mailOnly||(!imported&&!event.standalone_read_only)?<button onClick={onEdit} className="grid h-10 w-10 place-items-center rounded-full bg-surface-2" aria-label="Edit event"><Pencil size={20}/></button>:null}</header><main className="space-y-4 p-4 pb-28">{mailOnly&&event.standalone_read_only?<p className="text-sm text-content-muted">Read-only here. Manage this event from its original invitation or CRM.</p>:null}{notice?<div className="rounded-xl bg-danger-bg p-3 text-sm font-semibold text-danger-fg">{notice}</div>:null}<section className="rounded-2xl bg-surface-2 p-4"><div className="flex gap-3"><span className="mt-2 h-3 w-3 rounded-full bg-accent-500"/><div><h2 className="text-2xl font-semibold">{event.title}</h2><p className="mt-3 text-content-secondary">{start.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric',...(event.is_all_day?{timeZone:event.timezone||'UTC'}:{})})}</p><p className="text-content-secondary">{event.is_all_day?'All day':`${start.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})} → ${end.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}`}</p>{recurrenceLabel(event)?<p className="mt-2 text-sm text-content-muted"><Repeat2 size={14} className="mr-1 inline"/>{recurrenceLabel(event)}</p>:null}</div></div></section>{event.location||event.meeting_url?<section className="rounded-2xl bg-surface-2"><div className="flex items-center gap-3 border-b border-line p-4"><MapPin size={22}/><span>{event.location||'Online meeting'}</span></div>{event.meeting_url?<a href={event.meeting_url} target="_blank" rel="noreferrer" className="flex items-center justify-between p-4 text-content-accent"><span className="flex items-center gap-3"><Video size={22}/>{metadata.setu_meet_v3?'Join SETU Meet':'Join meeting'}</span><span>Open</span></a>:null}</section>:null}{organizerName||organizerEmail?<section className="rounded-2xl bg-surface-2 p-4"><div className="flex items-center gap-3"><Users size={22}/><div><div className="font-semibold">{organizerName||organizerEmail}</div>{organizerName&&organizerEmail?<div className="text-sm text-content-muted">{organizerEmail}</div>:null}<div className="mt-1 text-xs text-content-muted">Organizer</div></div></div></section>:null}<CalendarAttendeeList attendees={event.calendar_attendees ?? []}/>{metadata.setu_meet_v3===true&&!event.standalone_read_only?<NativeMeetForward eventId={event.id}/>:null}{imported?<section className="rounded-2xl bg-surface-2 p-4"><div className="mb-3 text-sm font-bold">RSVP</div><div className="grid grid-cols-3 gap-2"><button disabled={busy} onClick={()=>void respond('accepted')} className="rounded-xl bg-brand-800 py-2 text-xs font-bold text-white">Accept</button><button disabled={busy} onClick={()=>void respond('tentative')} className="rounded-xl border border-line py-2 text-xs font-bold">Tentative</button><button disabled={busy} onClick={()=>void respond('declined')} className="rounded-xl border border-line py-2 text-xs font-bold">Decline</button></div></section>:null}<button disabled={mailOnly&&(imported||event.standalone_read_only)} onClick={onEdit} className="flex w-full items-center justify-between rounded-2xl bg-surface-2 p-4 text-left"><span className="flex items-center gap-3"><Bell size={22}/><span><div className="font-semibold">Reminder</div><div className="text-sm text-content-muted">{reminderLabel(event)}</div></span></span><span>›</span></button>{event.description?<section className="rounded-2xl bg-surface-2 p-4"><div className="mb-2 font-semibold">Notes</div><div className="whitespace-pre-wrap text-sm text-content-secondary">{event.description}</div></section>:null}{!mailOnly||(!imported&&!event.standalone_read_only)?<section className="rounded-2xl bg-surface-2 p-4"><button disabled={busy} onClick={()=>void cancel('occurrence')} className="w-full py-2 text-left font-semibold text-danger-fg">{isRecurring(event)?'Cancel this event':'Cancel event'}</button>{isRecurring(event)?<button disabled={busy} onClick={()=>void cancel('series')} className="mt-2 w-full border-t border-line pt-4 text-left font-semibold text-danger-fg">Cancel entire series</button>:null}</section>:null}</main></div>;
+  return <div className={`${themeStyles.scope} ${mobileStyles.fullScreen} fixed inset-0 z-[500] overflow-y-auto bg-surface-1`}><header className="sticky top-0 z-10 flex h-16 items-center border-b border-line bg-surface-1 px-4"><button onClick={onClose} className="mr-3 text-3xl leading-none">‹</button><div className="min-w-0 flex-1"><h1 className="truncate text-lg font-bold">Calendar</h1><p className="truncate text-xs text-content-muted">{organizerEmail || event.timezone}</p></div>{!mailOnly||(!imported&&!event.standalone_read_only)?<button onClick={onEdit} className="grid h-10 w-10 place-items-center rounded-full bg-surface-2" aria-label="Edit event"><Pencil size={20}/></button>:null}</header><main className="space-y-4 p-4 pb-28">{mailOnly&&event.standalone_read_only?<p className="text-sm text-content-muted">Read-only here. Manage this event from its original invitation or CRM.</p>:null}{notice?<div className="rounded-xl bg-danger-bg p-3 text-sm font-semibold text-danger-fg">{notice}</div>:null}<section className="rounded-2xl bg-surface-2 p-4"><div className="flex gap-3"><span className="mt-2 h-3 w-3 rounded-full bg-accent-500"/><div><h2 className="text-2xl font-semibold">{event.title}</h2><p className="mt-3 text-content-secondary">{start.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric',timeZone:event.is_all_day?safeCalendarTimeZone(event.timezone,calendarTimezone):calendarTimezone})}</p><p className="text-content-secondary">{event.is_all_day?'All day':`${formatCalendarTime(start,calendarTimezone)} → ${formatCalendarTime(end,calendarTimezone)}`}</p>{recurrenceLabel(event)?<p className="mt-2 text-sm text-content-muted"><Repeat2 size={14} className="mr-1 inline"/>{recurrenceLabel(event)}</p>:null}</div></div></section>{event.location||event.meeting_url?<section className="rounded-2xl bg-surface-2"><div className="flex items-center gap-3 border-b border-line p-4"><MapPin size={22}/><span>{event.location||'Online meeting'}</span></div>{event.meeting_url?<a href={event.meeting_url} target="_blank" rel="noreferrer" className="flex items-center justify-between p-4 text-content-accent"><span className="flex items-center gap-3"><Video size={22}/>{metadata.setu_meet_v3?'Join SETU Meet':'Join meeting'}</span><span>Open</span></a>:null}</section>:null}{organizerName||organizerEmail?<section className="rounded-2xl bg-surface-2 p-4"><div className="flex items-center gap-3"><Users size={22}/><div><div className="font-semibold">{organizerName||organizerEmail}</div>{organizerName&&organizerEmail?<div className="text-sm text-content-muted">{organizerEmail}</div>:null}<div className="mt-1 text-xs text-content-muted">Organizer</div></div></div></section>:null}<CalendarAttendeeList attendees={event.calendar_attendees ?? []}/>{metadata.setu_meet_v3===true&&!event.standalone_read_only?<NativeMeetForward eventId={event.id}/>:null}{imported?<section className="rounded-2xl bg-surface-2 p-4"><div className="mb-3 text-sm font-bold">RSVP</div><div className="grid grid-cols-3 gap-2"><button disabled={busy} onClick={()=>void respond('accepted')} className="rounded-xl bg-brand-800 py-2 text-xs font-bold text-white">Accept</button><button disabled={busy} onClick={()=>void respond('tentative')} className="rounded-xl border border-line py-2 text-xs font-bold">Tentative</button><button disabled={busy} onClick={()=>void respond('declined')} className="rounded-xl border border-line py-2 text-xs font-bold">Decline</button></div></section>:null}<button disabled={mailOnly&&(imported||event.standalone_read_only)} onClick={onEdit} className="flex w-full items-center justify-between rounded-2xl bg-surface-2 p-4 text-left"><span className="flex items-center gap-3"><Bell size={22}/><span><div className="font-semibold">Reminder</div><div className="text-sm text-content-muted">{reminderLabel(event)}</div></span></span><span>›</span></button>{event.description?<section className="rounded-2xl bg-surface-2 p-4"><div className="mb-2 font-semibold">Notes</div><div className="whitespace-pre-wrap text-sm text-content-secondary">{event.description}</div></section>:null}{!mailOnly||(!imported&&!event.standalone_read_only)?<section className="rounded-2xl bg-surface-2 p-4"><button disabled={busy} onClick={()=>void cancel('occurrence')} className="w-full py-2 text-left font-semibold text-danger-fg">{isRecurring(event)?'Cancel this event':'Cancel event'}</button>{isRecurring(event)?<button disabled={busy} onClick={()=>void cancel('series')} className="mt-2 w-full border-t border-line pt-4 text-left font-semibold text-danger-fg">Cancel entire series</button>:null}</section>:null}</main></div>;
 }
 
-function MobileEventComposer({ event, defaultStart, guest, lead, mailThread, mailOnly=false,nativeMeetAvailable=false,onClose, onSaved }: ComposerProps) {
-  const timezone=event?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const initialStart = event ? new Date(event.starts_at) : new Date(defaultStart);
-  if (!event) initialStart.setMinutes(Math.ceil(initialStart.getMinutes() / 30) * 30, 0, 0);
+function MobileEventComposer({ event, defaultStart, guest, lead, mailThread, calendarTimezone,mailOnly=false,nativeMeetAvailable=false,onClose, onSaved }: ComposerProps) {
+  const timezone=safeCalendarTimeZone(event?.timezone,calendarTimezone);
+  const initialStart = event ? new Date(event.starts_at) : roundCalendarInstant(defaultStart,timezone);
   const initialEnd = event ? new Date(event.ends_at) : new Date(initialStart.getTime() + 30 * 60000);
   const requiredInitial = event?.calendar_attendees?.filter(attendee => attendee.attendee_type !== 'optional').map(attendee => attendee.email).join(', ') || guest;
   const optionalInitial = event?.calendar_attendees?.filter(attendee => attendee.attendee_type === 'optional').map(attendee => attendee.email).join(', ') || '';
