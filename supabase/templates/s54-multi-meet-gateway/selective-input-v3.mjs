@@ -69,13 +69,13 @@ function runCleanup(fn){try{return Promise.resolve(fn()).catch(()=>{});}catch{re
  * media frames require provider-verified capture intervals, not delivery time.
  * No PCM queue, file, echo track, video, or alternative recognition pathway.
  */
-export function createSelectiveInputs(claim,{media,readAuthority,openRecognition,now=Date.now}){
+export function createSelectiveInputs(claim,{media,readAuthority,openRecognition,now=Date.now,onPause=()=>{}}){
   if(!validSelectiveClaim(claim,now())||!mediaSupports(claim,media)||media.roomSid!==claim.roomSid||
     typeof readAuthority!=='function'||typeof openRecognition!=='function')return null;
   const fresh=claim.inputPolicy===FRESH_PUBLICATION_POLICY;
   const identityFields=fresh?[...inputFields,'publicationName']:inputFields;
   const authorizationFields=fresh?[...grantFields,'publicationName','boundAtMs']:grantFields;
-  let active=null, revision=0, fingerprint='', issued=0, frozen=false, failed=false, meetingStart=null, localClock=0;
+  let active=null, revision=0, fingerprint='', issued=0, observedRevision=0, observedIssued=0, frozen=false, failed=false, paused=false, meetingStart=null, localClock=0;
   const tracks=new Map(), retired=new Set(), tupleBindings=new Map(), recognizers=new Map(), cleanups=new Set();
   const queueCleanup=fn=>{
     const pending=runCleanup(fn);
@@ -110,13 +110,21 @@ export function createSelectiveInputs(claim,{media,readAuthority,openRecognition
     active=null;
     for(const k of [...tracks.keys()])revoke(k);
   }
+  function pause(reason){
+    if(!paused){
+      paused=true;
+      for(const entry of tracks.values())entry.gap=true;
+      try{onPause(reason);}catch{/* diagnostic only */}
+    }
+    return 'paused';
+  }
   function snapshotEligible(t){
-    return !frozen&&active?.phase==='capturing'&&t<active.expires&&t<claim.expiresAt;
+    return !paused&&!frozen&&active?.phase==='capturing'&&t<active.expires&&t<claim.expiresAt;
   }
   function onFrame(entry,event){
     const t=guardedNow();
     if(t===null||!snapshotEligible(t)){
-      if(!frozen&&active&&t!==null&&t>=active.expires)revokeAllActive();
+      if(!frozen&&active&&t!==null&&t>=active.expires){if(fresh)pause('authority-expired');else revokeAllActive();}
       return;
     }
     if(tracks.get(tuple(entry.g))!==entry)return;
@@ -138,10 +146,18 @@ export function createSelectiveInputs(claim,{media,readAuthority,openRecognition
           // provider stream for digital silence. Once started, preserve intervening
           // silent frames so recognised speech timing stays consistent.
           if(!frame.some(sample=>sample!==0))return;
-          stream={recognition:openRecognition(claim.language),name:current.name,grant:entry.g,intervals:[],frameCount:0,offsetMs:t};
+          stream={recognition:openRecognition(claim.language),name:current.name,grant:entry.g,intervals:[],positions:[{frameIndex:0,offsetMs:t}],frameCount:0,offsetMs:t};
           recognizers.set(entry.key,stream);
         }
         const spans=stream.intervals;
+        // Map STT's compact input clock onto the actual estimated meeting
+        // timeline. A paused interval never becomes fabricated silent PCM.
+        if(fresh&&entry.gap&&stream.frameCount){
+          const last=stream.positions.at(-1);
+          const offsetMs=Math.max(t,last.offsetMs+(stream.frameCount-last.frameIndex)*FRAME_MS);
+          stream.positions.push({frameIndex:stream.frameCount,offsetMs});
+        }
+        entry.gap=false;
         if(stream.frameCount>=MAX_FRAME_COUNT||(!fresh&&spans.length&&fromMs<spans.at(-1).throughMs))return;
         stream.recognition.push(frame);
         // Presentation offset only: receiver arrival is not a consent or capture clock.
@@ -200,10 +216,31 @@ export function createSelectiveInputs(claim,{media,readAuthority,openRecognition
   async function sync(){
     if(frozen||failed)return null;
     let response;
-    try{response=await readAuthority(claim);}catch{invalidate();return null;}
+    try{response=await readAuthority(claim);}catch{if(!fresh){invalidate();return null;}response=null;}
+    // For the production fresh-publication policy, a transport interruption
+    // pauses forwarding immediately. We keep draining/discarding RTC frames,
+    // retaining only previously-authorized recognition until a fresh server
+    // allowlist arrives. No buffered PCM and no stale grant can resume.
+    if(fresh&&response==null){
+      const t=guardedNow();
+      if(t===null||t>=claim.expiresAt){invalidate();return null;}
+      return pause('authority-unavailable');
+    }
     const t=guardedNow();
     if(frozen||t===null||t>=claim.expiresAt){invalidate();return null;}
     const checked=parseAuthority(claim,response,t);
+    // Validate a delayed envelope at its own issuance time only to distinguish
+    // an expired but structurally authentic response from a malformed response.
+    // It is never installed, never updates the accepted revision or grants,
+    // and cannot authorize audio. Hard-reject old revisions or issuance.
+    if(fresh&&!checked&&response?.issuedMs<=t&&response?.expiresMs<=t){
+      const stale=parseAuthority(claim,response,response.issuedMs);
+      if(stale&&stale.revision>=observedRevision&&stale.issued>=observedIssued&&
+        (meetingStart===null||stale.attempt.startedMs===meetingStart)){
+        observedRevision=stale.revision;observedIssued=stale.issued;
+        return pause('authority-expired');
+      }
+    }
     const downgrade=checked&&active&&checked.phase===active.phase&&checked.attempt.startedMs===active.attempt.startedMs&&
       checked.grants.length===active.grants.length&&checked.grants.every(g=>{
         const old=active.grants.find(x=>tuple(x)===tuple(g));
@@ -211,11 +248,11 @@ export function createSelectiveInputs(claim,{media,readAuthority,openRecognition
         const {retainedOnly:_,...a}=old,{retainedOnly:__,...b}=g;
         return JSON.stringify(a)===JSON.stringify(b);
       });
-    if(!checked||checked.revision<revision||checked.issued<issued||
+    if(!checked||checked.revision<observedRevision||checked.issued<observedIssued||
       meetingStart!==null&&checked.attempt.startedMs!==meetingStart||
       checked.revision===revision&&fingerprint!==checked.fingerprint&&!downgrade){invalidate();return null;}
     meetingStart=checked.attempt.startedMs;
-    active=checked;revision=checked.revision;fingerprint=checked.fingerprint;issued=checked.issued;
+    active=checked;paused=false;revision=checked.revision;fingerprint=checked.fingerprint;issued=checked.issued;observedRevision=revision;observedIssued=issued;
     if(checked.phase==='stopping'){
       frozen=true;
       // A stop response is an explicit allowlist for final text retention, not
@@ -252,7 +289,7 @@ export function createSelectiveInputs(claim,{media,readAuthority,openRecognition
     const begin=active.attempt.startedMs;
     try{
       await Promise.all([...cleanups]);
-      for(const {recognition,name,intervals,frameCount,offsetMs} of recognizers.values()){
+      for(const {recognition,name,intervals,positions,frameCount,offsetMs} of recognizers.values()){
         const rows=await recognition.finish();
         if(!Array.isArray(rows)||rows.length>1000)return null;
         for(const line of rows){
@@ -260,8 +297,13 @@ export function createSelectiveInputs(claim,{media,readAuthority,openRecognition
           if(!cleanText(text)||!Number.isSafeInteger(startMs)||!Number.isSafeInteger(endMs)||startMs<0||
             endMs<=startMs||endMs>frameCount*FRAME_MS)continue;
           const left=fresh?null:intervals[Math.floor(startMs/FRAME_MS)],right=fresh?null:intervals[Math.ceil(endMs/FRAME_MS)-1];
-          const start=fresh?offsetMs-begin+startMs:left.fromMs-begin+(startMs%FRAME_MS);
-          const end=fresh?offsetMs-begin+endMs:right.throughMs-begin-((FRAME_MS-endMs%FRAME_MS)%FRAME_MS);
+          const estimate=(ms,rightBoundary=false)=>{
+            const frame=Math.max(0,rightBoundary?Math.ceil(ms/FRAME_MS)-1:Math.floor(ms/FRAME_MS));
+            const segment=positions.findLast(p=>p.frameIndex<=frame);
+            return segment.offsetMs-begin+ms-segment.frameIndex*FRAME_MS;
+          };
+          const start=fresh?estimate(startMs):left.fromMs-begin+(startMs%FRAME_MS);
+          const end=fresh?estimate(endMs,true):right.throughMs-begin-((FRAME_MS-endMs%FRAME_MS)%FRAME_MS);
           lines.push({speaker:name,startMs:start,endMs:end,text:text.trim()});
         }
       }

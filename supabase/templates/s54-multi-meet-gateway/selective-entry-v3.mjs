@@ -32,17 +32,19 @@ export async function runSelectivePreview({providerOrigin,call,openMedia,openRec
     const head={run:claim.providerRun,attemptId:claim.attemptId,epoch:claim.epoch,inputPolicy};
     if(await bounded(()=>call({action:'selective-input-started',...head}),7500)!==true){report(stage,'failed');return false;}
     report(stage,'ok');mark('initial-authority');
-    let firstAuthority=true;
-    inputs=createSelectiveInputs(claim,{media,now,openRecognition,
+    let firstAuthority=true,lastFresh=now();
+    inputs=createSelectiveInputs(claim,{media,now,openRecognition,onPause:reason=>report(reason,'retry'),
       readAuthority:async()=>{
-        if(!firstAuthority)return bounded(()=>call({action:'read-selective-input',...head}),500);
+        if(!firstAuthority)return bounded(()=>call({action:'read-selective-input',...head}),4200);
         // The worker has not subscribed to any publication yet. Retries may
         // wait for delivery, but never extend the authority's 450ms expiry.
         for(let i=0;i<3;i++){
           let result;
-          try{result=await bounded(()=>call({action:'read-selective-input',...head,initial:true}),2000);}catch{}
+          try{result=await bounded(()=>call({action:'read-selective-input',...head,initial:true}),4200);}catch{}
           const t=now();
+          if(result?.invalid===true)return result;
           if(result?.issuedMs<=t&&result?.expiresMs>t&&t-result.issuedMs<=500){firstAuthority=false;report(stage,'ok');mark('capture-authority');return result;}
+          if(result?.expiresMs<=t)report('authority-expired','retry');
           if(i<2){report(stage,'retry');await new Promise(r=>setTimeout(r,100));}
         }
         return null;
@@ -59,7 +61,11 @@ export async function runSelectivePreview({providerOrigin,call,openMedia,openRec
         completed=await bounded(()=>call({action:'finish-selective-input',...head,stopRevision,document:doc}),fresh?18000:1000)===true;
         report(stage,completed?'ok':'failed');if(completed)mark('complete','ok');return completed;
       }
-      if(phase!=='capturing'){report(stage,'failed');return false;}
+      if(phase==='paused'&&fresh){
+        report(stage,'retry');
+        if(now()-lastFresh>=15000){report(stage,'failed');return false;}
+      }else if(phase==='capturing')lastFresh=now();
+      else {report(stage,'failed');return false;}
       await bounded(()=>wait(150),300);
     }
     return false;

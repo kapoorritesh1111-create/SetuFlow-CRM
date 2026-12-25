@@ -4,7 +4,7 @@ import {runSelectivePreview} from './selective-entry-v3.mjs';
 const callback='https://sjzfzloggabsmcuxktnl.supabase.co/functions/v1/setu-workspace-meet-v3/crm-transcript-worker';
 const operations={'claim-selective-input':'claim','selective-input-started':'ready','read-selective-input':'state',
   'selective-input-stopped':'stopped','finish-selective-input':'finalize','discard-selective-input':'abandon'};
-const safeStages=new Set(['claim','private-room-connect','ready','initial-authority','capture-authority','finalize','no-speech','complete']);
+const safeStages=new Set(['claim','private-room-connect','ready','initial-authority','capture-authority','authority-unavailable','authority-transport','authority-expired','authority-denied','finalize','no-speech','complete']);
 const safeResults=new Set(['start','retry','ok','failed']);
 const defaultDiagnostic=event=>{process.stderr.write(JSON.stringify({event:'setu-v3-transcript-stage',...event})+'\n');};
 /** Called by the named managed agent. No provider secret is exposed in logs
@@ -24,11 +24,19 @@ export async function handleCrmV3TranscriptJob({job,stage,slotPurpose,providerOr
  let claim=null,attempted=false;
  const claimRunId=randomUUID();
  async function request(op,data,ms){
-  const r=await fetcher(callback,{method:'POST',redirect:'error',cache:'no-store',
+  let r;try{r=await fetcher(callback,{method:'POST',redirect:'error',cache:'no-store',
     signal:AbortSignal.timeout(ms),
-    headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Setu-Worker-Operation':op},
-    body:JSON.stringify(data)});
-  if(!r.ok)return null;
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Setu-Worker-Operation':op,'x-region':'us-west-2'},
+    body:JSON.stringify(data)});}catch(error){if(op==='state')report('authority-transport','retry');throw error;}
+  if(!r.ok){
+    if(op==='state'){
+      // This gateway intentionally uses 404 for hidden/changed state, so do
+      // not infer permission from it. Pause and retry exact capability only.
+      if(r.status===404||r.status===429||r.status>=500){report('authority-unavailable','retry');return null;}
+      report('authority-denied','failed');return {invalid:true};
+    }
+    return null;
+  }
   return r.json();
  }
  async function call(payload){
@@ -61,7 +69,7 @@ export async function handleCrmV3TranscriptJob({job,stage,slotPurpose,providerOr
    }
    return false;
   }
-  const result=await request(op,data,op==='finalize'?16000:op==='state'?(payload.initial?1800:480):2200);
+  const result=await request(op,data,op==='finalize'?16000:op==='state'?3800:2200);
   return op==='finalize'?result?.saved===true:result;
  }
  return runSelectivePreview({providerOrigin,call,openMedia,openRecognition,wait,inputPolicy:'fresh-publication-v1',report});
