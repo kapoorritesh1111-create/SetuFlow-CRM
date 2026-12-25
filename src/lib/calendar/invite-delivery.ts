@@ -62,22 +62,18 @@ function nativeRescheduleWhen(event: any) {
   return `${formatter.format(new Date(event.starts_at))} to ${formatter.format(new Date(event.ends_at))} (${event.timezone})`;
 }
 
-function nativeRescheduleHtml(event: any, organizerName: string) {
-  const location=event.location?`<p><strong>Location:</strong> ${escapeHtml(event.location)}</p>`:'';
-  return `<div style="font-family:Arial,sans-serif;max-width:620px;color:#0f172a"><h2>Updated: ${escapeHtml(event.title)}</h2><p>${escapeHtml(nativeRescheduleWhen(event))}</p>${location}<p>Use the <strong>Join meeting</strong> button in your original invitation at the updated time. The meeting link has not changed.</p><p>Organized by ${escapeHtml(organizerName)}</p><p>Setu Calendar · Updated calendar invitation attached.</p></div>`;
-}
-
-function invitationHtml(event: any, attendee: any, organizerName: string, origin: string, method: 'REQUEST' | 'CANCEL', guestOnly=false) {
+function invitationHtml(event: any, attendee: any, organizerName: string, origin: string, method: 'REQUEST' | 'CANCEL', guestOnly=false, native=false, updated=false) {
   const responseBase = `${origin}/rsvp/${attendee.response_token}`;
-  const responses = guestOnly ? '<p style="color:#475569">Open the link in your browser, check your camera and microphone, and wait for the host to admit you. No SETU account is needed.</p>' : method === 'REQUEST'
+  const responses = guestOnly && !native ? '<p style="color:#475569">Open the link in your browser, check your camera and microphone, and wait for the host to admit you. No SETU account is needed.</p>' : method === 'REQUEST'
     ? `<div style="margin:22px 0 8px"><a href="${responseBase}?response=accepted" style="display:inline-block;margin-right:8px;padding:9px 13px;background:#0B2E4A;color:#fff;text-decoration:none;border-radius:7px;font-weight:700">Accept</a><a href="${responseBase}?response=tentative" style="display:inline-block;margin-right:8px;padding:9px 13px;background:#f1f5f9;color:#0f172a;text-decoration:none;border-radius:7px;font-weight:700">Tentative</a><a href="${responseBase}?response=declined" style="display:inline-block;padding:9px 13px;background:#f1f5f9;color:#0f172a;text-decoration:none;border-radius:7px;font-weight:700">Decline</a></div><p style="margin:6px 0;color:#64748b;font-size:12px">You can also respond from Outlook, Google Calendar or Apple Calendar using the attached calendar invitation.</p>`
     : '<p style="margin:16px 0;color:#b91c1c;font-weight:700">This meeting has been cancelled.</p>';
   const location = event.location ? `<p style="margin:6px 0;color:#475569"><strong>Location:</strong> ${escapeHtml(event.location)}</p>` : '';
   const join = event.meeting_url && method === 'REQUEST'
     ? `<p style="margin:20px 0"><a href="${escapeHtml(event.meeting_url)}" style="display:inline-block;padding:11px 16px;background:#0B2E4A;color:white;text-decoration:none;border-radius:8px;font-weight:700">Join meeting</a></p>`
     : '';
+  const guidance = native && method === 'REQUEST' ? '<p style="color:#475569">Join directly from this email. Check your camera and microphone, then wait for the host to admit you. No SETU account is required.</p>' : '';
   const title = escapeHtml(event.title);
-  return `<div style="font-family:Arial,sans-serif;max-width:620px;color:#0f172a"><h2 style="margin-bottom:10px">${method === 'CANCEL' ? `Cancelled: ${title}` : title}</h2><p style="margin:6px 0;color:#475569">${escapeHtml(formatWhen(event))}</p>${location}${join}${responses}<p style="margin-top:22px;color:#64748b">Organized by ${escapeHtml(organizerName)}</p><p style="color:#94a3b8;font-size:12px">Setu Calendar · Calendar invitation attached.</p></div>`;
+  return `<div style="font-family:Arial,sans-serif;max-width:620px;color:#0f172a"><h2 style="margin-bottom:10px">${method === 'CANCEL' ? `Cancelled: ${title}` : updated ? `Updated: ${title}` : title}</h2><p style="margin:6px 0;color:#475569">${escapeHtml(native ? nativeRescheduleWhen(event) : formatWhen(event))}</p>${location}${join}${guidance}${responses}<p style="margin-top:22px;color:#64748b">Organized by ${escapeHtml(organizerName)}</p><p style="color:#94a3b8;font-size:12px">Setu Calendar · Calendar invitation attached.</p></div>`;
 }
 
 async function sendOne(apiKey: string, payload: Record<string, unknown>, idempotencyKey?:string) {
@@ -207,7 +203,7 @@ export async function deliverCalendarInvitations(options: {
     productionMultiMeet?:true;
     /** Verified original organizer; matches both sender selection and historical iTIP identity. */
     originalOrganizer?:string;
-    useOriginalGuestPass?:true;
+    nativeReschedule?:true;
     outsideAttendeeIds:ReadonlySet<string>;
     clickTrackingDisabled:(senderAddress:string)=>Promise<boolean>;
     perRecipientLink?:(eventId:string,recipient:string)=>Promise<string|null>;
@@ -234,7 +230,7 @@ export async function deliverCalendarInvitations(options: {
   const pilot=event.meeting_metadata?.external_guest_email_pilot===true;
   const multi=event.meeting_metadata?.setu_meet_v3===true;
   const scoped=pilot||multi;
-  const nativeReschedule=multi&&options.outsideMeet?.useOriginalGuestPass===true;
+  const nativeReschedule=multi&&options.outsideMeet?.nativeReschedule===true;
   if (nativeReschedule && (!options.outsideMeet?.originalOrganizer || !Number.isInteger(event.ics_sequence) ||
     event.ics_sequence < 1 || typeof event.updated_at !== 'string' || !Number.isFinite(Date.parse(event.updated_at)) ||
     attendees.some((a:any)=>!Number.isInteger(a.last_invited_sequence)||a.last_invitation_method!=='REQUEST'))) {
@@ -305,7 +301,7 @@ export async function deliverCalendarInvitations(options: {
         let mailEvent=event,mailIcs=ics;
         if(outside){
           if(!sender.address||!await outside.clickTrackingDisabled(sender.address))return {ok:false};
-          if (!nativeReschedule) {
+          {
             const raw=await outside.perRecipientLink?.(String(event.id),email) ?? null;
             const meetingUrl=multi?calendarGuestEmailLink(raw,outside.approvedGuestOrigin,String(event.id)):
               outside.verifiedGuestPreviewShare?calendarGuestEmailLinkWithShare(raw,outside.approvedGuestOrigin,String(event.id),outside.verifiedGuestPreviewShare):null;
@@ -323,7 +319,14 @@ export async function deliverCalendarInvitations(options: {
           to: [email],
           reply_to: replyTo,
           subject: `${subjectPrefix}: ${event.title}`,
-          html: nativeReschedule?nativeRescheduleHtml(mailEvent,organizerName):invitationHtml(mailEvent, attendee, organizerName, origin, method,Boolean(outside)),
+          html: invitationHtml(mailEvent, attendee, organizerName, origin, method,Boolean(outside),multi,nativeReschedule),
+          ...(multi&&outside?{text:[nativeReschedule?'Updated: '+mailEvent.title:mailEvent.title,nativeRescheduleWhen(mailEvent),
+            'Join meeting: '+mailEvent.meeting_url,
+            'Accept: '+origin+'/rsvp/'+attendee.response_token+'?response=accepted',
+            'Tentative: '+origin+'/rsvp/'+attendee.response_token+'?response=tentative',
+            'Decline: '+origin+'/rsvp/'+attendee.response_token+'?response=declined',
+            'You can also respond using the attached calendar invitation.',
+            'Organized by '+organizerName].join('\n\n')}:{}),
           attachments: [{
             filename: method === 'CANCEL' ? 'cancelled-event.ics' : 'invite.ics',
             content: Buffer.from(mailIcs).toString('base64'),

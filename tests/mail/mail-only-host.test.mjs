@@ -130,3 +130,14 @@ test('standalone private transcript route is separately gated and never exposes 
   assert.equal(getMailOnlyRoute(route,'GET',true,true,true),'not-found');
   assert.equal(getMailOnlyRoute('/api/workspace/drive/meeting-transcripts','POST',true,true,true),'not-found');
 });
+
+test('Mail-only host allows exact participant RSVP pages without opening other CRM routes',()=>{
+ const token='12345678-1234-4234-8234-123456789abc';
+ assert.equal(getMailOnlyRoute('/rsvp/'+token,'GET'),'allow');
+ assert.equal(getMailOnlyRoute('/rsvp/'+token,'POST'),'not-found');
+ assert.equal(getMailOnlyRoute('/api/calendar/rsvp/'+token,'GET'),'allow');
+ assert.equal(getMailOnlyRoute('/api/calendar/rsvp/'+token,'POST'),'allow');
+ assert.equal(getMailOnlyRoute('/api/calendar/rsvp/'+token,'DELETE'),'not-found');
+ assert.equal(getMailOnlyRoute('/api/calendar/rsvp/not-a-token','POST'),'not-found');
+ assert.equal(getMailOnlyRoute('/api/calendar/rsvp/'+token+'/extra','GET'),'not-found');
+});

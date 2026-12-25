@@ -53,6 +53,8 @@ export function getMailOnlyRoute(path: string, method: string, driveEnabled = pr
   if (MEET_EVENT_PATH.test(path)) return meetEnabled && ['GET','HEAD'].includes(method) ? 'allow' : 'not-found';
   if (MEET_API_PATH.test(path) || path === '/api/workspace/calendar/meet-v3') return meetEnabled && method === 'POST' ? 'allow' : 'not-found';
   if (path === '/calendar' || path === '/calendar/settings' || path === '/contacts') return method === 'GET' || method === 'HEAD' ? 'allow' : 'not-found';
+  if (/^\/rsvp\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(path)) return ['GET','HEAD'].includes(method) ? 'allow' : 'not-found';
+  if (/^\/api\/calendar\/rsvp\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(path)) return ['GET','POST'].includes(method) ? 'allow' : 'not-found';
   if (path === '/api/calendar') return ['GET','HEAD','POST','PATCH','DELETE'].includes(method) ? 'allow' : 'not-found';
   if (path === '/api/calendar/preferences' || path === '/api/calendar/availability') return ['GET','HEAD','PUT'].includes(method) ? 'allow' : 'not-found';
   if (path === '/api/contacts') return ['GET','HEAD','POST'].includes(method) ? 'allow' : 'not-found';

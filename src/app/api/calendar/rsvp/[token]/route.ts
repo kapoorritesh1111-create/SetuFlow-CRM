@@ -11,7 +11,7 @@ async function lookup(token: string) {
   if (!db) return null;
   const { data: attendee, error } = await db
     .from('calendar_attendees')
-    .select('id,email,name,attendee_type,rsvp_status,responded_at,response_token,event_id,organization_id,calendar_events(id,title,description,location,starts_at,ends_at,timezone,is_all_day,status,meeting_provider,meeting_url)')
+    .select('id,email,name,attendee_type,rsvp_status,responded_at,response_token,event_id,organization_id,calendar_events(id,title,description,location,starts_at,ends_at,timezone,is_all_day,status,meeting_provider,meeting_url,meeting_metadata)')
     .eq('response_token', token)
     .maybeSingle();
   if (error || !attendee) return null;
@@ -42,9 +42,10 @@ export async function GET(_req: NextRequest, context: { params: { token: string 
       isAllDay: event.is_all_day,
       status: event.status,
       meetingProvider: event.meeting_provider,
-      meetingUrl: event.status === 'cancelled' ? null : event.meeting_url,
+      meetingUrl: event.status === 'cancelled' || event.meeting_metadata?.setu_meet_v3 === true || event.meeting_metadata?.external_guest_email_pilot === true || event.meeting_metadata?.external_guest_manual_pilot === true ? null : event.meeting_url,
+      protectedMeet: event.meeting_metadata?.setu_meet_v3 === true,
     },
-  }, { headers: { 'Cache-Control': 'private, no-store' } });
+  }, { headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' } });
 }
 
 export async function POST(req: NextRequest, context: { params: { token: string } }) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
-import {randomUUID,randomBytes} from 'node:crypto';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {build} from 'esbuild';
 const stubs={'@/lib/mail/resolve-user-mailbox':'resolveUserMailbox','@/lib/supabase/server':'createClient','@/lib/supabase/admin':'createAdminSupabaseClient','@/lib/workspace/auth':'getCurrentWorkspace','@/lib/workspace/transcript/owner-session':'verifyPilotSession'};
 const bundle=await build({entryPoints:['src/app/api/workspace/calendar/meet-v3/route.ts'],bundle:true,write:false,platform:'node',format:'esm',plugins:[{name:'fixtures-only',setup(b){b.onResolve({filter:/^@\//},({path})=>stubs[path]?{path:stubs[path],namespace:'fixture'}:undefined);b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:'export const '+path+' = (...a)=>globalThis.__meetV3Fixture.'+path+'(...a)'}));}}]});
@@ -12,9 +12,9 @@ test('actual production Calendar route uses four distinct fragment-only emails, 
  const settings={VERCEL_ENV:'production',SETU_WORKSPACE_MEET_ROOMS_ENABLED:'true',SETU_WORKSPACE_MEET_PROVIDER_VERIFIED:'true',SETU_WORKSPACE_MEET_GUEST_ORIGIN:guestOrigin,SETU_WORKSPACE_MEET_RESEND_DOMAIN_IDS:JSON.stringify({'setuflowcrm.com':domain}),RESEND_API_KEY:'synthetic-key'};
  const previous=Object.fromEntries(Object.keys(settings).map(k=>[k,process.env[k]]));
  Object.assign(process.env,settings);const prior=globalThis.fetch;
- const state={event:null,attendees:[],mail:[],proofs:new Map(),enabled:true,reminders:[],sender:null,receipt:null,mailMode:[]};
+ const state={event:null,attendees:[],mail:[],proofs:new Map(),aliases:new Map(),enabled:true,reminders:[],sender:null,receipt:null,mailMode:[]};
  t.after(()=>{globalThis.fetch=prior;for(const [k,v] of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;delete globalThis.__meetV3Fixture;});
- const db={rpc(name,args){assert.equal(name,'setu_workspace_calendar_owner_v3');assert.equal(args.ev,state.event.id);assert.equal(args.actor,owner);assert.equal(args.org,org);if(args.op==='bind_invite_sender'){if(!state.attendees.length&&!state.sender)state.sender=args.data.sender;return {data:{bound:state.sender===args.data.sender,legacy:!state.sender}};}
+ const db={rpc(name,args){if(name==='setu_workspace_meet_update_invite_v3'){assert.equal(args.ev,state.event.id);assert.equal(args.org,org);assert.equal(args.actor,owner);assert.equal(args.seq,state.event.ics_sequence);assert.match(args.digest_value,/^[a-f0-9]{64}$/);assert.ok(state.attendees.some(a=>a.id===args.attendee));state.aliases.set(args.attendee+':'+args.seq,args.digest_value);return {data:true};}assert.equal(name,'setu_workspace_calendar_owner_v3');assert.equal(args.ev,state.event.id);assert.equal(args.actor,owner);assert.equal(args.org,org);if(args.op==='bind_invite_sender'){if(!state.attendees.length&&!state.sender)state.sender=args.data.sender;return {data:{bound:state.sender===args.data.sender,legacy:!state.sender}};}
  if(args.op==='reschedule'){
   if(args.data.sender!==state.sender)return {data:{error:'unverified_sender'}};
   if(state.event.starts_at===args.data.startsAt&&state.event.title===args.data.title)return {data:{unchanged:true,...state.receipt}};
@@ -72,6 +72,8 @@ test('actual production Calendar route uses four distinct fragment-only emails, 
  for(const m of state.mail){
   const a=state.attendees.find(x=>x.email===m.to[0]),p=state.proofs.get(a.id);
   assert.match(m.html,new RegExp(guestOrigin+'/join/'+state.event.id+'#invite='+p));
+  assert.ok(m.html.includes('/rsvp/'+a.response_token+'?response=accepted'));assert.ok(m.text.includes('/rsvp/'+a.response_token+'?response=accepted'));assert.ok(m.text.includes('#invite='+p));
+  assert.ok(!Buffer.from(m.attachments[0].content,'base64').toString().includes(a.response_token));
   for(const [id,proof] of state.proofs){if(id!==a.id)assert.ok(!m.html.includes(proof));assert.ok(!Buffer.from(m.attachments[0].content,'base64').toString().includes(proof));assert.ok(!JSON.stringify(state.event).includes(proof));assert.ok(!JSON.stringify(data).includes(proof));}
  }
  // Forward a separately created empty native event, preserving one new recipient only.
@@ -99,13 +101,17 @@ test('actual production Calendar route uses four distinct fragment-only emails, 
  for(const mail of state.mail.slice(4)){
    const a=state.attendees.find(x=>x.email===mail.to[0]);
    const ics=Buffer.from(mail.attachments[0].content,'base64').toString().replace(/\r\n /g,'');
-   assert.equal(mail.subject,'Updated invitation: Moved meeting');assert.match(mail.html,/original invitation at the updated time/);
+   assert.equal(mail.subject,'Updated invitation: Moved meeting');assert.match(mail.html,/Join meeting/);assert.doesNotMatch(mail.html,/original invitation/);
+   const proof=mail.html.match(/#invite=([A-Za-z0-9_-]{43})/)[1];
+   assert.equal(createHash('sha256').update(proof).digest('hex'),state.aliases.get(a.id+':1'));
+   assert.ok(mail.html.includes('/rsvp/'+a.response_token+'?response=accepted'));assert.ok(mail.html.includes('/rsvp/'+a.response_token+'?response=tentative'));assert.ok(mail.html.includes('/rsvp/'+a.response_token+'?response=declined'));
+   assert.ok(mail.text.includes('#invite='+proof));assert.ok(!ics.includes(proof));assert.ok(!ics.includes(a.response_token));
    assert.match(mail.html,/Jan 7, 2035, 11:35 PM GMT-5.*Jan 8, 2035, 12:15 AM GMT-5/);assert.match(mail.html,/America\/New_York/);
    assert.ok(ics.includes('UID:'+id+'@setuflowcrm.com'));assert.ok(ics.includes('SEQUENCE:1'));assert.ok(ics.includes('METHOD:REQUEST'));
    assert.ok(ics.includes('DTSTART:20350108T043500Z'));assert.ok(ics.includes('DTEND:20350108T051500Z'));
    assert.ok(ics.includes(':mailto:owner@setuflowcrm.com'));assert.ok(ics.includes(':mailto:'+a.email));assert.equal(mail.key,'calendar-guest/'+id+'/'+a.id+'/1');
    for(const [_,p] of proofs){assert.ok(!ics.includes(p));assert.ok(!mail.html.includes(p));}
-   assert.ok(!ics.includes(link));assert.ok(!mail.html.includes(guestOrigin));
+   assert.ok(!ics.includes(link));assert.ok(mail.html.includes(guestOrigin));
  }
  const duplicate=await POST(req(moved));assert.equal((await duplicate.json()).unchanged,true);assert.equal(state.mail.length,8);
  const stale=await POST(req({...moved,title:'Stale edit'}));assert.equal(stale.status,409);assert.equal(state.mail.length,8);

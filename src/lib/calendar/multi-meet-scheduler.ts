@@ -1,5 +1,5 @@
 import {resolveUserMailbox} from '@/lib/mail/resolve-user-mailbox';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {productionMultiMeetEnabled} from '@/lib/workspace/meet-recovery/multi-meet-route.mjs';
 import {dateTimeLocalValue,isValidTimeZone,localDateTimeToUtc} from './recurrence';
 import {deliverCalendarInvitations,preflightScopedCalendarSender} from './invite-delivery';
@@ -113,8 +113,16 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
        current.meeting_metadata?.setu_meet_v3===true&&current.meeting_url==='/meet/event/'+eventId&&current.calendar_attendees.length===attendees.length&&
        current.calendar_attendees.every((a:any)=>attendees.some((old:any)=>old.id===a.id&&old.email===a.email&&old.attendee_type===a.attendee_type))){
        const delivered=await deliver({db,event:current,organizerName,organizerEmail:sender??'',origin:url.origin,action:'update',outsideMeet:{
-        approvedGuestOrigin:origin,productionMultiMeet:true,originalOrganizer:sender??undefined,useOriginalGuestPass:true,outsideAttendeeIds:new Set(attendees.map((a:any)=>a.id)),
+        approvedGuestOrigin:origin,productionMultiMeet:true,originalOrganizer:sender??undefined,nativeReschedule:true,outsideAttendeeIds:new Set(attendees.map((a:any)=>a.id)),
         clickTrackingDisabled:async address=>address===sender&&await verifySender(address),
+        perRecipientLink:async(id,email)=>{
+         const attendee=current.calendar_attendees.find((a:any)=>a.email===email);
+         if(id!==eventId||!attendee)return null;
+         const proof=randomBytes(32).toString('base64url');
+         const digest=createHash('sha256').update(proof).digest('hex');
+         const result=await admin.rpc('setu_workspace_meet_update_invite_v3',{ev:eventId,org:organizationId,actor:ownerId,attendee:attendee.id,seq:changed.sequence,digest_value:digest});
+         return result.error||result.data!==true?null:calendarGuestEmailLink(origin+'/join/'+eventId+'#invite='+proof,origin,eventId);
+        }
        }});
        sent=delivered.sent;
        status=sent===changed.total&&delivered.ok?'accepted':sent>0?'partial':delivered.outsideSubmissionAttempted?'not_confirmed':'not_sent';
