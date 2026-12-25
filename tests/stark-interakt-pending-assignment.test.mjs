@@ -37,3 +37,11 @@ test('server page requires viewer auth for list and detail and has no send or co
   assert.match(migration,/FROM PUBLIC,anon,authenticated/);
   assert.match(migration,/inbound_lead_reassigned/);
 });
+
+test('workflow prompts use the existing database automation actor and cannot fail the actor check',()=>{
+  const webhook=fs.readFileSync('src/features/integrations/interakt/webhook.ts','utf8');
+  const schema=fs.readFileSync('supabase/migrations/20260811112500_interakt_inbound_sales_desk.sql','utf8');
+  assert.match(webhook,/event_type: 'workflow_prompt',[\s\S]*?actor_type: 'automation'/);
+  assert.doesNotMatch(webhook,/actor_type: 'bot'/);
+  assert.match(schema,/actor_type in \('customer','automation','agent','system'\)/);
+});

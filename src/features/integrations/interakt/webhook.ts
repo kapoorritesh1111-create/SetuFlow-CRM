@@ -234,7 +234,7 @@ async function processWorkflowResponse(db: any, payload: InteraktWebhookPayload)
         external_message_id: `workflow-question:${questionId}`,
         event_type: 'workflow_prompt',
         direction: 'outbound',
-        actor_type: 'bot',
+        actor_type: 'automation',
         actor_name: 'Stark Packmate Bot',
         message_type: clean(question.message_type) || 'WorkflowPrompt',
         message_text: questionText,
