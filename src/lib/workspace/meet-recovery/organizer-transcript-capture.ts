@@ -1,6 +1,7 @@
 'use client';
 import type {OrganizerTranscriptNotice,NoticeBinding,TranscriptLease} from './organizer-capture-shapes';
 import {sameNotice} from './organizer-capture-shapes';
+import {hardwareDeviceId,validMeetDeviceId} from './call-controls';
 
 export type CallMicrophone=Readonly<{
   connected:boolean;
@@ -9,6 +10,10 @@ export type CallMicrophone=Readonly<{
   unmuted:boolean;
   /** Changes on local normal call mic replacement or transport reconnect. */
   generation:number;
+  /** Local browser-only actual call device. Never included in a provider grant. */
+  deviceId?:string;
+  /** A concrete user selection must be verified; no default fallback. */
+  requiresExactDevice?:boolean;
 }>;
 type Publication={sid:string;close:()=>Promise<void>};
 export type CapturePhase='idle'|'starting'|'included'|'unavailable';
@@ -160,11 +165,13 @@ export function organizerTranscriptCapture(ports:CapturePorts){
   };
 }
 
-export async function openFreshTranscriptMicrophone(mediaDevices=globalThis.navigator?.mediaDevices){
+export async function openFreshTranscriptMicrophone(mediaDevices=globalThis.navigator?.mediaDevices,deviceId?:string,requiresExactDevice=false){
   if(!mediaDevices?.getUserMedia)throw Error('Microphone unavailable');
-  const stream=await mediaDevices.getUserMedia({audio:true,video:false});
+  const exact=validMeetDeviceId(deviceId)&&!!deviceId&&deviceId!=='default'?deviceId:undefined;
+  if(requiresExactDevice&&!exact)throw Error('Selected microphone unavailable');
+  const stream=await mediaDevices.getUserMedia({audio:exact?{deviceId:{exact}}:true,video:false});
   const audio=stream.getAudioTracks();
-  if(audio.length!==1||audio[0].readyState!=='live'){
+  if(audio.length!==1||audio[0].readyState!=='live'||!!exact&&hardwareDeviceId(audio[0])!==exact){
     for(const track of stream.getTracks())track.stop();
     throw Error('Microphone unavailable');
   }

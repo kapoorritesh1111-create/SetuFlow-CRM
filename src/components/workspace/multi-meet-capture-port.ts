@@ -15,7 +15,10 @@ export function multiMeetCapturePort(endpoint:string,providerOrigin:string,obser
    bind:async(scope,name,sid,signal)=>{const r=await request(scope.attemptId,'bind',{...scope,publicationName:name,trackSid:sid},signal);return r?.bound===true&&Number.isSafeInteger(r.expiresAt)&&r.expiresAt>Date.now()&&r.expiresAt<=Date.now()+20000?r:null;},
    renew:async(scope,name,sid,signal)=>request(scope.attemptId,'renew',{...scope,publicationName:name,trackSid:sid},signal),
    mute:async scope=>await request(scope.attemptId,'mute',scope)===true,
-   open:openFreshTranscriptMicrophone,
+   // The ordinary call's actual device was reported locally by the RTC SDK.
+   // The fresh private stream is acquired only after the existing notice and
+   // grant checks; a selected device is never replaced with the default.
+   open:()=>openFreshTranscriptMicrophone(undefined,mic.deviceId,mic.requiresExactDevice),
    publish:(track,lease,signal)=>publishPrivateTranscriptTrack(track,lease,signal,()=>active&&mic.connected&&mic.unmuted,()=>capture.suspend()),
    observe
  });

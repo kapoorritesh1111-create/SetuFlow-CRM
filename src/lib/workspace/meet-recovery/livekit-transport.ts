@@ -1,8 +1,8 @@
-import { ConnectionError, ConnectionErrorReason, Room, RoomEvent, Track, type LocalTrack, type LocalTrackPublication, type RemoteParticipant, type RemoteTrack } from 'livekit-client';
+import { ConnectionError, ConnectionErrorReason, Room, RoomEvent, Track, TrackEvent, type LocalTrack, type LocalTrackPublication, type RemoteParticipant, type RemoteTrack } from 'livekit-client';
 import {safeMeetName} from './meet-name';
 import {createMeetActivity,decodeMeetActivity,meetActivityTopic,type MeetActivity} from './room-activity';
 import type { CallMicrophone } from './organizer-transcript-capture';
-import type { CallSource } from './call-controls';
+import {defaultMeetDevices,hardwareDeviceId,validMeetDeviceId,type CallSource,type MeetDeviceKind,type MeetDevicePreferences} from './call-controls';
 
 export type MeetCameraEffect='none'|'blur'|'studio';
 export type ProcessedMeetCamera={track:MediaStreamTrack;stop:()=>Promise<void>};
@@ -30,6 +30,8 @@ export type LiveKitTransportOptions={
   selfMount?:HTMLElement;
   endsAt?:number;
   prepareCameraEffect?:PrepareMeetCamera;
+  preferredDevices?:Partial<MeetDevicePreferences>;
+  onDeviceIssue?:(kind:MeetDeviceKind)=>void;
   onActivity?:(activity:MeetActivity)=>void;
   onParticipants?:(participants:MeetPerson[])=>void;
   onLocalMicrophone?:(mic:CallMicrophone)=>void;
@@ -63,7 +65,8 @@ export function parseLiveKitConnection(value:unknown,expectedOrigin:string):Conn
 // One transport per join attempt. Destroy it when the user leaves; a retry
 // creates a fresh transport and asks the same-origin endpoint for a new token.
 export function createLiveKitTransport(options:LiveKitTransportOptions){
-  const room=options.room??new Room({adaptiveStream:true,dynacast:true});
+  const room=options.room??new Room({adaptiveStream:true,dynacast:true,
+    ...(options.preferredDevices?.audiooutput?{audioOutput:{deviceId:options.preferredDevices.audiooutput}}:{})});
   const remote=new Map<RemoteTrack,RemoteMedia>();
   const activity=options.onActivity?createMeetActivity(Date.now):null;
   let expiration:ReturnType<typeof setTimeout>|undefined;
@@ -100,6 +103,35 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
   let phase:MediaPhase='idle', closed=false, started=false;
   let abort:AbortController|null=null;
   let pending=false;
+  const preferred={...defaultMeetDevices(),...options.preferredDevices};
+  const needsApply=new Set<MeetDeviceKind>((['audioinput','videoinput'] as const).filter(k=>!!preferred[k]));
+  const isConcrete=(id:string)=>!!id&&id!=='default';
+  const setDevice=async(kind:MeetDeviceKind,id:string)=>{
+    const value=id||(kind==='audiooutput'?'':'default');
+    return await room.switchActiveDevice(kind,value,isConcrete(id));
+  };
+  const currentTrack=(kind:'audioinput'|'videoinput')=>room.localParticipant.getTrackPublication?.(kind==='audioinput'?Track.Source.Microphone:Track.Source.Camera)?.track?.mediaStreamTrack;
+  const confirmed=(kind:'audioinput'|'videoinput')=>!isConcrete(preferred[kind])||hardwareDeviceId(currentTrack(kind))===preferred[kind];
+  async function applySelectedInput(kind:'audioinput'|'videoinput'){
+    if(!needsApply.has(kind)&&(!isConcrete(preferred[kind])||!currentTrack(kind)||confirmed(kind)))return true;
+    const ok=await setDevice(kind,preferred[kind]);
+    if(ok)needsApply.delete(kind);
+    return ok;
+  }
+  let lastDeviceIssue=false;
+  const remoteAudio=()=>Array.from(remote.values()).filter(x=>x.track.kind===Track.Kind.Audio);
+  async function routeAudioElement(element:HTMLMediaElement,id:string){
+    // Don't play through the wrong speaker if the selected output is no
+    // longer available. Route and verify before enabling incoming sound.
+    const output=element as HTMLMediaElement&{setSinkId?:(id:string)=>Promise<void>;sinkId?:string};
+    element.muted=true;
+    if(output.setSinkId){
+      await output.setSinkId(id);
+      if(output.sinkId!==id)throw Error('Audio output not confirmed');
+    }else if(id)throw Error('Audio output unavailable');
+    if(closed||preferred.audiooutput!==id||!remoteAudio().some(x=>x.element===element))return false;
+    element.muted=false;return true;
+  }
   let self:{track:LocalTrack;element:HTMLMediaElement}|null=null;
   let processedCamera:ProcessedMeetCamera|null=null;
   let effectAbort:AbortController|null=null;
@@ -144,20 +176,36 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
   };
   const personName=(p:{name?:string},local=false)=>safeMeetName(p.name)||(local?'You':'Participant');
   let micTrack:MediaStreamTrack|null=null;
+  let micSdkTrack:LocalTrack|null=null;
   let micGeneration=0;
+  let micDeviceId:string|undefined;
   function reportMic(){
     if(!options.onLocalMicrophone)return;
     const mic=closed||phase!=='connected'?undefined:room.localParticipant.getTrackPublication?.(Track.Source.Microphone);
-    const track=mic?.track?.mediaStreamTrack??null;
+    const sdkTrack=mic?.track??null;
+    if(sdkTrack!==micSdkTrack){
+      micSdkTrack?.off?.(TrackEvent.Restarted,reportMic);
+      sdkTrack?.on?.(TrackEvent.Restarted,reportMic);
+      micSdkTrack=sdkTrack;
+    }
+    const track=sdkTrack?.mediaStreamTrack??null;
+    const id=hardwareDeviceId(track);
     if(track!==micTrack){
       micTrack?.removeEventListener('ended',reportMic);
       track?.addEventListener('ended',reportMic);
       micTrack=track;
       micGeneration++;
-    }
+    }else if(micDeviceId!==id)micGeneration++;
+    micDeviceId=id;
+    const requiresExactDevice=isConcrete(preferred.audioinput);
+    const unmuted=!!mic?.trackSid&&track?.readyState==='live'&&!mic?.isMuted&&room.localParticipant.isMicrophoneEnabled===true;
+    const mismatch=unmuted&&requiresExactDevice&&id!==preferred.audioinput;
+    if(mismatch&&!lastDeviceIssue)options.onDeviceIssue?.('audioinput');
+    lastDeviceIssue=mismatch;
     options.onLocalMicrophone({connected:!closed&&phase==='connected',published:!!mic?.trackSid&&track?.readyState==='live',
-      unmuted:!!mic?.trackSid&&track?.readyState==='live'&&!mic?.isMuted&&room.localParticipant.isMicrophoneEnabled===true,
-      generation:micGeneration});
+      // If the browser silently falls back, stop private capture instead of
+      // reopening an unrelated microphone. Device IDs remain in this closure.
+      unmuted:unmuted&&!mismatch,generation:micGeneration,deviceId:mismatch?undefined:id,requiresExactDevice});
   }
   function roster(){
     reportMic();
@@ -189,6 +237,13 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
     options.onParticipants?.(snapshot);
     emitActivity();
   }
+  function deviceInventoryChanged(){
+    // If the browser withholds a concrete microphone ID, a hardware change
+    // during a live call cannot prove continued input identity. Retire it
+    // until the existing notice/connection authority is refreshed.
+    if(micTrack&&!micDeviceId)micGeneration++;
+    roster();
+  }
   const notify=(next:MediaPhase)=>{if(phase!==next){phase=next;reportMic();options.onPhase(next);}};
   function detach(track:RemoteTrack){
     const row=remote.get(track);
@@ -208,6 +263,7 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
     try{
       element=track.attach();
       element.autoplay=true;
+      if(track.kind===Track.Kind.Audio&&preferred.audiooutput)element.muted=true;
       if(track.kind===Track.Kind.Video){
         element.setAttribute('playsinline','');
         element.setAttribute('data-meet-source',track.source===Track.Source.ScreenShare?'presentation':'camera');
@@ -226,6 +282,10 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
       }
       remote.set(track,{track,participant,element,tile,label,status});
       mount.appendChild(tile??element);
+      if(track.kind===Track.Kind.Audio&&preferred.audiooutput){
+        const target=element,id=preferred.audiooutput;
+        void routeAudioElement(target,id).catch(()=>{if(!closed&&preferred.audiooutput===id)options.onDeviceIssue?.('audiooutput');});
+      }
       roster();
     }catch{
       if(element)try{detach(track);}catch{ /* Element cleanup attempted. */ }
@@ -274,7 +334,9 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
     .on(RoomEvent.TrackUnpublished,roster)
     .on(RoomEvent.LocalTrackPublished,roster)
     .on(RoomEvent.TrackMuted,roster)
-    .on(RoomEvent.TrackUnmuted,roster);
+    .on(RoomEvent.TrackUnmuted,roster)
+    .on(RoomEvent.ActiveDeviceChanged,roster)
+    .on(RoomEvent.MediaDevicesChanged,deviceInventoryChanged);
 
   async function leave(){
     if(closed)return;
@@ -300,7 +362,9 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
       .off(RoomEvent.TrackUnpublished,roster)
       .off(RoomEvent.LocalTrackPublished,roster)
       .off(RoomEvent.TrackMuted,roster)
-      .off(RoomEvent.TrackUnmuted,roster);
+      .off(RoomEvent.TrackUnmuted,roster)
+      .off(RoomEvent.ActiveDeviceChanged,roster)
+      .off(RoomEvent.MediaDevicesChanged,deviceInventoryChanged);
     notify('disconnected');
     try{await room.disconnect(true);}catch{ /* End local state even if SDK reports a disconnect error. */ }
   }
@@ -336,6 +400,43 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
       }catch(error){if(!closed)options.onJoinFailure?.(classifyMeetJoinFailure(error,step,timedOut));void leave();return false;}
       finally{clearTimeout(timeout);if(abort===attempt)abort=null;}
     },
+    async selectDevice(kind:MeetDeviceKind,id:string){
+      if(closed||phase!=='connected'||pending||!validMeetDeviceId(id)||!['audioinput','videoinput','audiooutput'].includes(kind))return false;
+      const local=room.localParticipant;
+      if(kind==='videoinput'&&(processedCamera||effectAbort))return false;
+      if(kind!=='audiooutput'){
+        const on=kind==='audioinput'?local.isMicrophoneEnabled:local.isCameraEnabled;
+        if(!on){
+          // Choosing a device while off must not open the hardware. Apply the
+          // choice only on the next explicit camera-on/unmute action.
+          preferred[kind]=id;needsApply.add(kind);return true;
+        }
+      }
+      pending=true;
+      const previous=preferred[kind];preferred[kind]=id;
+      if(kind==='audioinput'){
+        // A guest may learn that a remote transcription just started while
+        // switching. Stop the old private input before asking the SDK to
+        // change the active device. A new grant/notice epoch is still required.
+        micGeneration++;
+        options.onLocalMicrophone?.({connected:true,published:false,unmuted:false,generation:micGeneration,requiresExactDevice:isConcrete(id)});
+      }
+      try{
+        if(kind==='audiooutput')for(const row of remoteAudio())row.element.muted=true;
+        if(!await setDevice(kind,id)||closed||(kind!=='audiooutput'&&!confirmed(kind)))throw Error('Selected device unavailable');
+        if(kind==='audiooutput'&&!(await Promise.all(remoteAudio().map(row=>routeAudioElement(row.element,id)))).every(Boolean))throw Error('Selected output unavailable');
+        needsApply.delete(kind);roster();return true;
+      }catch{
+        preferred[kind]=previous;
+        // Fail safe: never present the wrong active input as the selected
+        // one; explicitly mute/off on failure and leave the rest of the call.
+        if(kind==='audioinput')await local.setMicrophoneEnabled(false).catch(()=>{});
+        if(kind==='videoinput'){await local.setCameraEnabled(false).catch(()=>{});clearSelf();}
+        if(kind!=='audiooutput')needsApply.add(kind);
+        else{for(const row of remoteAudio())row.element.muted=true;options.onDeviceIssue?.('audiooutput');}
+        roster();return false;
+      }finally{pending=false;}
+    },
     async setCameraEffect(mode:MeetCameraEffect){
       if(closed||pending||phase!=='connected'||mode!=='none'&&!options.prepareCameraEffect)return false;
       if(effect===mode)return true;
@@ -354,7 +455,11 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
       pending=true;
       try{
         const local=room.localParticipant;
-        if(source==='microphone')await local.setMicrophoneEnabled(enabled);
+        if(source==='microphone'){
+          if(enabled&&!await applySelectedInput('audioinput'))return false;
+          await local.setMicrophoneEnabled(enabled,enabled&&isConcrete(preferred.audioinput)?{deviceId:{exact:preferred.audioinput}}:undefined);
+          if(enabled&&!confirmed('audioinput')){await local.setMicrophoneEnabled(false);roster();return false;}
+        }
         else if(source==='camera'){
           if(!enabled&&options.prepareCameraEffect){
             stopEffect();await unpublishCamera();
@@ -384,7 +489,9 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
               return false;
             }
           }else{
-            const publication=await local.setCameraEnabled(enabled);
+            if(enabled&&!await applySelectedInput('videoinput'))return false;
+            const publication=await local.setCameraEnabled(enabled,enabled&&isConcrete(preferred.videoinput)?{deviceId:{exact:preferred.videoinput}}:undefined);
+            if(enabled&&!confirmed('videoinput')){await local.setCameraEnabled(false);clearSelf();roster();return false;}
             if(!closed){
               cameraOn=enabled;
               try{showSelf(enabled?publication?.track:undefined);}catch{clearSelf();}

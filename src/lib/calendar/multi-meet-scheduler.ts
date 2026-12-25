@@ -4,9 +4,10 @@ import {productionMultiMeetEnabled} from '@/lib/workspace/meet-recovery/multi-me
 import {dateTimeLocalValue,isValidTimeZone,localDateTimeToUtc} from './recurrence';
 import {deliverCalendarInvitations,preflightScopedCalendarSender} from './invite-delivery';
 import {calendarGuestEmailLink} from './calendar-guest-email-link';
+import {nativeMeetingTimeError} from './event-editor';
+import {NATIVE_CALENDAR_GUEST_LIMIT, nativeCalendarGuestAddress as address} from './people-editor';
 const headers={'Cache-Control':'private,no-store','X-Robots-Tag':'noindex','X-Content-Type-Options':'nosniff'};
 const reply=(code:number,body?:object)=>body?Response.json(body,{status:code,headers}):new Response(null,{status:code,headers});
-const address=/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$/;
 const uid=/^[a-f0-9-]{36}$/;
 const jwt=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 // Calendar's datetime-local field has no UTC offset. Reject repeated DST
@@ -154,7 +155,8 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
      return result(delivered.ok&&delivered.sent===1?'accepted':delivered.outsideSubmissionAttempted?'not_confirmed':'not_sent');
     }catch{return result('not_confirmed');}
    }
-   if(!b||typeof b.title!=='string'||!b.title.trim()||b.title.length>128||/[\p{C}\p{Zl}\p{Zp}]/u.test(b.title)||!Array.isArray(b.guests)||b.guests.length>4||b.guests.some((x:unknown)=>typeof x!=='string'||!address.test(x.trim()))||!isValidTimeZone(b.timezone))return reply(400,{error:'Enter a title and up to four attendee email addresses.'});
+   if(!b||typeof b.title!=='string'||!b.title.trim()||b.title.length>128||/[\p{C}\p{Zl}\p{Zp}]/u.test(b.title)||!Array.isArray(b.guests)||b.guests.length>NATIVE_CALENDAR_GUEST_LIMIT||b.guests.some((x:unknown)=>typeof x!=='string'||!address.test(x.trim())))return reply(400,{error:'Enter a title and up to four attendee email addresses.'});
+   if (!isValidTimeZone(b.timezone)) return reply(400,{error:'Choose a valid meeting time zone.'});
    const guests=[...new Set<string>(b.guests.map((x:string)=>x.trim().toLowerCase()))];
    const optionalGuests=b.optionalGuests??[];
    if(!Array.isArray(optionalGuests)||optionalGuests.some((x:unknown)=>typeof x!=='string'||!guests.includes(x))||!textOK(b.description,2000)||!textOK(b.location,256)||b.showAs!==undefined&&!['busy','free','tentative','out_of_office','working_elsewhere'].includes(b.showAs))return reply(400,{error:'Check the meeting details and optional attendee addresses.'});
@@ -163,7 +165,10 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
 
    if(guests.length!==b.guests.length)return reply(400,{error:'Attendee email addresses must be distinct.'});
    const start=localDateTimeToUtc(b.localStartsAt,b.timezone),end=localDateTimeToUtc(b.localEndsAt,b.timezone);
-   if(!start||!end||+start<now()-60_000||+end<=+start||+end-+start>4*60*60_000)return reply(400,{error:'Choose a meeting lasting up to four hours.'});
+   if (!start || !end) return reply(400,{error:nativeMeetingTimeError(start,end)!});
+   const timeError=nativeMeetingTimeError(start,end,{now:now(),timezone:b.timezone});
+   if (timeError) return reply(400,{error:timeError});
+   if(ambiguousWallTime(start,b.timezone)||ambiguousWallTime(end,b.timezone))return reply(400,{error:'Choose an unambiguous meeting time outside the daylight-saving clock change.'});
    const sender=guests.length?await preflight({organization_id:organizationId,owner_user_id:ownerId},organizerName,verifySender):null;
    if(guests.length&&!sender)return reply(409,{error:'No verified SETU invitation sender. No meeting created.'});
    const eventId=randomUUID(),path='/meet/event/'+eventId;

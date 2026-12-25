@@ -3,13 +3,13 @@
 import type {Room} from 'livekit-client';
 import type {CallMicrophone} from './organizer-transcript-capture';
 import type {MeetActivity} from './room-activity';
-import type {CallSource} from './call-controls';
+import {canSelectMeetSpeaker,defaultMeetDevices,validMeetDeviceId,type CallSource,type MeetDeviceKind} from './call-controls';
 import {createLiveKitTransport,parseLiveKitConnection,type JoinFailure,type MeetPerson} from './livekit-transport';
 
 // Shared by the organizer and the standalone accountless guest page. The
 // existing Workspace room transport owns media and browser audio state.
 export function externalGuestMedia({
-  providerOrigin,endsAt,mounts,roomForTest,onJoinFailure,onParticipants,onLocalMicrophone,onActivity,
+  providerOrigin,endsAt,mounts,roomForTest,onJoinFailure,onParticipants,onLocalMicrophone,onActivity,onDeviceIssue,
 }:{
   providerOrigin:string;endsAt:number;
   mounts:()=>{audioMount:HTMLElement;videoMount:HTMLElement;selfMount?:HTMLElement}|null;
@@ -18,9 +18,11 @@ export function externalGuestMedia({
   onLocalMicrophone?:(mic:CallMicrophone)=>void;
   onParticipants?:(people:MeetPerson[])=>void;
   onActivity?:(activity:MeetActivity)=>void;
+  onDeviceIssue?:(kind:MeetDeviceKind)=>void;
 }){
   let current:ReturnType<typeof createLiveKitTransport>|null=null;
   let blocked=false;
+  const selected=defaultMeetDevices();
   const listeners=new Set<(value:boolean)=>void>();
   const audio=(value:boolean)=>{
     blocked=value;
@@ -36,6 +38,11 @@ export function externalGuestMedia({
     enableSound(){
       return current?.startAudio()??Promise.reject(Error('No active meeting'));
     },
+    async selectDevice(kind:MeetDeviceKind,id:string){
+      if(!validMeetDeviceId(id)||!['audioinput','videoinput','audiooutput'].includes(kind)||kind==='audiooutput'&&!!id&&!canSelectMeetSpeaker())return false;
+      if(current&&!await current.selectDevice(kind,id))return false;
+      selected[kind]=id;return true;
+    },
     setSource(source:CallSource,enabled:boolean){
       // An explicit mic, camera or share action is the only way to publish.
       return current?.setSource(source,enabled)??Promise.resolve(false);
@@ -50,7 +57,7 @@ export function externalGuestMedia({
       if(!elements)throw Error('Meeting media is not ready');
       let timer:ReturnType<typeof setTimeout>|undefined;
       const transport=createLiveKitTransport({...elements,trustedOrigin:providerOrigin,endsAt,
-        getConnection:async()=>({url,token}),onAudioBlocked:audio,onJoinFailure,onParticipants,onLocalMicrophone,onActivity,
+        getConnection:async()=>({url,token}),onAudioBlocked:audio,onJoinFailure,onParticipants,onLocalMicrophone,onActivity,onDeviceIssue,preferredDevices:selected,
         onPhase:phase=>{if(phase==='disconnected')audio(false);},
         ...(roomForTest?{room:roomForTest()}:{}),
       });
@@ -61,6 +68,10 @@ export function externalGuestMedia({
       };
       timer=setTimeout(leave,Math.min(2_147_483_647,Math.max(0,endsAt-Date.now())));
       if(!await transport.join()||current!==transport){leave();throw Error('Could not connect to the test room');}
+      // A previously selected output can be routed after connecting, without
+      // acquiring mic/camera or requiring another permission prompt.
+      if(selected.audiooutput&&!await transport.selectDevice('audiooutput',selected.audiooutput))onDeviceIssue?.('audiooutput');
+      if(current!==transport)throw Error('Could not connect to the test room');
       return leave;
     },
   };

@@ -4,10 +4,11 @@ import {externalGuestMedia} from '@/lib/workspace/meet-recovery/external-guest-m
 import type {MeetPerson} from '@/lib/workspace/meet-recovery/livekit-transport';
 import {emptyMeetActivity,messageLimit} from '@/lib/workspace/meet-recovery/room-activity';
 import {meetingReactions,type MeetingReaction} from '@/lib/workspace/meet-recovery/meeting-interactions';
+import {canSelectMeetSpeaker,defaultMeetDevices,enumerateMeetDevices,meetSpeakerTest,openMeetDevicePreview,type MeetDevice,type MeetDeviceKind} from '@/lib/workspace/meet-recovery/call-controls';
 import {multiMeetCapturePort} from './multi-meet-capture-port';
 const emoji:Record<MeetingReaction,string>={'thumbs-up':'👍',heart:'❤️',clap:'👏',celebrate:'🎉',laugh:'😂'};
 const btn='meet-button';
-type IconName='mic'|'mic-off'|'camera'|'camera-off'|'screen'|'phone'|'people'|'chat'|'hand'|'dots'|'share'|'tiles'|'close'|'transcribe';
+type IconName='mic'|'mic-off'|'camera'|'camera-off'|'screen'|'phone'|'people'|'chat'|'hand'|'dots'|'share'|'tiles'|'close'|'transcribe'|'settings'|'speaker';
 const icons:Record<IconName,ReactNode>={
  mic:<><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></>,
  'mic-off':<><path d="m3 3 18 18M9 5a3 3 0 0 1 6 0v6M5 10v2a7 7 0 0 0 11 5.7M19 10v2a7 7 0 0 1-.4 2.3M12 19v3m-4 0h8"/></>,
@@ -22,6 +23,8 @@ const icons:Record<IconName,ReactNode>={
  share:<><path d="M12 16V3m-5 5 5-5 5 5M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/></>,
  tiles:<><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
  close:<path d="m6 6 12 12M18 6 6 18"/>,
+ settings:<><circle cx="12" cy="12" r="3"/><path d="m10 2-1 3-3 1-3-1-2 3 2 2v4l-2 2 2 3 3-1 3 1 1 3h4l1-3 3-1 3 1 2-3-2-2v-4l2-2-2-3-3 1-3-1-1-3z"/></>,
+ speaker:<><path d="M3 9v6h4l5 4V5L7 9zM16 9a4 4 0 0 1 0 6m3-10a8 8 0 0 1 0 14"/></>,
  transcribe:<><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></>,
 };
 function Icon({name}:{name:IconName}){return <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{icons[name]}</svg>;}
@@ -40,10 +43,18 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  const [attempt,setAttempt]=useState<string|null>(null),[capturePhase,setCapturePhase]=useState('off'),[inputPhase,setInputPhase]=useState('idle');
  const [mic,setMic]=useState(false),[camera,setCamera]=useState(false),[sharing,setSharing]=useState(false),[blocked,setBlocked]=useState(false),[people,setPeople]=useState<MeetPerson[]>([]);
  const [activity,setActivity]=useState(emptyMeetActivity),[chat,setChat]=useState('');
- const [panel,setPanel]=useState<'people'|'chat'|'invite'|null>(null),[more,setMore]=useState(false),[hideTiles,setHideTiles]=useState(false),[canPresent,setCanPresent]=useState(false);
+ const [panel,setPanel]=useState<'people'|'chat'|'invite'|'settings'|null>(null),[more,setMore]=useState(false),[hideTiles,setHideTiles]=useState(false),[canPresent,setCanPresent]=useState(false);
  const [inviteEmail,setInviteEmail]=useState(''),[inviteMessage,setInviteMessage]=useState(''),[inviteBusy,setInviteBusy]=useState(false);
  const inviteInFlight=useRef(false);
  const [deviceBusy,setDeviceBusy]=useState<string|null>(null),[guestAction,setGuestAction]=useState<string|null>(null);
+ const [devices,setDevices]=useState<MeetDevice[]>([]),[deviceChoices,setDeviceChoices]=useState(defaultMeetDevices),[settingBusy,setSettingBusy]=useState<MeetDeviceKind|null>(null);
+ const [deviceMessage,setDeviceMessage]=useState(''),[speakerSupported,setSpeakerSupported]=useState(false);
+ const [micTesting,setMicTesting]=useState(false),[micLevel,setMicLevel]=useState(0),[cameraTesting,setCameraTesting]=useState(false),[speakerTesting,setSpeakerTesting]=useState(false);
+ const [transcribeBusy,setTranscribeBusy]=useState(false);
+ const deviceChange=useRef(false),captureChange=useRef(false),cameraEpoch=useRef(0),micEpoch=useRef(0);
+ const micTest=useRef<(()=>void)|null>(null),speakerTest=useRef<(()=>void)|null>(null);
+ const microphoneLocked=transcribeBusy||(role==='host'?!!attempt&&!['off','saved','failed','unconfirmed'].includes(capturePhase):
+   !!status?.attemptId&&!['off','saved','failed','unconfirmed'].includes(status.transcriptPhase??'awaiting'));
  const localPerson=people.find(p=>p.local);
  const presenters=people.filter(p=>p.presenting);
  const waiting=role==='host'?(status?.guests?.filter(g=>g.phase==='waiting')??[]):[];
@@ -52,7 +63,8 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  const presentation=presenters.length>0||sharing;
  const presentationCount=Math.max(1,Math.min(5,presenters.length+(sharing&&!localPerson?.presenting?1:0)));
  const phaseText=phaseLabel[capturePhase]??'Checking transcription';
- function togglePanel(next:'people'|'chat'|'invite'){setPanel(current=>current===next?null:next);setMore(false);}
+ function togglePanel(next:'people'|'chat'|'invite'|'settings'){setPanel(current=>current===next?null:next);setMore(false);}
+ function closePanel(){setPanel(null);}
  useEffect(()=>{setCanPresent(typeof navigator.mediaDevices?.getDisplayMedia==='function');},[]);
 
  const localId=people.find(p=>p.local)?.id,raised=!!localId&&activity.raised.includes(localId);
@@ -67,9 +79,83 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  const transport=useMemo(()=>externalGuestMedia({providerOrigin,endsAt,mounts:()=>audio.current&&video.current?{audioMount:audio.current,videoMount:video.current,selfMount:self.current??undefined}:null,
   onParticipants:updated=>{setPeople(updated);const local=updated.find(p=>p.local);
    if(local){if(typeof local.microphone==='boolean')setMic(local.microphone);if(typeof local.camera==='boolean')setCamera(local.camera);if(typeof local.presenting==='boolean')setSharing(local.presenting);}
-  },onActivity:setActivity,onLocalMicrophone:capture?.microphone,onJoinFailure:()=>setMessage('Could not connect. Check your browser or network and try again.')}),[providerOrigin,endsAt,capture]);
- const stopPreview=()=>{previewStream.current?.getTracks().forEach(t=>t.stop());previewStream.current=null;setPreview(false);};
- async function testCamera(){try{if(preview){stopPreview();return;}const stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});previewStream.current=stream;if(previewRef.current)previewRef.current.srcObject=stream;setPreview(true);}catch{setMessage('Camera preview unavailable. You can still join with camera off.');}}
+  },onActivity:setActivity,onLocalMicrophone:capture?.microphone,onDeviceIssue:kind=>{
+   const note=kind==='audioinput'?'Selected microphone could not be verified. Your transcript will not use an unverified input.':kind==='audiooutput'?'Selected speaker could not be applied. Incoming sound may be paused until you choose an available output.':'Selected camera could not be applied.';
+   setDeviceMessage(note);setMessage(note);
+  },onJoinFailure:()=>setMessage('Could not connect. Check your browser or network and try again.')}),[providerOrigin,endsAt,capture]);
+ const stopPreview=()=>{cameraEpoch.current++;previewStream.current?.getTracks().forEach(t=>t.stop());previewStream.current=null;if(previewRef.current)previewRef.current.srcObject=null;setPreview(false);setCameraTesting(false);};
+ const stopMicTest=()=>{micEpoch.current++;micTest.current?.();micTest.current=null;setMicTesting(false);setMicLevel(0);};
+ const stopSpeakerTest=()=>{speakerTest.current?.();speakerTest.current=null;setSpeakerTesting(false);};
+ async function refreshDevices(){
+  try{setDevices(await enumerateMeetDevices());setSpeakerSupported(canSelectMeetSpeaker());}
+  catch{setDeviceMessage('Device list is unavailable. Check browser permissions and use system defaults.');}
+ }
+ useEffect(()=>{
+  if(panel!=='settings'){stopMicTest();stopSpeakerTest();return;}
+  void refreshDevices();
+  const media=navigator.mediaDevices,changed=()=>void refreshDevices();
+  media?.addEventListener?.('devicechange',changed);
+  return()=>media?.removeEventListener?.('devicechange',changed);
+ },[panel]);
+ useEffect(()=>{if(microphoneLocked||mic)stopMicTest();},[microphoneLocked,mic]);
+ useEffect(()=>{if(ended){stopPreview();stopMicTest();stopSpeakerTest();}},[ended]);
+ async function testCamera(){
+  if(joined||ended||cameraTesting)return;
+  if(preview){stopPreview();return;}
+  const version=++cameraEpoch.current;setCameraTesting(true);setMessage('');
+  try{
+   const stream=await openMeetDevicePreview('videoinput',deviceChoices.videoinput);
+   if(version!==cameraEpoch.current){stream.getTracks().forEach(t=>t.stop());return;}
+   previewStream.current=stream;if(previewRef.current)previewRef.current.srcObject=stream;setPreview(true);
+   void refreshDevices();
+  }catch{if(version===cameraEpoch.current)setMessage('Camera preview unavailable. Check permissions or choose an available camera.');}
+  finally{if(version===cameraEpoch.current)setCameraTesting(false);}
+ }
+ async function testMicrophone(){
+  if(ended||mic||microphoneLocked)return;
+  if(micTesting){stopMicTest();return;}
+  const version=++micEpoch.current;setMicTesting(true);setDeviceMessage('');
+  let stream:MediaStream|null=null,context:AudioContext|null=null,timer:ReturnType<typeof setInterval>|undefined,deadline:ReturnType<typeof setTimeout>|undefined;
+  const release=()=>{clearInterval(timer);clearTimeout(deadline);stream?.getTracks().forEach(t=>t.stop());stream=null;if(context){void context.close().catch(()=>{});context=null;}};
+  micTest.current=release;
+  try{
+   stream=await openMeetDevicePreview('audioinput',deviceChoices.audioinput);
+   if(version!==micEpoch.current){release();return;}
+   void refreshDevices();
+   const Context=window.AudioContext||(window as Window&{webkitAudioContext?:typeof AudioContext}).webkitAudioContext;
+   if(!Context){setDeviceMessage('Microphone access verified. A level meter is not supported in this browser.');stopMicTest();return;}
+   context=new Context();const analyser=context.createAnalyser();analyser.fftSize=256;
+   // Local analyser only; deliberately no output/destination or room publish.
+   context.createMediaStreamSource(stream).connect(analyser);
+   if(context.state==='suspended')await context.resume();
+   if(version!==micEpoch.current){release();return;}
+   const data=new Uint8Array(analyser.fftSize);
+   timer=setInterval(()=>{analyser.getByteTimeDomainData(data);const rms=Math.sqrt(data.reduce((a,v)=>a+(v-128)*(v-128),0)/data.length)/128;setMicLevel(Math.min(100,Math.round(rms*350)));},100);
+   deadline=setTimeout(()=>{if(version===micEpoch.current){stopMicTest();setDeviceMessage('Microphone test ended. The test stream is closed.');}},8000);
+  }catch{if(version===micEpoch.current){stopMicTest();setDeviceMessage('Microphone test failed. Check browser permissions or choose a connected microphone.');}else release();}
+ }
+ async function testSpeaker(){
+  if(ended)return;
+  if(speakerTesting){stopSpeakerTest();return;}
+  setDeviceMessage('');setSpeakerTesting(true);
+  try{const run=meetSpeakerTest(deviceChoices.audiooutput);speakerTest.current=run.stop;
+   await run.play;if(speakerTest.current===run.stop){setDeviceMessage('Test sound started. If you cannot hear it, check your output device and volume.');setTimeout(()=>{if(speakerTest.current===run.stop)stopSpeakerTest();},650);}
+  }catch{stopSpeakerTest();setDeviceMessage('The test sound could not play on the selected output. Check browser or system audio settings.');}
+ }
+ async function chooseDevice(kind:MeetDeviceKind,id:string){
+  if(deviceChange.current||ended||kind==='audioinput'&&microphoneLocked||kind==='audiooutput'&&id&&!speakerSupported)return;
+  deviceChange.current=true;setSettingBusy(kind);setDeviceMessage('');
+  if(kind==='videoinput'&&!joined)stopPreview();
+  if(kind==='audioinput')stopMicTest();if(kind==='audiooutput')stopSpeakerTest();
+  try{
+   if(!await transport.selectDevice(kind,id))throw Error();
+   setDeviceChoices(old=>({...old,[kind]:id}));
+   const label=kind==='audioinput'?'Microphone':kind==='videoinput'?'Camera':'Speaker';
+   setDeviceMessage(!joined||kind==='audioinput'&&!mic||kind==='videoinput'&&!camera?
+    label+' preference set. It will be applied when used.':label+' selection applied.');
+  }catch{setDeviceMessage('Could not apply that device. Check permissions and connected devices. If the input was active, turn it back on after selecting an available device.');}
+  finally{deviceChange.current=false;setSettingBusy(null);}
+ }
  useEffect(()=>{
   if(role==='guest'){
     const hash=window.location.hash.match(/^#invite=([A-Za-z0-9_-]{43})$/);
@@ -77,7 +163,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
     // Scrub one-use proof immediately; only explicit Join lobby sends it.
     if(window.location.hash)window.history.replaceState(null,'',window.location.pathname);
   }else void call('open').then(setStatus).catch(()=>setMessage('Meeting unavailable.'));
-  return()=>{capture?.stop();leave.current?.();previewStream.current?.getTracks().forEach(t=>t.stop());};
+  return()=>{capture?.stop();leave.current?.();cameraEpoch.current++;micEpoch.current++;micTest.current?.();speakerTest.current?.();previewStream.current?.getTracks().forEach(t=>t.stop());};
  // Each route creates one room instance; credentials remain in closure only.
  },[path]);
  useEffect(()=>{
@@ -148,7 +234,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   }catch{setMessage('Invitation could not be confirmed. Ask the host for a new link.');}finally{setBusy(false);}
  }
  async function join(){
-  setBusy(true);setMessage('');stopPreview();
+  setBusy(true);setMessage('');stopPreview();stopMicTest();stopSpeakerTest();
   try{
     const grant=await call('join',role==='host'?{name}:{});if(!grant?.token||grant.providerOrigin!==providerOrigin)throw Error();
     const disconnect=await transport.join(grant.providerOrigin,grant.token),off=transport.subscribeAudioBlocked(setBlocked);leave.current=()=>{off();disconnect();setBlocked(false);};setJoined(true);
@@ -164,7 +250,8 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   }finally{setBusy(false);}
  }
  async function toggle(source:'microphone'|'camera'|'screen',value:boolean){
-  if(deviceBusy)return;
+  if(deviceBusy||settingBusy)return;
+  if(source==='microphone')stopMicTest();
   setDeviceBusy(source);setMessage('');
   try{if(!await transport.setSource(source,value))throw Error();(source==='microphone'?setMic:source==='camera'?setCamera:setSharing)(value);}
   catch{setMessage('Unable to change device. Check permissions.');}
@@ -179,11 +266,18 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   else setMessage('Could not send the message. Try again.');
  }
  async function startTranscript(){
-  const r=await call('transcript_start');if(r?.attemptId){setAttempt(r.attemptId);setCapturePhase('awaiting');}else setMessage('Transcript could not start. Your call is unaffected.');
+  if(role!=='host'||!joined||!transcriptionEnabled||captureChange.current||deviceChange.current)return;
+  stopMicTest();captureChange.current=true;setTranscribeBusy(true);
+  try{const r=await call('transcript_start');if(r?.attemptId){setAttempt(r.attemptId);setCapturePhase('awaiting');}else setMessage('Transcript could not start. Your call is unaffected.');}
+  catch{setMessage('Transcript start could not be confirmed. Your call is unaffected.');}
+  finally{captureChange.current=false;setTranscribeBusy(false);}
  }
  async function stopTranscript(){
-  if(!attempt)return;capture?.finish();
-  const r=await call('transcript_stop',{attemptId:attempt});if(r){setCapturePhase(r.phase==='failed'?'failed':'stopping');}else setMessage('Transcript stop not confirmed; retry.');
+  if(!attempt||role!=='host'||captureChange.current)return;
+  captureChange.current=true;setTranscribeBusy(true);capture?.finish();
+  try{const r=await call('transcript_stop',{attemptId:attempt});if(r){setCapturePhase(r.phase==='failed'?'failed':'stopping');}else setMessage('Transcript stop not confirmed; retry.');}
+  catch{setMessage('Transcript stop not confirmed; retry.');}
+  finally{captureChange.current=false;setTranscribeBusy(false);}
  }
  async function sendInvitation(e:FormEvent<HTMLFormElement>){
   e.preventDefault();
@@ -224,6 +318,39 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   {inviteMessage&&<p role="status" className="meet-panel-note">{inviteMessage}</p>}
   <p className="meet-muted">Do not share your organizer page. The email is the secure way to share access for this meeting.</p>
  </div>;
+ const deviceSelect=(kind:MeetDeviceKind,label:string,disabled=false)=>{
+  const choices=devices.filter(d=>d.kind===kind&&d.deviceId!=='default');
+  return <label className="meet-device-field"><span className="meet-sr-only">{label}</span>
+   <select aria-label={label} value={deviceChoices[kind]} onChange={e=>void chooseDevice(kind,e.target.value)} disabled={disabled||settingBusy!==null||busy||deviceBusy!==null}>
+    <option value="">System default</option>
+    {deviceChoices[kind]&&!choices.some(d=>d.deviceId===deviceChoices[kind])&&<option value={deviceChoices[kind]}>Previously selected (not listed)</option>}
+    {choices.map((d,i)=><option key={d.deviceId} value={d.deviceId}>{d.label||label+' '+(i+1)}</option>)}
+   </select>
+  </label>;
+ };
+ const settingsForm=<section className="meet-device-settings" aria-label="Audio and video settings">
+  <div className="meet-share-heading"><span className="meet-emblem meet-small-emblem"><Icon name="settings"/></span><div><h2>Audio &amp; video</h2><p>Settings apply only to your device.</p></div></div>
+  <p>Media stays off until you test or turn it on. Device names may appear after browser permission.</p>
+  <div className="meet-device-block">
+   <h3><Icon name="mic"/> Microphone</h3>
+   {deviceSelect('audioinput','Microphone',microphoneLocked)}
+   {microphoneLocked?<p className="meet-device-lock">Microphone switching and testing are locked while transcription is starting or active. Stop transcription and wait for it to finish before changing microphones.</p>:null}
+   {!mic&&!microphoneLocked?<><button type="button" className={btn} disabled={settingBusy!==null||busy} onClick={()=>void testMicrophone()}>{micTesting?'Stop microphone test':'Test microphone'}</button>
+    {micTesting&&<div className="meet-meter"><span>Local input level</span><progress aria-label="Local microphone level" max={100} value={micLevel}/></div>}<p>Speak during the short local test. Nothing is sent or recorded.</p></>:mic?<p>Microphone is on. Other participants can hear you. Mute it to run a private test.</p>:null}
+  </div>
+  <div className="meet-device-block">
+   <h3><Icon name="camera"/> Camera</h3>{deviceSelect('videoinput','Camera')}
+   {!joined?<button className={btn} disabled={cameraTesting||settingBusy!==null||busy} onClick={()=>void testCamera()}>{preview?'Stop camera test':'Test camera'}</button>:<p>{camera?'Camera is on in this meeting.':'Selection applies when you turn your camera on.'}</p>}
+  </div>
+  <div className="meet-device-block">
+   <h3><Icon name="speaker"/> Speaker</h3>{deviceSelect('audiooutput','Speaker',!speakerSupported)}
+   {!speakerSupported&&<p>Direct speaker selection is not supported in this browser. Change output using your device’s system audio controls.</p>}
+   <button type="button" className={btn} disabled={settingBusy!==null||busy} onClick={()=>void testSpeaker()}>{speakerTesting?'Stop speaker test':'Test speaker'}</button>
+  </div>
+  <button type="button" className={btn} disabled={settingBusy!==null} onClick={()=>void refreshDevices()}>Refresh device list</button>
+  {deviceMessage&&<p role="status" className="meet-panel-note">{deviceMessage}</p>}
+ </section>;
+ const transcriptRunning=!!attempt&&!['off','saved','failed','unconfirmed'].includes(capturePhase);
  const isActiveGuestTranscript=!ended&&role==='guest'&&status?.phase==='admitted'&&status.transcriptPhase==='capturing';
  const activeSpeaker=people.filter(p=>p.speaking);
  const isHost=role==='host';
@@ -239,6 +366,8 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
    <div className="meet-header-actions">
     {joined&&<div className="meet-status-chip"><i className="meet-status-dot"/>In meeting · {people.length} <span className="meet-count-word">participants</span></div>}
     {!joined&&!ended&&<div className="meet-status-chip"><i className="meet-status-dot"/>{status?.phase==='waiting'?'Waiting room':'Ready to join'}</div>}
+    {!ended&&<button type="button" className="meet-button meet-settings-button" aria-label="Audio and video settings" aria-expanded={panel==='settings'} onClick={()=>togglePanel('settings')}><Icon name="settings"/><span>Settings</span></button>}
+    {isHost&&!ended&&<button type="button" className="meet-button meet-transcribe-action" aria-label={transcriptRunning?'Stop transcript':'Start transcript'} disabled={!joined||!transcriptionEnabled||transcribeBusy||settingBusy!==null||capturePhase==='stopping'} title={!transcriptionEnabled?'Transcription is unavailable for this meeting':!joined?'Join the meeting to start transcription':undefined} onClick={()=>void (transcriptRunning?stopTranscript():startTranscript())}><Icon name="transcribe"/><span>{transcriptRunning?'Stop transcript':'Transcribe'}</span></button>}
     {isHost&&!ended&&<button type="button" className="meet-button meet-share-button" disabled={status?.phase!=='open'} aria-expanded={panel==='invite'} onClick={()=>togglePanel('invite')}><Icon name="share"/> <span>Share meeting</span></button>}
    </div>
   </header>
@@ -251,11 +380,11 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
    <div className="meet-waiting-list">{waiting.map(g=><div key={g.guestId} className="meet-waiting-person"><span title={g.name||'Guest'}>{g.name||'Guest'}</span><button className="meet-primary" disabled={guestAction!==null} onClick={()=>void manageGuest(g)}>Admit</button></div>)}</div>
   </section>}
   {!joined&&!ended&&<section className="meet-prejoin" aria-label="Meeting prejoin">
-   <div className="meet-prejoin-card">
+   <div className="meet-prejoin-card" data-settings={panel==='settings'}>
     <div className="meet-preview">
      <video ref={previewRef} autoPlay playsInline muted hidden={!preview}/>
      {!preview&&<div className="meet-preview-avatar"><span>{initials(ownName)}</span><p>Camera off</p><small>Camera stays private until you turn it on in the call.</small></div>}
-     <button type="button" className="meet-preview-toggle" onClick={()=>void testCamera()}><Icon name={preview?'camera':'camera-off'}/> {preview?'Turn camera preview off':'Check camera'}</button>
+     <button type="button" className="meet-preview-toggle" disabled={cameraTesting||settingBusy!==null} onClick={()=>void testCamera()}><Icon name={preview?'camera':'camera-off'}/> {preview?'Turn camera preview off':'Check camera'}</button>
     </div>
     <div className="meet-prejoin-details">
      <div className="meet-label">Private meeting</div>
@@ -267,10 +396,11 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
      <p className="meet-muted">Your microphone and camera start off. You can enable them when you join.</p>
      {role==='guest'&&<p className="meet-muted">No SETU account is required. Only the organizer can admit invited guests.</p>}
      {isHost&&panel==='invite'&&inviteForm}
+     {panel==='settings'&&settingsForm}
     </div>
    </div>
   </section>}
-  <div className="meet-room-layout" hidden={!joined} data-panel={panel!==null}>
+  <div className="meet-room-layout" hidden={!joined} data-panel={panel!==null} data-panel-kind={panel??'none'}>
    <section className="meet-stage" aria-label="Meeting stage">
     <div className="meet-stage-head">
      <div><span className="meet-stage-label">{presentation?'Presentation':'Gallery'}</span><span className="meet-stage-subtitle">{presentation?presenters.map(p=>p.local?'You':p.name).join(', ')||'You are presenting':'Your meeting space'}{presentation?' · sharing screen':''}</span></div>
@@ -297,8 +427,8 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
       <div aria-live="polite" className="meet-reaction-status">{activity.reactions.map(r=><span key={r.id}>{r.name} {emoji[r.reaction]}</span>)}</div>
     </div>
    </section>
-   {joined&&panel&&<aside className="meet-sidebar" aria-label={panel==='people'?'Participants':panel==='chat'?'Meeting chat':'Share meeting'}>
-    <div className="meet-sidebar-head"><h2>{panel==='people'?'Participants ('+people.length+')':panel==='chat'?'Meeting chat':'Invite attendee'}</h2><button className="meet-icon-close" aria-label="Close panel" onClick={()=>setPanel(null)}><Icon name="close"/></button></div>
+   {joined&&panel&&<aside className="meet-sidebar" aria-label={panel==='people'?'Participants':panel==='chat'?'Meeting chat':panel==='settings'?'Device settings':'Share meeting'}>
+    <div className="meet-sidebar-head"><h2>{panel==='people'?'Participants ('+people.length+')':panel==='chat'?'Meeting chat':panel==='settings'?'Device settings':'Invite attendee'}</h2><button className="meet-icon-close" aria-label="Close panel" onClick={closePanel}><Icon name="close"/></button></div>
     {panel==='people'&&<div className="meet-sidebar-body">
      <ul className="meet-roster">{people.map(p=><li key={p.id}><span className="meet-roster-avatar">{initials(p.name)}</span><div><strong>{p.name}{p.local?' (you)':''}</strong><small>{p.speaking?'Speaking':p.microphone?'Microphone on':'Muted'}{p.presenting?' · presenting':''}{activity.raised.includes(p.id)?' · Hand raised':''}</small></div><Icon name={p.microphone?'mic':'mic-off'}/></li>)}</ul>
      {isHost&&<div className="meet-guest-controls"><h3>Admitted guests</h3>{admitted.length===0&&<p className="meet-muted">No invited guests admitted yet.</p>}
@@ -310,19 +440,19 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
      <form className="meet-chat-compose" onSubmit={e=>{e.preventDefault();void sendChat();}}><input aria-label="Chat message" maxLength={messageLimit} value={chat} onChange={e=>setChat(e.target.value)} placeholder="Write a message…"/><button className="meet-primary" disabled={!chat.trim()}>Send</button></form>
     </>}
     {panel==='invite'&&isHost&&<div className="meet-sidebar-body">{inviteForm}</div>}
+    {panel==='settings'&&<div className="meet-sidebar-body">{settingsForm}</div>}
    </aside>}
   </div>
   {joined&&<>
    {blocked&&<div className="meet-sound"><span>Your browser blocked incoming sound.</span><button className="meet-primary" onClick={()=>void transport.enableSound().catch(()=>setMessage('Sound is blocked; check browser settings.'))}>Enable sound</button></div>}
-   {transcriptionEnabled&&isHost&&<section className="meet-transcribe" aria-label="SETU Transcribe">
-    <div><Icon name="transcribe"/><div><h2>SETU Transcribe <span className="meet-transcribe-status">{phaseText}</span></h2><p aria-live="polite">{capturePhase} · {inputPhase}<span className="meet-transcribe-detail"> · Text only, no recording</span></p></div></div>
-    {['off','saved','failed'].includes(capturePhase)?<button className="meet-button" onClick={()=>void startTranscript()}>Start transcript</button>:<button disabled={capturePhase==='stopping'} className="meet-button" onClick={()=>void stopTranscript()}>Stop transcript</button>}
+   {isHost&&<section className="meet-transcribe" aria-label="SETU Transcribe">
+    <div><Icon name="transcribe"/><div><h2>SETU Transcribe <span className="meet-transcribe-status">{transcriptionEnabled?phaseText:'Unavailable for this meeting'}</span></h2><p aria-live="polite">{capturePhase} · {inputPhase}<span className="meet-transcribe-detail"> · Text only, no recording</span></p></div></div>
    </section>}
    <footer className="meet-footer" aria-label="Meeting controls">
     <div className="meet-tools-main">
-     <Control icon={mic?'mic':'mic-off'} label={mic?'Mute':'Unmute'} active={!mic} disabled={deviceBusy!==null} onClick={()=>void toggle('microphone',!mic)}/>
-     <Control icon={camera?'camera':'camera-off'} label={camera?'Camera off':'Camera on'} active={!camera} disabled={deviceBusy!==null} onClick={()=>void toggle('camera',!camera)}/>
-     <Control icon="screen" label={sharing?'Stop sharing':'Share screen'} active={sharing} disabled={deviceBusy!==null||!canPresent&&!sharing} onClick={()=>void toggle('screen',!sharing)}/>
+     <Control icon={mic?'mic':'mic-off'} label={mic?'Mute':'Unmute'} active={!mic} disabled={deviceBusy!==null||settingBusy!==null} onClick={()=>void toggle('microphone',!mic)}/>
+     <Control icon={camera?'camera':'camera-off'} label={camera?'Camera off':'Camera on'} active={!camera} disabled={deviceBusy!==null||settingBusy!==null} onClick={()=>void toggle('camera',!camera)}/>
+     <Control icon="screen" label={sharing?'Stop sharing':'Share screen'} active={sharing} disabled={deviceBusy!==null||settingBusy!==null||!canPresent&&!sharing} onClick={()=>void toggle('screen',!sharing)}/>
      <Control icon="phone" label={role==='host'?'End meeting':'Leave'} danger disabled={busy} onClick={()=>void leaveMeeting()}/>
     </div>
     <div className="meet-tools-secondary">
@@ -380,6 +510,29 @@ const meetRoomStyle=`
 .setu-meet-room .meet-status-chip{display:flex;align-items:center;gap:7px;white-space:nowrap;color:var(--sf-text-secondary);font-size:12px}
 .setu-meet-room .meet-status-dot{width:8px;height:8px;background:var(--sf-teal-500);border-radius:50%;flex:none}
 .setu-meet-room .meet-share-button{background:var(--sf-surface-2)}
+.setu-meet-room .meet-transcribe-action{background:var(--sf-teal-700);border-color:var(--sf-teal-700);color:white;font-weight:650}
+.setu-meet-room .meet-transcribe-action:hover{background:var(--sf-teal-800)}
+.setu-meet-room .meet-settings-button{background:var(--sf-surface-2)}
+.setu-meet-room .meet-settings-button[aria-expanded=true]{border-color:var(--sf-teal-400)}
+.setu-meet-room .meet-device-settings{display:grid;gap:10px;text-align:left;font-size:13px}
+.setu-meet-room .meet-device-settings>p,.setu-meet-room .meet-device-block p{font-size:12px;line-height:1.45;color:var(--sf-text-secondary)}
+.setu-meet-room .meet-device-block{display:grid;gap:6px;padding:9px;background:var(--sf-surface-2);border:1px solid var(--sf-border);border-radius:var(--sf-radius-ctl)}
+.setu-meet-room .meet-device-block h3{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:650}
+.setu-meet-room .meet-device-block svg{width:18px;height:18px;color:var(--sf-text-accent)}
+.setu-meet-room .meet-device-field{display:grid;gap:4px;font-size:12px;font-weight:600}
+.setu-meet-room .meet-device-field select{width:100%;min-width:0;min-height:44px;font:inherit;background:var(--sf-surface-1);color:var(--sf-text-primary);border:1px solid var(--sf-border-strong);border-radius:var(--sf-radius-ctl);padding:8px;overflow:hidden;text-overflow:ellipsis}
+.setu-meet-room .meet-device-field select:focus-visible{outline:3px solid var(--sf-teal-400);outline-offset:2px}
+.setu-meet-room .meet-device-field select:disabled{opacity:.75;cursor:not-allowed}
+.setu-meet-room .meet-device-block .meet-device-lock{color:var(--sf-warning-fg);background:var(--sf-surface-1);padding:8px;border-radius:var(--sf-radius-ctl);border:1px solid var(--sf-warning-border)}
+.setu-meet-room .meet-meter{display:grid;gap:4px;font-size:11px;color:var(--sf-text-secondary)}
+.setu-meet-room .meet-meter progress{width:100%;height:12px;accent-color:var(--sf-teal-500)}
+.setu-meet-room .meet-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(min-width:800px){
+ .setu-meet-room .meet-prejoin-card[data-settings=true]{align-items:start;max-height:100%;overflow:hidden}
+ .setu-meet-room .meet-prejoin-card[data-settings=true] .meet-prejoin-details{max-height:calc(100dvh - 175px);overflow:auto;padding-right:5px}
+ .setu-meet-room .meet-room-layout[data-panel-kind=settings] .meet-sidebar{width:340px}
+}
+
 .setu-meet-room .meet-banner,.setu-meet-room .meet-notice,.setu-meet-room .meet-waiting{flex:none;display:flex;align-items:center;gap:12px;padding:8px 20px;background:var(--sf-info-bg);color:var(--sf-info-fg);border-bottom:1px solid var(--sf-info-border)}
 .setu-meet-room .meet-banner{justify-content:space-between;background:var(--sf-warning-bg);color:var(--sf-warning-fg);border-color:var(--sf-warning-border)}
 .setu-meet-room .meet-notice{align-items:flex-start;background:var(--sf-surface-2);font-size:12px;line-height:1.45}
@@ -511,6 +664,12 @@ const meetRoomStyle=`
  .setu-meet-room .meet-count-word{display:none}
  .setu-meet-room .meet-share-button{min-height:42px;font-size:12px;padding:5px 8px;font-weight:650}
  .setu-meet-room .meet-share-button svg{width:17px;height:17px}
+ .setu-meet-room .meet-header-actions{row-gap:5px}
+ .setu-meet-room .meet-transcribe-action,.setu-meet-room .meet-settings-button{min-height:44px;font-size:12px;padding:5px 8px;gap:5px}
+ .setu-meet-room .meet-transcribe-action svg,.setu-meet-room .meet-settings-button svg{width:17px;height:17px}
+ .setu-meet-room .meet-room-layout[data-panel-kind=settings] .meet-sidebar{max-height:76%;flex-basis:68%}
+ .setu-meet-room .meet-device-block{padding:8px}
+ .setu-meet-room .meet-device-field select{font-size:14px}
  .setu-meet-room .meet-banner,.setu-meet-room .meet-notice,.setu-meet-room .meet-waiting{padding:7px 10px;gap:8px}
  .setu-meet-room .meet-waiting{align-items:flex-start;flex-direction:column;gap:4px}
  .setu-meet-room .meet-waiting-list{max-width:100%;width:100%}

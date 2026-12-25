@@ -1,6 +1,7 @@
 'use client';
 import {useMemo,useRef,useState,type FormEvent} from 'react';
 import {dateTimeLocalValue} from '@/lib/calendar/recurrence';
+import {nativeMeetingTimeError} from '@/lib/calendar/event-editor';
 import {formatCalendarTime,safeCalendarTimeZone} from '@/lib/calendar/display-timezone';
 import {MEETING_DURATIONS,MEETING_START_OPTIONS,nextMeetingSlot,resolveMeetingTime} from '@/lib/calendar/meeting-time-picker';
 import {CALENDAR_MEETING_SCHEDULED,readScheduledMeetingFocus} from '@/lib/calendar/meeting-scheduled-refresh';
@@ -36,7 +37,8 @@ export function MultiMeetScheduler(){
   e.preventDefault();if(submitting.current||loadingZone||!timezone)return;
   const range=resolveMeetingTime(instant?dateTimeLocalValue(new Date(),timezone):`${date}T${clock}`,duration,timezone);
   if(!range){setMessage('This time is skipped or repeated when clocks change. Choose another time.');return;}
-  if(+range.start<Date.now()-60000){setMessage('Choose a meeting start time in the future.');return;}
+  const timeError=nativeMeetingTimeError(range.start,range.end,{now:Date.now(),timezone});
+  if(timeError){setMessage(timeError);return;}
   submitting.current=true;setBusy(true);setMessage('');
   const data=new FormData(e.currentTarget);
   try{
