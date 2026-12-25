@@ -1,14 +1,14 @@
 'use client';
 import {useEffect,useMemo,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {externalGuestMedia} from '@/lib/workspace/meet-recovery/external-guest-media';
-import type {MeetPerson} from '@/lib/workspace/meet-recovery/livekit-transport';
+import type {MeetPerson,MediaPhase} from '@/lib/workspace/meet-recovery/livekit-transport';
 import {emptyMeetActivity,messageLimit} from '@/lib/workspace/meet-recovery/room-activity';
 import {meetingReactions,type MeetingReaction} from '@/lib/workspace/meet-recovery/meeting-interactions';
 import {canSelectMeetSpeaker,canUseNativeMeetBlur,defaultMeetDevices,enumerateMeetDevices,meetSpeakerTest,openMeetDevicePreview,type MeetDevice,type MeetDeviceKind,type MeetCameraPreference} from '@/lib/workspace/meet-recovery/call-controls';
 import {multiMeetCapturePort} from './multi-meet-capture-port';
 const emoji:Record<MeetingReaction,string>={'thumbs-up':'👍',heart:'❤️',clap:'👏',celebrate:'🎉',laugh:'😂'};
 const btn='meet-button';
-type IconName='mic'|'mic-off'|'camera'|'camera-off'|'screen'|'phone'|'people'|'chat'|'hand'|'dots'|'share'|'tiles'|'close'|'transcribe'|'settings'|'speaker';
+type IconName='mic'|'mic-off'|'camera'|'camera-off'|'screen'|'phone'|'people'|'chat'|'hand'|'dots'|'share'|'tiles'|'close'|'transcribe'|'settings'|'speaker'|'clock';
 const icons:Record<IconName,ReactNode>={
  mic:<><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></>,
  'mic-off':<><path d="m3 3 18 18M9 5a3 3 0 0 1 6 0v6M5 10v2a7 7 0 0 0 11 5.7M19 10v2a7 7 0 0 1-.4 2.3M12 19v3m-4 0h8"/></>,
@@ -24,6 +24,7 @@ const icons:Record<IconName,ReactNode>={
  tiles:<><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
  close:<path d="m6 6 12 12M18 6 6 18"/>,
  settings:<><circle cx="12" cy="12" r="3"/><path d="m10 2-1 3-3 1-3-1-2 3 2 2v4l-2 2 2 3 3-1 3 1 1 3h4l1-3 3-1 3 1 2-3-2-2v-4l2-2-2-3-3 1-3-1-1-3z"/></>,
+ clock:<><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></>,
  speaker:<><path d="M3 9v6h4l5 4V5L7 9zM16 9a4 4 0 0 1 0 6m3-10a8 8 0 0 1 0 14"/></>,
  transcribe:<><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></>,
 };
@@ -31,8 +32,25 @@ function Icon({name}:{name:IconName}){return <svg aria-hidden="true" width="21" 
 const initials=(name:string)=>name.trim().split(/\s+/u).slice(0,2).map(x=>Array.from(x)[0]||'').join('').toUpperCase()||'S';
 const emailPattern=/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$/;
 const phaseLabel:Record<string,string>={off:'Transcribe off',awaiting:'Starting transcription',reserved:'Starting transcription',submitting:'Connecting transcription',capturing:'Transcribing live',stopping:'Finishing transcript',stopped:'Saving transcript',saved:'Transcript saved',failed:'Transcription failed',unconfirmed:'Save not confirmed'};
-function Control({icon,label,active=false,disabled=false,danger=false,onClick}:{icon:IconName;label:string;active?:boolean;disabled?:boolean;danger?:boolean;onClick:()=>void}){
- return <button type="button" className={'meet-control '+(danger?'meet-danger':'')} data-active={active} aria-pressed={danger?undefined:active} aria-label={label} disabled={disabled} onClick={onClick}><Icon name={icon}/><span>{label}</span></button>;
+function Control({icon,label,displayLabel,active=false,disabled=false,danger=false,expanded,onClick}:{icon:IconName;label:string;displayLabel?:string;active?:boolean;disabled?:boolean;danger?:boolean;expanded?:boolean;onClick:()=>void}){
+ return <button type="button" className={'meet-control '+(danger?'meet-danger':'')} data-active={active} aria-pressed={danger||expanded!==undefined?undefined:active} aria-expanded={expanded} aria-label={label} disabled={disabled} onClick={onClick}><Icon name={icon}/><span>{displayLabel??label}</span></button>;
+}
+function formatCallElapsed(seconds:number){
+ const pad=(part:number)=>String(part).padStart(2,'0');
+ const hours=Math.floor(seconds/3600),minutes=Math.floor(seconds/60)%60,rest=seconds%60;
+ return hours?pad(hours)+':'+pad(minutes)+':'+pad(rest):pad(minutes)+':'+pad(rest);
+}
+function CallElapsed({startedAt,stoppedAt}:{startedAt:number;stoppedAt:number|null}){
+ // A monotonic, local session clock. We intentionally do not use the
+ // scheduled Calendar time or the lobby's opening time as meeting start.
+ const [seconds,setSeconds]=useState(0);
+ useEffect(()=>{
+  const update=()=>setSeconds(Math.max(0,Math.floor(((stoppedAt??performance.now())-startedAt)/1000)));
+  update();if(stoppedAt!==null)return;
+  const tick=setInterval(update,250);document.addEventListener('visibilitychange',update);
+  return()=>{clearInterval(tick);document.removeEventListener('visibilitychange',update);};
+ },[startedAt,stoppedAt]);
+ return <div className="meet-elapsed" title="Elapsed time since you connected to this call"><Icon name="clock"/><span className="meet-elapsed-label">Time in call</span><span role="timer" aria-label="Time in this call" aria-live="off">{formatCallElapsed(seconds)}</span></div>;
 }
 type Scope={eventId:string;role:'host'|'guest';providerOrigin:string;endsAt:number;name?:string;title?:string;transcriptionEnabled:boolean};
 type LobbyGuest={guestId:string;name:string|null;phase:string};
@@ -40,6 +58,7 @@ type Status={phase:string;guestId?:string;attemptId?:string|null;noticeRequired?
 export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialName,title,transcriptionEnabled}:Scope){
  const path=role==='host'?'/api/workspace/meet-rooms/'+eventId:'/api/meet/'+eventId;
  const [name,setName]=useState(initialName??''),[status,setStatus]=useState<Status|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[joined,setJoined]=useState(false),[ended,setEnded]=useState(false);
+ const [joinedAt,setJoinedAt]=useState<number|null>(null),[disconnectedAt,setDisconnectedAt]=useState<number|null>(null),[mediaPhase,setMediaPhase]=useState<MediaPhase>('idle');
  const [attempt,setAttempt]=useState<string|null>(null),[capturePhase,setCapturePhase]=useState('off'),[inputPhase,setInputPhase]=useState('idle');
  const [mic,setMic]=useState(false),[camera,setCamera]=useState(false),[sharing,setSharing]=useState(false),[blocked,setBlocked]=useState(false),[people,setPeople]=useState<MeetPerson[]>([]);
  const [activity,setActivity]=useState(emptyMeetActivity),[chat,setChat]=useState('');
@@ -83,7 +102,11 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  const transport=useMemo(()=>externalGuestMedia({providerOrigin,endsAt,mounts:()=>audio.current&&video.current?{audioMount:audio.current,videoMount:video.current,selfMount:self.current??undefined}:null,
   onParticipants:updated=>{setPeople(updated);const local=updated.find(p=>p.local);
    if(local){if(typeof local.microphone==='boolean')setMic(local.microphone);if(typeof local.camera==='boolean')setCamera(local.camera);if(typeof local.presenting==='boolean')setSharing(local.presenting);}
-  },onActivity:setActivity,onLocalMicrophone:capture?.microphone,onDeviceIssue:kind=>{
+  },onActivity:setActivity,onLocalMicrophone:capture?.microphone,onConnectionPhase:phase=>{
+   setMediaPhase(phase);
+   if(phase==='disconnected')setDisconnectedAt(previous=>previous??performance.now());
+   else if(phase==='connecting'||phase==='connected')setDisconnectedAt(null);
+  },onDeviceIssue:kind=>{
    const note=kind==='audioinput'?'Selected microphone could not be verified. Your transcript will not use an unverified input.':kind==='audiooutput'?'Selected speaker could not be applied. Incoming sound may be paused until you choose an available output.':'Selected camera could not be applied.';
    setDeviceMessage(note);setMessage(note);
   },onJoinFailure:()=>setMessage('Could not connect. Check your browser or network and try again.')}),[providerOrigin,endsAt,capture]);
@@ -211,7 +234,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
     if(result)setStatus(result);
     else if(role==='guest'&&!redeeming.current)setStatus(null);
     const lost=(!result||result.phase==='closed'||role==='guest'&&result.phase!=='admitted'&&joined);
-    if(joined&&lost){clearJoinRequest();capture?.finish();leave.current?.();leave.current=null;setJoined(false);setEnded(true);return;}
+    if(joined&&lost){clearJoinRequest();capture?.finish();leave.current?.();leave.current=null;setDisconnectedAt(previous=>previous??performance.now());setJoined(false);setEnded(true);return;}
     // A revoked or expired waiting admission must not create a late provider
     // connection. Do not confuse an initial anonymous cookie check with loss.
     if(joinIntent.current&&!redeeming.current&&!invitation.current&&(lost||role==='guest'&&!['waiting','admitted'].includes(result?.phase??''))){
@@ -301,7 +324,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
    disconnect=await transport.join(grant.providerOrigin,grant.token);
    if(!valid()){disconnect();return;}
    const off=transport.subscribeAudioBlocked(setBlocked);leave.current=()=>{off();disconnect?.();setBlocked(false);};
-   setJoined(true);
+   setJoinedAt(performance.now());setDisconnectedAt(null);setJoined(true);
    // Explicitly selected devices only. A local preview or test never turns
    // on a meeting source. The server still grants each admitted participant
    // ordinary media separately; private capture retains its own notice lease.
@@ -333,7 +356,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
    capture?.finish();
    if(role==='host'){const r=await call('close');if(!r?.closed){setMessage('Unable to confirm room closure. Try again.');return;}if(!r.mediaClosed)setMessage('Room closed in SETU; media cleanup is pending.');}
    else await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'leave'})});
-   leave.current?.();leave.current=null;setJoined(false);setEnded(true);
+   leave.current?.();leave.current=null;setDisconnectedAt(previous=>previous??performance.now());setJoined(false);setEnded(true);
   }finally{setBusy(false);}
  }
  async function toggle(source:'microphone'|'camera'|'screen',value:boolean){
@@ -448,6 +471,12 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  const pendingJoin=joinRequested||busy;
  const activeSpeaker=people.filter(p=>p.speaking);
  const isHost=role==='host';
+ const callConnectionLabel=mediaPhase==='reconnecting'?'Reconnecting':mediaPhase==='disconnected'?'Connection lost':'In meeting';
+ const transcriptStatus=transcriptionEnabled?phaseText:'Unavailable for this meeting';
+ const compactTranscriptStatus=transcriptionEnabled?({off:'Off',awaiting:'Starting',reserved:'Starting',submitting:'Connecting',capturing:'Live',stopping:'Finishing',stopped:'Saving',saved:'Saved',failed:'Failed',unconfirmed:'Unconfirmed'} as Record<string,string>)[capturePhase]??'Checking':'Unavailable';
+ const localTranscriptStatus=inputPhase==='included'?'Your microphone included':inputPhase==='starting'?'Connecting your microphone':inputPhase==='unavailable'?'Your microphone unavailable':'Your microphone not included';
+ const transcriptActionLabel=transcriptRunning?'Stop transcript':'Start transcript';
+ const shareButton=(className:string)=><button type="button" className={className} aria-label="Share meeting" disabled={status?.phase!=='open'} aria-expanded={panel==='invite'} data-active={panel==='invite'} onClick={()=>togglePanel('invite')}><Icon name="share"/><span>Share meeting</span></button>;
  return <main className="setu-meet-room" data-joined={joined}>
   <style>{meetRoomStyle}</style>
   <header className="meet-header">
@@ -458,11 +487,9 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
     </div>
    </div>
    <div className="meet-header-actions">
-    {joined&&<div className="meet-status-chip"><i className="meet-status-dot"/>In meeting · {people.length} <span className="meet-count-word">participants</span></div>}
+    {joined&&<><div className="meet-status-chip meet-live-status" data-phase={mediaPhase}><i className="meet-status-dot"/>{callConnectionLabel} · {people.length} <span className="meet-count-word">{people.length===1?'participant':'participants'}</span></div>{joinedAt!==null&&<CallElapsed startedAt={joinedAt} stoppedAt={disconnectedAt}/>}</>}
     {!joined&&!ended&&<div className="meet-status-chip"><i className="meet-status-dot"/>{joinRequested&&status?.phase==='waiting'?'Waiting room':pendingJoin?'Joining…':'Ready to join'}</div>}
-    {!ended&&<button type="button" className="meet-button meet-settings-button" aria-label="Audio and video settings" aria-expanded={panel==='settings'} onClick={()=>togglePanel('settings')}><Icon name="settings"/><span>Settings</span></button>}
-    {isHost&&!ended&&<button type="button" className="meet-button meet-transcribe-action" aria-label={transcriptRunning?'Stop transcript':'Start transcript'} disabled={!joined||busy||!transcriptionEnabled||transcribeBusy||settingBusy!==null||capturePhase==='stopping'} title={!transcriptionEnabled?'Transcription is unavailable for this meeting':!joined?'Join the meeting to start transcription':undefined} onClick={()=>void (transcriptRunning?stopTranscript():startTranscript())}><Icon name="transcribe"/><span>{transcriptRunning?'Stop transcript':'Transcribe'}</span></button>}
-    {isHost&&!ended&&<button type="button" className="meet-button meet-share-button" disabled={status?.phase!=='open'} aria-expanded={panel==='invite'} onClick={()=>togglePanel('invite')}><Icon name="share"/> <span>Share meeting</span></button>}
+    {!joined&&!ended&&<button type="button" className="meet-button meet-settings-button" aria-label="Audio and video settings" aria-expanded={panel==='settings'} onClick={()=>togglePanel('settings')}><Icon name="settings"/><span>Settings</span></button>}
    </div>
   </header>
   {message&&<div className="meet-banner" role="status"><span>{message}</span><button type="button" className="meet-icon-close" aria-label="Dismiss message" onClick={()=>setMessage('')}><Icon name="close"/></button></div>}
@@ -497,6 +524,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
      {isHost&&!status&&<p>Preparing your private meeting. Please wait.</p>}
      <p className="meet-muted">You’ll join {joinMic?'with microphone on':'muted'} and {joinCamera?'camera on':'camera off'}. Your settings apply only after admission.</p>
      {role==='guest'&&<p className="meet-muted">No SETU account is required. Only the organizer can admit invited guests.</p>}
+     {isHost&&shareButton('meet-button meet-share-button')}
      {isHost&&panel==='invite'&&inviteForm}
      {panel==='settings'&&settingsForm}
      {panel!=='settings'&&!pendingJoin&&<button type="button" className={btn} onClick={()=>togglePanel('settings')}><Icon name="settings"/> Check microphone, camera and speaker</button>}
@@ -548,19 +576,25 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   </div>
   {joined&&<>
    {blocked&&<div className="meet-sound"><span>Your browser blocked incoming sound.</span><button className="meet-primary" onClick={()=>void transport.enableSound().catch(()=>setMessage('Sound is blocked; check browser settings.'))}>Enable sound</button></div>}
-   {isHost&&<section className="meet-transcribe" aria-label="SETU Transcribe">
-    <div><Icon name="transcribe"/><div><h2>SETU Transcribe <span className="meet-transcribe-status">{transcriptionEnabled?phaseText:'Unavailable for this meeting'}</span></h2><p aria-live="polite">{capturePhase} · {inputPhase}<span className="meet-transcribe-detail"> · Text only, no recording</span></p></div></div>
-   </section>}
-   <footer className="meet-footer" aria-label="Meeting controls">
+   <footer className="meet-footer" aria-label="Meeting controls" data-host={isHost}>
     <div className="meet-tools-main">
      <Control icon={mic?'mic':'mic-off'} label={mic?'Mute':'Unmute'} active={!mic} disabled={busy||effectBusy||deviceBusy!==null||settingBusy!==null} onClick={()=>void toggle('microphone',!mic)}/>
      <Control icon={camera?'camera':'camera-off'} label={camera?'Camera off':'Camera on'} active={!camera} disabled={busy||effectBusy||deviceBusy!==null||settingBusy!==null} onClick={()=>void toggle('camera',!camera)}/>
      <Control icon="screen" label={sharing?'Stop sharing':'Share screen'} active={sharing} disabled={busy||effectBusy||deviceBusy!==null||settingBusy!==null||!canPresent&&!sharing} onClick={()=>void toggle('screen',!sharing)}/>
+     {isHost&&<div className="meet-transcribe-slot">
+      <button type="button" className="meet-control meet-transcribe-action" aria-label={transcriptActionLabel} aria-describedby="meet-transcript-diagnostic" aria-pressed={transcriptRunning} data-active={transcriptRunning} data-live={capturePhase==='capturing'} disabled={busy||!transcriptionEnabled||transcribeBusy||settingBusy!==null||capturePhase==='stopping'} title={transcriptStatus+(capturePhase==='capturing'?' · '+localTranscriptStatus:'')+' · Text only, no recording'} onClick={()=>void (transcriptRunning?stopTranscript():startTranscript())}>
+       <Icon name="transcribe"/><span>{transcriptRunning?'Stop transcript':'Transcribe'}</span><span className="meet-control-state"><span className="meet-state-full">{transcriptStatus}</span><span className="meet-state-compact" aria-hidden="true">{compactTranscriptStatus}</span></span>
+       {capturePhase==='capturing'&&<span className="meet-control-input"><span className="meet-state-full">{inputPhase==='included'?'Mic included':inputPhase==='unavailable'?'Mic unavailable':inputPhase==='starting'?'Mic starting':'Mic not included'}</span><span className="meet-state-compact" aria-hidden="true">{inputPhase==='included'?'Mic active':inputPhase==='unavailable'?'Mic issue':inputPhase==='starting'?'Mic wait':'No input'}</span></span>}
+      </button>
+      <span id="meet-transcript-diagnostic" role="status" className="meet-sr-only">{capturePhase} · {inputPhase} · Text only, no recording</span>
+     </div>}
      <Control icon="phone" label={role==='host'?'End meeting':'Leave'} danger disabled={busy} onClick={()=>void leaveMeeting()}/>
     </div>
     <div className="meet-tools-secondary">
-      <Control icon="people" label={'Participants ('+people.length+')'} active={panel==='people'} onClick={()=>togglePanel('people')}/>
-      <Control icon="chat" label="Chat" active={panel==='chat'} onClick={()=>togglePanel('chat')}/>
+      <Control icon="people" label={'Participants ('+people.length+')'} displayLabel={'People ('+people.length+')'} active={panel==='people'} expanded={panel==='people'} onClick={()=>togglePanel('people')}/>
+      <Control icon="chat" label="Chat" active={panel==='chat'} expanded={panel==='chat'} onClick={()=>togglePanel('chat')}/>
+      <Control icon="settings" label="Audio and video settings" displayLabel="Settings" active={panel==='settings'} expanded={panel==='settings'} onClick={()=>togglePanel('settings')}/>
+      {isHost&&shareButton('meet-control meet-share-action')}
       <button type="button" className="meet-control meet-more-button" aria-label="More" aria-expanded={more} onClick={()=>setMore(v=>!v)}><Icon name="dots"/><span>More</span></button>
     </div>
     <div className="meet-tools-extra" data-open={more}>
@@ -571,7 +605,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
    </footer>
   </>}
   {ended&&<section className="meet-ended">
-   <div className="meet-emblem"><Icon name="phone"/></div><h2>Meeting ended.</h2><p>Your camera and microphone are disconnected.</p>
+   <div className="meet-emblem"><Icon name="phone"/></div><h2>Meeting ended.</h2><p>Your camera and microphone are disconnected.</p>{joinedAt!==null&&disconnectedAt!==null&&<CallElapsed startedAt={joinedAt} stoppedAt={disconnectedAt}/>}
    {role==='host'&&attempt&&<div aria-live="polite">
     {capturePhase==='saved'?<p>Transcript saved privately in Drive → Meetings. <a href="/mail/workspace/drive">Open Drive</a> and choose Meetings.</p>:
      capturePhase==='failed'?<p role="alert">No transcript was saved for this meeting. Check your meeting connection and try again.</p>:
@@ -612,9 +646,11 @@ const meetRoomStyle=`
 .setu-meet-room .meet-subtitle{font-size:11px;color:var(--sf-text-secondary);line-height:1.3}
 .setu-meet-room .meet-status-chip{display:flex;align-items:center;gap:7px;white-space:nowrap;color:var(--sf-text-secondary);font-size:12px}
 .setu-meet-room .meet-status-dot{width:8px;height:8px;background:var(--sf-teal-500);border-radius:50%;flex:none}
+.setu-meet-room .meet-elapsed{display:flex;align-items:center;gap:6px;white-space:nowrap;color:var(--sf-text-primary);font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
+.setu-meet-room .meet-elapsed svg{width:17px;height:17px;color:var(--sf-text-accent)}
+.setu-meet-room .meet-elapsed-label{font-size:11px;color:var(--sf-text-secondary);font-weight:500}
+.setu-meet-room .meet-live-status[data-phase=reconnecting] .meet-status-dot,.setu-meet-room .meet-live-status[data-phase=disconnected] .meet-status-dot{background:var(--sf-danger-solid)}
 .setu-meet-room .meet-share-button{background:var(--sf-surface-2)}
-.setu-meet-room .meet-transcribe-action{background:var(--sf-teal-700);border-color:var(--sf-teal-700);color:white;font-weight:650}
-.setu-meet-room .meet-transcribe-action:hover{background:var(--sf-teal-800)}
 .setu-meet-room .meet-settings-button{background:var(--sf-surface-2)}
 .setu-meet-room .meet-settings-button[aria-expanded=true]{border-color:var(--sf-teal-400)}
 .setu-meet-room .meet-device-settings{display:grid;gap:10px;text-align:left;font-size:13px}
@@ -739,15 +775,17 @@ const meetRoomStyle=`
 .setu-meet-room .meet-invite-form form{display:grid;gap:8px}
 .setu-meet-room .meet-invite-form label{font-size:12px;font-weight:600}
 .setu-meet-room .meet-panel-note{padding:10px;background:var(--sf-info-bg);color:var(--sf-info-fg)!important;border:1px solid var(--sf-info-border);border-radius:var(--sf-radius-ctl);overflow-wrap:anywhere}
-.setu-meet-room .meet-sound,.setu-meet-room .meet-transcribe{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 18px;background:var(--sf-surface-1);border-top:1px solid var(--sf-border)}
-.setu-meet-room .meet-transcribe>div{display:flex;align-items:center;min-width:0;gap:10px}
-.setu-meet-room .meet-transcribe>div svg{flex:none;color:var(--sf-text-accent)}
-.setu-meet-room .meet-transcribe h2{font-size:13px;font-weight:650;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.setu-meet-room .meet-transcribe-status{color:var(--sf-text-accent);font-size:11px;font-weight:600}
-.setu-meet-room .meet-transcribe p{font-size:11px;color:var(--sf-text-secondary)}
-.setu-meet-room .meet-transcribe .meet-button{flex:none;min-height:38px;font-size:13px}
+.setu-meet-room .meet-sound{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 18px;background:var(--sf-surface-1);border-top:1px solid var(--sf-border)}
 .setu-meet-room .meet-footer{flex:none;display:flex;align-items:center;justify-content:center;gap:7px 14px;flex-wrap:wrap;padding:10px 18px max(10px,env(safe-area-inset-bottom));background:var(--sf-navy-950);color:white;border-top:1px solid var(--sf-navy-800)}
-.setu-meet-room .meet-tools-main,.setu-meet-room .meet-tools-secondary,.setu-meet-room .meet-tools-extra{display:flex;align-items:center;gap:7px}
+.setu-meet-room .meet-tools-main,.setu-meet-room .meet-tools-secondary,.setu-meet-room .meet-tools-extra{display:flex;align-items:stretch;gap:7px}
+.setu-meet-room .meet-tools-extra{align-items:center}
+.setu-meet-room .meet-transcribe-slot{display:flex;min-width:0}
+.setu-meet-room .meet-transcribe-slot .meet-control{flex:1;min-width:124px;white-space:normal;gap:2px;text-align:center}
+.setu-meet-room .meet-state-compact{display:none}
+.setu-meet-room .meet-control-state,.setu-meet-room .meet-control-input{font-size:10px;font-weight:500;color:var(--sf-navy-100);line-height:1.2}
+.setu-meet-room .meet-control.meet-transcribe-action[data-live=true]{border-color:var(--sf-teal-300);background:var(--sf-teal-700);color:white}
+.setu-meet-room .meet-transcribe-action[data-live=true] .meet-control-state,.setu-meet-room .meet-transcribe-action[data-live=true] .meet-control-input{color:white}
+.setu-meet-room .meet-control.meet-transcribe-action[data-live=true]:hover{background:var(--sf-teal-800)}
 .setu-meet-room .meet-control,.setu-meet-room .meet-emoji{border:1px solid var(--sf-navy-700);background:var(--sf-navy-900);color:white;border-radius:var(--sf-radius-ctl);min-height:54px;padding:6px 10px;display:grid;place-items:center;align-content:center;gap:4px;font-size:11px;font-weight:600;white-space:nowrap}
 .setu-meet-room .meet-control:hover,.setu-meet-room .meet-emoji:hover{background:var(--sf-navy-700)}
 .setu-meet-room .meet-control[data-active=true]{background:var(--sf-navy-800);border-color:var(--sf-teal-400)}
@@ -770,11 +808,15 @@ const meetRoomStyle=`
  .setu-meet-room .meet-brand,.setu-meet-room .meet-subtitle{font-size:10px}
  .setu-meet-room .meet-status-chip{font-size:11px}
  .setu-meet-room .meet-count-word{display:none}
+ .setu-meet-room[data-joined=true] .meet-header-actions{gap:7px;justify-content:flex-end}
+ .setu-meet-room .meet-elapsed{gap:4px;font-size:11px}
+ .setu-meet-room .meet-elapsed-label{font-size:10px}
+ .setu-meet-room .meet-elapsed svg{width:14px;height:14px}
  .setu-meet-room .meet-share-button{min-height:42px;font-size:12px;padding:5px 8px;font-weight:650}
  .setu-meet-room .meet-share-button svg{width:17px;height:17px}
  .setu-meet-room .meet-header-actions{row-gap:5px}
- .setu-meet-room .meet-transcribe-action,.setu-meet-room .meet-settings-button{min-height:44px;font-size:12px;padding:5px 8px;gap:5px}
- .setu-meet-room .meet-transcribe-action svg,.setu-meet-room .meet-settings-button svg{width:17px;height:17px}
+ .setu-meet-room .meet-settings-button{min-height:44px;font-size:12px;padding:5px 8px;gap:5px}
+ .setu-meet-room .meet-settings-button svg{width:17px;height:17px}
  .setu-meet-room .meet-room-layout[data-panel-kind=settings] .meet-sidebar{max-height:76%;flex-basis:68%}
  .setu-meet-room .meet-device-block{padding:8px}
  .setu-meet-room .meet-device-field select{font-size:14px}
@@ -805,24 +847,23 @@ const meetRoomStyle=`
  .setu-meet-room .meet-stage-foot{font-size:11px;min-height:18px}
  .setu-meet-room .meet-footer{padding:6px 8px max(7px,env(safe-area-inset-bottom));flex-direction:column;gap:4px}
  .setu-meet-room .meet-tools-main{order:3;width:100%;justify-content:space-between}
- .setu-meet-room .meet-tools-main .meet-control{flex:1;min-width:0;font-size:11px;padding:5px 3px;min-height:50px}
- .setu-meet-room .meet-tools-secondary{order:2;width:100%;justify-content:center}
- .setu-meet-room .meet-tools-secondary .meet-control{display:flex;gap:6px;min-height:44px;padding:4px 9px}
- .setu-meet-room .meet-more-button{display:flex!important}
+ .setu-meet-room .meet-tools-main .meet-control{flex:1;min-width:0;font-size:11px;padding:5px 3px;min-height:52px;white-space:normal;text-align:center}
+ .setu-meet-room .meet-transcribe-slot{flex:1.38;min-width:0}
+ .setu-meet-room .meet-transcribe-slot .meet-control{min-width:0;font-size:10px;padding:4px 3px;gap:2px}
+ .setu-meet-room .meet-control-state,.setu-meet-room .meet-control-input{font-size:9px}
+ .setu-meet-room .meet-state-compact{display:inline}
+ .setu-meet-room .meet-state-full{display:none}
+ .setu-meet-room .meet-tools-secondary{order:2;width:100%;justify-content:center;gap:4px}
+ .setu-meet-room .meet-tools-secondary .meet-control{display:grid;flex:1;min-width:0;gap:2px;min-height:44px;padding:4px 3px;font-size:10px;white-space:normal;text-align:center;line-height:1.15}
+ .setu-meet-room .meet-more-button{display:grid!important}
  .setu-meet-room .meet-tools-secondary svg{width:17px;height:17px}
  .setu-meet-room .meet-tools-extra{display:none}
  .setu-meet-room .meet-tools-extra[data-open="true"]{display:flex;width:100%;justify-content:center;flex-wrap:wrap;order:1}
  .setu-meet-room .meet-tools-extra .meet-control{display:flex;align-items:center;gap:5px;min-height:44px;font-size:11px}
  .setu-meet-room .meet-tools-extra .meet-emoji{min-width:44px;min-height:44px}
  .setu-meet-room .meet-present-note{order:4;line-height:1.25}
- .setu-meet-room .meet-sound,.setu-meet-room .meet-transcribe{padding:5px 9px}
+ .setu-meet-room .meet-sound{padding:5px 9px}
  .setu-meet-room .meet-sound>span{font-size:11px}
- .setu-meet-room .meet-transcribe>div{gap:5px}
- .setu-meet-room .meet-transcribe-detail{display:none}
- .setu-meet-room .meet-transcribe h2{font-size:11px;gap:3px}
- .setu-meet-room .meet-transcribe-status{font-size:10px}
- .setu-meet-room .meet-transcribe .meet-button{font-size:12px;padding:5px 8px}
- .setu-meet-room .meet-transcribe p{font-size:10px}
 }
 @media(max-height:500px) and (max-width:799px){
  .setu-meet-room .meet-header{padding:5px 8px}

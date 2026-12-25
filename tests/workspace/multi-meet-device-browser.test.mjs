@@ -20,10 +20,10 @@ test('visible host Transcribe + device settings: no passive capture, exact local
    b.onResolve({filter:/external-guest-media$/},()=>({path:'media',namespace:'fixture'}));
    b.onResolve({filter:/multi-meet-capture-port$/},()=>({path:'capture',namespace:'fixture'}));
    b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({loader:'js',contents:path==='capture'?`export function multiMeetCapturePort(){return{microphone(){},update(){},finish(){},stop(){}}}`:`
- export function externalGuestMedia({onParticipants}){
+ export function externalGuestMedia({onParticipants,onConnectionPhase}){
   let local={id:'local',name:'Organizer',local:true,camera:false,microphone:false,speaking:false,presenting:false};let devices={},effect='none',audioListener;
   let blocked=location.search.includes('blocked');
-  return {async join(){window.__deviceLog.joins++;onParticipants([local]);return ()=>onParticipants([]);},
+  return {async join(){window.__deviceLog.joins++;onConnectionPhase?.('connected');window.__connectionPhase=(phase)=>onConnectionPhase?.(phase);onParticipants([local]);return ()=>{onParticipants([]);onConnectionPhase?.('disconnected');};},
    async selectDevice(kind,id){window.__deviceLog.selections.push([kind,id]);devices[kind]=id;return true},
    subscribeAudioBlocked(cb){audioListener=cb;cb(blocked);return ()=>{}},async enableSound(){window.__deviceLog.audioEnables++;blocked=false;audioListener?.(false);},
    async setCameraEffect(mode){window.__deviceLog.effects.push(mode);effect=mode;return true},
@@ -100,7 +100,7 @@ test('visible host Transcribe + device settings: no passive capture, exact local
   const hp=await host.newPage(),gp=await guest.newPage();
   const errors=[];hp.on('pageerror',e=>errors.push(e.message));gp.on('pageerror',e=>errors.push(e.message));
   await hp.goto(origin+'/host');await hp.getByRole('button',{name:'Join meeting'}).waitFor();
-  assert.ok(await hp.getByRole('button',{name:'Start transcript'}).isDisabled());assert.deepEqual((await logs(hp)).acquire,[]);
+  assert.equal(await hp.getByRole('button',{name:'Start transcript'}).count(),0);assert.equal(await hp.getByRole('timer').count(),0);assert.deepEqual((await logs(hp)).acquire,[]);
   await hp.getByRole('button',{name:'Audio and video settings'}).click();
   const mic=hp.getByRole('combobox',{name:'Microphone',exact:true}),camera=hp.getByRole('combobox',{name:'Camera',exact:true}),speaker=hp.getByRole('combobox',{name:'Speaker',exact:true});
   await mic.selectOption('micB');await camera.selectOption('camB');await speaker.selectOption('speakerB');
@@ -118,6 +118,13 @@ test('visible host Transcribe + device settings: no passive capture, exact local
   await hp.getByRole('button',{name:'Join meeting'}).click();await hp.getByRole('button',{name:'Unmute'}).waitFor();
   assert.ok((await logs(hp)).stops.includes('camB'));assert.equal((await logs(hp)).calls.length,0);
   assert.ok(await hp.getByRole('button',{name:'Start transcript'}).isEnabled());
+  assert.equal(await hp.locator('header').getByRole('button',{name:'Start transcript'}).count(),0);
+  assert.equal(await hp.locator('footer').getByRole('button',{name:'Start transcript'}).count(),1);
+  const timer=hp.getByRole('timer',{name:'Time in this call'});await timer.waitFor();assert.match(await timer.textContent(),/^00:0[0-1]$/);
+  await hp.waitForFunction(()=>document.querySelector('[role=timer]')?.textContent!=='00:00');
+  const beforeReconnect=await timer.textContent();await hp.evaluate(()=>window.__connectionPhase('reconnecting'));await hp.getByText('Reconnecting ·',{exact:false}).waitFor();
+  await hp.waitForFunction(before=>document.querySelector('[role=timer]')?.textContent!==before,beforeReconnect);
+  await hp.evaluate(()=>window.__connectionPhase('connected'));await hp.getByText('In meeting ·',{exact:false}).waitFor();
   await hp.getByRole('button',{name:'Unmute'}).click();await hp.getByRole('button',{name:'Mute',exact:true}).waitFor();
   assert.deepEqual((await logs(hp)).calls[0],['microphone',true,'micB']);
   await hp.getByRole('button',{name:'Start transcript'}).click();await hp.getByText('Transcribing live',{exact:true}).waitFor();
@@ -125,6 +132,12 @@ test('visible host Transcribe + device settings: no passive capture, exact local
   await hp.getByText('Microphone switching and testing are locked',{exact:false}).waitFor();
   assert.ok(await hp.getByRole('combobox',{name:'Camera',exact:true}).isEnabled());
   await hp.evaluate(()=>document.documentElement.classList.add('dark'));await screenshot(hp,'desktop-in-call-dark-devices');
+  await hp.setViewportSize({width:360,height:800});
+  const mobileHost=await hp.evaluate(()=>({w:document.documentElement.scrollWidth,viewport:window.innerWidth,end:document.querySelector('.meet-tools-main > button:last-child').getBoundingClientRect().bottom,h:window.innerHeight,transcribe:document.querySelector('.meet-transcribe-action').getBoundingClientRect().width}));
+  assert.ok(mobileHost.w<=mobileHost.viewport+1&&mobileHost.end<=mobileHost.h+1&&mobileHost.transcribe>=44,JSON.stringify(mobileHost));
+  await screenshot(hp,'mobile-host-unified-controls-dark');
+  await hp.getByRole('button',{name:'Close panel'}).click();await screenshot(hp,'mobile-host-live-gallery-dark');
+  await hp.getByRole('button',{name:'Audio and video settings'}).click();await hp.setViewportSize({width:1440,height:900});
   await gp.goto(origin+'/guest#invite='+invite);
   assert.equal(await gp.getByRole('button',{name:'Start transcript'}).count(),0);
   await gp.getByRole('button',{name:'Audio and video settings'}).click();
@@ -132,19 +145,24 @@ test('visible host Transcribe + device settings: no passive capture, exact local
   await gp.getByText('Direct speaker selection is not supported in this browser.',{exact:false}).waitFor();
   assert.deepEqual((await logs(gp)).acquire,[]);
   await gp.getByLabel('Your name').fill('Guest');await gp.getByRole('button',{name:'Join meeting'}).click();
+  await gp.getByText('Waiting for the organizer to admit you.').waitFor();assert.equal(await gp.getByRole('timer').count(),0);
   await hp.getByRole('button',{name:'Admit'}).click();
   await gp.getByRole('button',{name:'Leave',exact:true}).waitFor();
+  const guestTimer=gp.getByRole('timer',{name:'Time in this call'});assert.match(await guestTimer.textContent(),/^00:0[0-2]$/);
   await gp.getByRole('heading',{name:'This meeting is being transcribed'}).waitFor();
   assert.ok(await gp.getByRole('combobox',{name:'Microphone',exact:true}).isDisabled());
   assert.equal(await gp.getByRole('button',{name:'Start transcript'}).count(),0);
   await gp.evaluate(()=>document.documentElement.classList.add('dark'));await screenshot(gp,'mobile-guest-device-settings');
-  const fit=await gp.evaluate(()=>({w:document.documentElement.scrollWidth,viewport:window.innerWidth,end:document.querySelector('.meet-tools-main button:last-child').getBoundingClientRect().bottom,h:window.innerHeight}));
+  const fit=await gp.evaluate(()=>({w:document.documentElement.scrollWidth,viewport:window.innerWidth,end:document.querySelector('.meet-tools-main > button:last-child').getBoundingClientRect().bottom,h:window.innerHeight}));
   assert.ok(fit.w<=fit.viewport+1&&fit.end<=fit.h+1,JSON.stringify(fit));
   await hp.getByRole('button',{name:'Stop transcript'}).click();await hp.getByText('Transcript saved',{exact:true}).waitFor();
   await hp.getByRole('combobox',{name:'Microphone',exact:true}).selectOption('micC');
   assert.deepEqual((await logs(hp)).selections.at(-1),['audioinput','micC']);
   assert.ok(!JSON.stringify(requests).includes('micC')&&!JSON.stringify(requests).includes('micB')&&!JSON.stringify(requests).includes('speakerB'));
+  await gp.evaluate(()=>window.__connectionPhase('disconnected'));await gp.getByText('Connection lost ·',{exact:false}).waitFor();
+  await gp.waitForTimeout(100);const frozen=await guestTimer.textContent();await gp.waitForTimeout(1300);assert.equal(await guestTimer.textContent(),frozen);
   await gp.getByRole('button',{name:'Leave',exact:true}).click();
+  await gp.getByText('Meeting ended.',{exact:true}).waitFor();assert.equal(await gp.getByRole('timer').textContent(),frozen);
   await hp.getByRole('button',{name:'End meeting'}).click();
   const disabled=await host.newPage();await disabled.goto(origin+'/host?off');await disabled.getByRole('button',{name:'Join meeting'}).click();await disabled.getByRole('button',{name:'Unmute'}).waitFor();
   assert.ok(await disabled.getByRole('button',{name:'Start transcript'}).isDisabled());

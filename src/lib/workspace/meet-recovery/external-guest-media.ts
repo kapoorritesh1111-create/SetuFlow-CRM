@@ -4,12 +4,12 @@ import type {Room} from 'livekit-client';
 import type {CallMicrophone} from './organizer-transcript-capture';
 import type {MeetActivity} from './room-activity';
 import {canSelectMeetSpeaker,canUseNativeMeetBlur,hasNativeMeetBlur,openMeetDevicePreview,defaultMeetDevices,validMeetDeviceId,type CallSource,type MeetDeviceKind,type MeetCameraPreference} from './call-controls';
-import {createLiveKitTransport,parseLiveKitConnection,type JoinFailure,type MeetPerson} from './livekit-transport';
+import {createLiveKitTransport,parseLiveKitConnection,type JoinFailure,type MeetPerson,type MediaPhase} from './livekit-transport';
 
 // Shared by the organizer and the standalone accountless guest page. The
 // existing Workspace room transport owns media and browser audio state.
 export function externalGuestMedia({
-  providerOrigin,endsAt,mounts,roomForTest,onJoinFailure,onParticipants,onLocalMicrophone,onActivity,onDeviceIssue,
+  providerOrigin,endsAt,mounts,roomForTest,onJoinFailure,onParticipants,onLocalMicrophone,onActivity,onDeviceIssue,onConnectionPhase,
 }:{
   providerOrigin:string;endsAt:number;
   mounts:()=>{audioMount:HTMLElement;videoMount:HTMLElement;selfMount?:HTMLElement}|null;
@@ -19,6 +19,7 @@ export function externalGuestMedia({
   onParticipants?:(people:MeetPerson[])=>void;
   onActivity?:(activity:MeetActivity)=>void;
   onDeviceIssue?:(kind:MeetDeviceKind)=>void;
+  onConnectionPhase?:(phase:MediaPhase)=>void;
 }){
   let current:ReturnType<typeof createLiveKitTransport>|null=null;
   let blocked=false,chosenEffect:MeetCameraPreference='none',effectReady=true;
@@ -65,7 +66,7 @@ export function externalGuestMedia({
       let timer:ReturnType<typeof setTimeout>|undefined;
       const transport=createLiveKitTransport({...elements,trustedOrigin:providerOrigin,endsAt,
         getConnection:async()=>({url,token}),onAudioBlocked:audio,onJoinFailure,onParticipants,onLocalMicrophone,onActivity,onDeviceIssue,preferredDevices:selected,
-        onPhase:phase=>{if(phase==='disconnected')audio(false);},
+        onPhase:phase=>{if(phase==='disconnected')audio(false);onConnectionPhase?.(phase);},
         ...(canUseNativeMeetBlur()?{prepareCameraEffect:async(mode,{signal,onLost})=>{
           if(mode!=='blur'||signal.aborted)throw Error('Effect unavailable');
           const stream=await openMeetDevicePreview('videoinput',selected.videoinput,undefined,true),track=stream.getVideoTracks()[0];

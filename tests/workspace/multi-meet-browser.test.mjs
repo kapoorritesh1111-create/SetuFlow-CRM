@@ -98,7 +98,7 @@ test('visible organizer and fresh guest browser: schedule, lobby, admit, transcr
   assert.equal(await gp.getByRole('button',{name:'Join meeting'}).count(),0);
   // Start while the one guest is neither admitted nor connected. No approval.
   await hp.getByRole('button',{name:'Start transcript'}).click();
-  await hp.getByText(/capturing ·/).waitFor();
+  await hp.getByText('Transcribing live',{exact:true}).waitFor();assert.match(await hp.locator('#meet-transcript-diagnostic').textContent(),/capturing ·/);
   assert.equal(noticeReports,0);
   assert.equal(await gp.getByRole('heading',{name:'This meeting is being transcribed'}).count(),0);
   const ackResponse=gp.waitForResponse(r=>r.url().includes('/api/meet/')&&r.ok()&&r.request().postDataJSON()?.operation==='ack');
@@ -127,7 +127,7 @@ test('visible organizer and fresh guest browser: schedule, lobby, admit, transcr
   await gp.getByText('Test from guest',{exact:true}).waitFor();
   assert.equal(noticeReports,1);
   await hp.getByRole('button',{name:'Stop transcript'}).click();
-  await hp.getByText(/saved ·/).waitFor();
+  await hp.getByText('Transcript saved',{exact:true}).waitFor();assert.match(await hp.locator('#meet-transcript-diagnostic').textContent(),/saved ·/);
   await gp.getByRole('button',{name:'Leave',exact:true}).click();await gp.getByText('Meeting ended').waitFor();
   await hp.getByRole('button',{name:'End meeting'}).click();await hp.getByText('Meeting ended').waitFor();
   assert.equal(closed,true);
