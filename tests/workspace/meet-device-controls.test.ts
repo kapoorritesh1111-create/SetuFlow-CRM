@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {RoomEvent,Track,type Room} from 'livekit-client';
 import {createLiveKitTransport} from '../../src/lib/workspace/meet-recovery/livekit-transport';
-import {enumerateMeetDevices,openMeetDevicePreview} from '../../src/lib/workspace/meet-recovery/call-controls';
+import {externalGuestMedia} from '../../src/lib/workspace/meet-recovery/external-guest-media';
+import {enumerateMeetDevices,openMeetDevicePreview,canUseNativeMeetBlur,hasNativeMeetBlur} from '../../src/lib/workspace/meet-recovery/call-controls';
 import {openFreshTranscriptMicrophone,organizerTranscriptCapture,type CallMicrophone} from '../../src/lib/workspace/meet-recovery/organizer-transcript-capture';
 
 const origin='wss://fixture.livekit.cloud';
@@ -125,4 +126,59 @@ test('a selected speaker is verified before incoming audio is unmuted; failed ou
  assert.equal(element.sinkId,'speakerB');assert.equal(element.muted,false);
  assert.equal(await f.transport.selectDevice('audiooutput','speakerC'),false);assert.equal(element.muted,true);
  await f.transport.leave();
+});
+
+
+test('native blur is acquired only on explicit choice and never accepted when the camera does not confirm it',async()=>{
+ const calls:unknown[]=[];
+ const blurred=mockTrack('camB','video');Object.assign(blurred,{getSettings:()=>({deviceId:'camB',backgroundBlur:true})});
+ const media={getSupportedConstraints:()=>({backgroundBlur:true}),getUserMedia:async(c:any)=>{calls.push(c);return stream(blurred);}} as unknown as MediaDevices;
+ assert.equal(canUseNativeMeetBlur(media),true);assert.deepEqual(calls,[]);
+ assert.equal(hasNativeMeetBlur(blurred),true);
+ const preview=await openMeetDevicePreview('videoinput','camB',media,true);
+ assert.deepEqual(calls,[{audio:false,video:{deviceId:{exact:'camB'},backgroundBlur:{exact:true}}}]);
+ assert.equal(preview.getVideoTracks()[0],blurred);preview.getTracks().forEach(t=>t.stop());
+ const raw=mockTrack('camB','video');
+ await assert.rejects(openMeetDevicePreview('videoinput','camB',{...media,getUserMedia:async()=>stream(raw)} as MediaDevices,true));
+ assert.equal(raw.readyState,'ended');
+ let unsupportedCalls=0;
+ const unsupported={getSupportedConstraints:()=>({}),getUserMedia:async()=>{unsupportedCalls++;return stream(raw);}} as unknown as MediaDevices;
+ assert.equal(canUseNativeMeetBlur(unsupported),false);
+ await assert.rejects(openMeetDevicePreview('videoinput','camB',unsupported,true));assert.equal(unsupportedCalls,0);
+});
+
+
+test('actual shared media adapter publishes only a verified blur track after connection; unconfirmed effect remains off',async()=>{
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ const requests:unknown[]=[],published:MediaStreamTrack[]=[],issues:string[]=[];
+ let confirms=true,active:MediaStreamTrack|null=null;
+ const media={getSupportedConstraints:()=>({backgroundBlur:true}),getUserMedia:async(c:any)=>{
+  requests.push(c);const track=mockTrack('camB','video');Object.assign(track,{getSettings:()=>({deviceId:'camB',backgroundBlur:confirms})});active=track;return stream(track);
+ }} as unknown as MediaDevices;
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{mediaDevices:media}});
+ const emitter=new EventEmitter();let publication:any=null;
+ const local:any={identity:'guest',name:'Guest',isCameraEnabled:false,isMicrophoneEnabled:false,isScreenShareEnabled:false,
+  getTrackPublication:(source:any)=>source===Track.Source.Camera?publication:undefined,
+  async publishTrack(track:MediaStreamTrack,options:any){assert.equal(options.source,Track.Source.Camera);published.push(track);this.isCameraEnabled=true;publication={track:{mediaStreamTrack:track}};return publication;},
+  async unpublishTrack(){publication=null;this.isCameraEnabled=false;},
+  async setCameraEnabled(on:boolean){assert.equal(on,false);this.isCameraEnabled=false;return null;}
+ };
+ const room:any={localParticipant:local,remoteParticipants:new Map(),activeSpeakers:[],canPlaybackAudio:true,
+  on(event:any,fn:any){emitter.on(event,fn);return this;},off(event:any,fn:any){emitter.off(event,fn);return this;},
+  async connect(){},async disconnect(){local.isCameraEnabled=false;},
+  async switchActiveDevice(){return true;}
+ };
+ const transport=externalGuestMedia({providerOrigin:origin,endsAt:Date.now()+60000,
+  mounts:()=>({audioMount:{} as HTMLElement,videoMount:{} as HTMLElement}),roomForTest:()=>room as Room,onDeviceIssue:kind=>issues.push(kind)});
+ try{
+  assert.equal(await transport.selectDevice('videoinput','camB'),true);assert.equal(await transport.setCameraEffect('blur'),true);
+  assert.deepEqual(requests,[]);assert.equal(await transport.setSource('camera',true),false);
+  await transport.join(origin,'a.b.c');assert.deepEqual(requests,[]);assert.deepEqual(published,[]);
+  assert.equal(await transport.setSource('camera',true),true);assert.equal(published.length,1);
+  assert.deepEqual(requests,[{audio:false,video:{deviceId:{exact:'camB'},backgroundBlur:{exact:true}}}]);
+  assert.equal(await transport.setSource('camera',false),true);assert.equal(published[0].readyState,'ended');
+  confirms=false;assert.equal(await transport.setSource('camera',true),false);assert.equal(published.length,1);assert.equal((active as MediaStreamTrack|null)?.readyState,'ended');
+  confirms=true;assert.equal(await transport.setSource('camera',true),true);assert.equal(published.length,2);
+  confirms=false;await new Promise(r=>setTimeout(r,700));assert.equal(published[1].readyState,'ended');assert.equal(local.isCameraEnabled,false);assert.ok(issues.includes('videoinput'));
+ }finally{transport.disconnect();if(previous)Object.defineProperty(globalThis,'navigator',previous);else Reflect.deleteProperty(globalThis,'navigator');}
 });

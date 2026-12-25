@@ -4,7 +4,7 @@ import {externalGuestMedia} from '@/lib/workspace/meet-recovery/external-guest-m
 import type {MeetPerson} from '@/lib/workspace/meet-recovery/livekit-transport';
 import {emptyMeetActivity,messageLimit} from '@/lib/workspace/meet-recovery/room-activity';
 import {meetingReactions,type MeetingReaction} from '@/lib/workspace/meet-recovery/meeting-interactions';
-import {canSelectMeetSpeaker,defaultMeetDevices,enumerateMeetDevices,meetSpeakerTest,openMeetDevicePreview,type MeetDevice,type MeetDeviceKind} from '@/lib/workspace/meet-recovery/call-controls';
+import {canSelectMeetSpeaker,canUseNativeMeetBlur,defaultMeetDevices,enumerateMeetDevices,meetSpeakerTest,openMeetDevicePreview,type MeetDevice,type MeetDeviceKind,type MeetCameraPreference} from '@/lib/workspace/meet-recovery/call-controls';
 import {multiMeetCapturePort} from './multi-meet-capture-port';
 const emoji:Record<MeetingReaction,string>={'thumbs-up':'👍',heart:'❤️',clap:'👏',celebrate:'🎉',laugh:'😂'};
 const btn='meet-button';
@@ -51,6 +51,10 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  const [deviceMessage,setDeviceMessage]=useState(''),[speakerSupported,setSpeakerSupported]=useState(false);
  const [micTesting,setMicTesting]=useState(false),[micLevel,setMicLevel]=useState(0),[cameraTesting,setCameraTesting]=useState(false),[speakerTesting,setSpeakerTesting]=useState(false);
  const [transcribeBusy,setTranscribeBusy]=useState(false);
+ const [joinRequested,setJoinRequested]=useState(false),[joinMic,setJoinMic]=useState(false),[joinCamera,setJoinCamera]=useState(false);
+ const [guestAccessChecked,setGuestAccessChecked]=useState(false),[inviteAvailable,setInviteAvailable]=useState(false);
+ const [cameraEffect,setCameraEffect]=useState<MeetCameraPreference>('none'),[blurSupported,setBlurSupported]=useState(false),[effectBusy,setEffectBusy]=useState(false);
+ const joinIntent=useRef<{epoch:number;microphone:boolean;camera:boolean}|null>(null),joinEpoch=useRef(0),accessEpoch=useRef(0),joinInFlight=useRef(false),redeeming=useRef(false),disposed=useRef(false);
  const deviceChange=useRef(false),captureChange=useRef(false),cameraEpoch=useRef(0),micEpoch=useRef(0);
  const micTest=useRef<(()=>void)|null>(null),speakerTest=useRef<(()=>void)|null>(null);
  const microphoneLocked=transcribeBusy||(role==='host'?!!attempt&&!['off','saved','failed','unconfirmed'].includes(capturePhase):
@@ -65,12 +69,12 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  const phaseText=phaseLabel[capturePhase]??'Checking transcription';
  function togglePanel(next:'people'|'chat'|'invite'|'settings'){setPanel(current=>current===next?null:next);setMore(false);}
  function closePanel(){setPanel(null);}
- useEffect(()=>{setCanPresent(typeof navigator.mediaDevices?.getDisplayMedia==='function');},[]);
+ useEffect(()=>{setCanPresent(typeof navigator.mediaDevices?.getDisplayMedia==='function');setBlurSupported(canUseNativeMeetBlur());},[]);
 
  const localId=people.find(p=>p.local)?.id,raised=!!localId&&activity.raised.includes(localId);
  const [preview,setPreview]=useState(false);
  const transcriptNotice=useRef<HTMLElement|null>(null);
- const invitation=useRef<string|null>(null),previewRef=useRef<HTMLVideoElement|null>(null),previewStream=useRef<MediaStream|null>(null),audio=useRef<HTMLDivElement|null>(null),video=useRef<HTMLDivElement|null>(null),self=useRef<HTMLDivElement|null>(null),leave=useRef<(()=>void)|null>(null);
+ const invitation=useRef<string|null>(null),invitationScope=useRef(path),previewRef=useRef<HTMLVideoElement|null>(null),previewStream=useRef<MediaStream|null>(null),audio=useRef<HTMLDivElement|null>(null),video=useRef<HTMLDivElement|null>(null),self=useRef<HTMLDivElement|null>(null),leave=useRef<(()=>void)|null>(null);
  const call=async(operation:string,input:object={})=>{
   const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,input})});
   return r.ok?await r.json():null;
@@ -87,32 +91,58 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  const stopMicTest=()=>{micEpoch.current++;micTest.current?.();micTest.current=null;setMicTesting(false);setMicLevel(0);};
  const stopSpeakerTest=()=>{speakerTest.current?.();speakerTest.current=null;setSpeakerTesting(false);};
  async function refreshDevices(){
-  try{setDevices(await enumerateMeetDevices());setSpeakerSupported(canSelectMeetSpeaker());}
+  try{setDevices(await enumerateMeetDevices());setSpeakerSupported(canSelectMeetSpeaker());setBlurSupported(canUseNativeMeetBlur());}
   catch{setDeviceMessage('Device list is unavailable. Check browser permissions and use system defaults.');}
  }
  useEffect(()=>{
-  if(panel!=='settings'){stopMicTest();stopSpeakerTest();return;}
+  if(joined&&panel!=='settings'){stopMicTest();stopSpeakerTest();return;}
   void refreshDevices();
   const media=navigator.mediaDevices,changed=()=>void refreshDevices();
   media?.addEventListener?.('devicechange',changed);
   return()=>media?.removeEventListener?.('devicechange',changed);
- },[panel]);
+ },[panel,joined]);
  useEffect(()=>{if(microphoneLocked||mic)stopMicTest();},[microphoneLocked,mic]);
  useEffect(()=>{if(ended){stopPreview();stopMicTest();stopSpeakerTest();}},[ended]);
- async function testCamera(){
-  if(joined||ended||cameraTesting)return;
-  if(preview){stopPreview();return;}
-  const version=++cameraEpoch.current;setCameraTesting(true);setMessage('');
+ async function openCameraPreview(effect=cameraEffect){
+  if(joined||ended||joinIntent.current)return false;
+  stopPreview();const version=++cameraEpoch.current;setCameraTesting(true);setMessage('');
   try{
-   const stream=await openMeetDevicePreview('videoinput',deviceChoices.videoinput);
-   if(version!==cameraEpoch.current){stream.getTracks().forEach(t=>t.stop());return;}
+   const stream=await openMeetDevicePreview('videoinput',deviceChoices.videoinput,undefined,effect==='blur');
+   if(version!==cameraEpoch.current){stream.getTracks().forEach(t=>t.stop());return false;}
    previewStream.current=stream;if(previewRef.current)previewRef.current.srcObject=stream;setPreview(true);
-   void refreshDevices();
-  }catch{if(version===cameraEpoch.current)setMessage('Camera preview unavailable. Check permissions or choose an available camera.');}
+   void refreshDevices();return true;
+  }catch{if(version===cameraEpoch.current)setMessage(effect==='blur'?'Background blur could not be verified on this camera. Video stays off.':'Camera preview unavailable. Check permissions or choose an available camera.');return false;}
   finally{if(version===cameraEpoch.current)setCameraTesting(false);}
  }
+ async function testCamera(){
+  if(joined||ended||cameraTesting||joinIntent.current)return;
+  if(preview){stopPreview();setJoinCamera(false);return;}
+  await openCameraPreview();
+ }
+ async function toggleJoinCamera(){
+  if(joinIntent.current||cameraTesting||deviceChange.current||effectBusy)return;
+  if(joinCamera){setJoinCamera(false);stopPreview();return;}
+  // A local test does not opt the user into publishing; only this explicit
+  // prejoin toggle makes the camera eligible after admission.
+  const ready=preview||await openCameraPreview();if(!disposed.current&&!joinIntent.current)setJoinCamera(ready);
+ }
+ async function chooseCameraEffect(mode:MeetCameraPreference){
+  if(joinIntent.current||ended||effectBusy||deviceChange.current||deviceBusy||mode==='blur'&&!blurSupported)return;
+  if(cameraEffect===mode)return;
+  setEffectBusy(true);setDeviceMessage('');
+  const wasCamera=joined?camera:joinCamera,wasPreview=preview;
+  try{
+   if(joined&&wasCamera){if(!await transport.setSource('camera',false))throw Error();setCamera(false);}
+   if(!await transport.setCameraEffect(mode))throw Error();
+   setCameraEffect(mode);
+   if(!joined&&wasPreview){const ready=await openCameraPreview(mode);setJoinCamera(wasCamera&&ready);if(!ready)throw Error();}
+   if(joined&&wasCamera){if(!await transport.setSource('camera',true))throw Error();setCamera(true);}
+   setDeviceMessage(mode==='blur'?'Background blur selected. Video is only enabled when the camera confirms the effect.':'No background effect selected.');
+  }catch{if(!joined){stopPreview();setJoinCamera(false);}setDeviceMessage('The camera effect could not be confirmed. Check your camera; choose No effect to use a regular camera.');}
+  finally{setEffectBusy(false);}
+ }
  async function testMicrophone(){
-  if(ended||mic||microphoneLocked)return;
+  if(ended||mic||microphoneLocked||joinIntent.current)return;
   if(micTesting){stopMicTest();return;}
   const version=++micEpoch.current;setMicTesting(true);setDeviceMessage('');
   let stream:MediaStream|null=null,context:AudioContext|null=null,timer:ReturnType<typeof setInterval>|undefined,deadline:ReturnType<typeof setTimeout>|undefined;
@@ -135,7 +165,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   }catch{if(version===micEpoch.current){stopMicTest();setDeviceMessage('Microphone test failed. Check browser permissions or choose a connected microphone.');}else release();}
  }
  async function testSpeaker(){
-  if(ended)return;
+  if(ended||joinIntent.current)return;
   if(speakerTesting){stopSpeakerTest();return;}
   setDeviceMessage('');setSpeakerTesting(true);
   try{const run=meetSpeakerTest(deviceChoices.audiooutput);speakerTest.current=run.stop;
@@ -143,9 +173,9 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   }catch{stopSpeakerTest();setDeviceMessage('The test sound could not play on the selected output. Check browser or system audio settings.');}
  }
  async function chooseDevice(kind:MeetDeviceKind,id:string){
-  if(deviceChange.current||ended||kind==='audioinput'&&microphoneLocked||kind==='audiooutput'&&id&&!speakerSupported)return;
+  if(joinIntent.current||deviceChange.current||ended||effectBusy||kind==='audioinput'&&microphoneLocked||kind==='audiooutput'&&id&&!speakerSupported)return;
   deviceChange.current=true;setSettingBusy(kind);setDeviceMessage('');
-  if(kind==='videoinput'&&!joined)stopPreview();
+  if(kind==='videoinput'&&!joined){stopPreview();setJoinCamera(false);}
   if(kind==='audioinput')stopMicTest();if(kind==='audiooutput')stopSpeakerTest();
   try{
    if(!await transport.selectDevice(kind,id))throw Error();
@@ -157,31 +187,43 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   finally{deviceChange.current=false;setSettingBusy(null);}
  }
  useEffect(()=>{
+  disposed.current=false;
   if(role==='guest'){
     const hash=window.location.hash.match(/^#invite=([A-Za-z0-9_-]{43})$/);
-    invitation.current=hash?.[1]??null;
+    if(invitationScope.current!==path){invitationScope.current=path;invitation.current=null;}
+    // React may replay effects in development after scrubbing the URL. Retain
+    // only the proof already captured for this same exact meeting path.
+    if(hash)invitation.current=hash[1];setInviteAvailable(!!invitation.current);
     // Scrub one-use proof immediately; only explicit Join lobby sends it.
     if(window.location.hash)window.history.replaceState(null,'',window.location.pathname);
   }else void call('open').then(setStatus).catch(()=>setMessage('Meeting unavailable.'));
-  return()=>{capture?.stop();leave.current?.();cameraEpoch.current++;micEpoch.current++;micTest.current?.();speakerTest.current?.();previewStream.current?.getTracks().forEach(t=>t.stop());};
+  return()=>{disposed.current=true;joinEpoch.current++;accessEpoch.current++;joinIntent.current=null;capture?.stop();leave.current?.();transport.disconnect?.();cameraEpoch.current++;micEpoch.current++;micTest.current?.();speakerTest.current?.();previewStream.current?.getTracks().forEach(t=>t.stop());};
  // Each route creates one room instance; credentials remain in closure only.
  },[path]);
  useEffect(()=>{
   if(ended)return;
   let alive=true,running=false;
   const tick=async()=>{
-   if(running)return;running=true;
+   if(running)return;running=true;const epoch=accessEpoch.current;
    try{
-    const result:Status|null=await call('status');if(!alive)return;
+    const result:Status|null=await call('status');if(!alive||epoch!==accessEpoch.current)return;
+    if(role==='guest')setGuestAccessChecked(true);
     if(result)setStatus(result);
-    if(joined&&(!result||result.phase==='closed')){capture?.finish();leave.current?.();leave.current=null;setJoined(false);setEnded(true);return;}
+    else if(role==='guest'&&!redeeming.current)setStatus(null);
+    const lost=(!result||result.phase==='closed'||role==='guest'&&result.phase!=='admitted'&&joined);
+    if(joined&&lost){clearJoinRequest();capture?.finish();leave.current?.();leave.current=null;setJoined(false);setEnded(true);return;}
+    // A revoked or expired waiting admission must not create a late provider
+    // connection. Do not confuse an initial anonymous cookie check with loss.
+    if(joinIntent.current&&!redeeming.current&&!invitation.current&&(lost||role==='guest'&&!['waiting','admitted'].includes(result?.phase??''))){
+     joinEpoch.current++;joinIntent.current=null;setJoinRequested(false);transport.disconnect?.();setMessage('Meeting access is no longer available. Use the original invitation or ask the organizer for a new link.');
+    }
     if(role==='guest'&&result){
      await capture?.update(result.attemptId??null,joined&&result.attemptId&&result.noticeConnectionEpoch&&!result.noticeRequired&&result.phase==='admitted'&&result.transcriptPhase==='capturing'?'capturing':'off');
     }else if(role==='host'&&attempt){
      const t=await call('transcript_status',{attemptId:attempt});
      if(alive&&t){setCapturePhase(t.phase);await capture?.update(attempt,t.phase);}
     }
-   }catch{}finally{running=false;}
+   }catch{if(alive&&role==='guest')setGuestAccessChecked(true);}finally{running=false;}
   };
   void tick();const timer=setInterval(tick,1200);
   return()=>{alive=false;clearInterval(timer);};
@@ -226,20 +268,65 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   schedule();document.addEventListener('visibilitychange',schedule);
   return()=>{alive=false;cancelAnimationFrame(first);cancelAnimationFrame(second);clearTimeout(retry);document.removeEventListener('visibilitychange',schedule);};
  },[path,role,joined,ended,status?.noticeRequired,status?.transcriptPhase,status?.attemptId,status?.noticeConnectionEpoch]);
- async function redeem(){
-  if(!invitation.current||!name.trim())return;
-  setBusy(true);setMessage('');
-  try{const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'redeem',invite:invitation.current,name:name.trim()})});
-    if(!r.ok)throw Error();setStatus(await r.json());invitation.current=null;
-  }catch{setMessage('Invitation could not be confirmed. Ask the host for a new link.');}finally{setBusy(false);}
+ function clearJoinRequest(){
+  joinEpoch.current++;joinIntent.current=null;setJoinRequested(false);
  }
- async function join(){
-  setBusy(true);setMessage('');stopPreview();stopMicTest();stopSpeakerTest();
+ async function requestJoin(){
+  if(joinIntent.current||joinInFlight.current||redeeming.current||joined||ended||deviceChange.current||effectBusy||cameraTesting)return;
+  if(role==='host'&&status?.phase!=='open')return;
+  if(role==='guest'&&!['waiting','admitted'].includes(status?.phase??'')&&(!invitation.current||!name.trim()))return;
+  const epoch=++joinEpoch.current;joinIntent.current={epoch,microphone:joinMic,camera:joinCamera};
+  setJoinRequested(true);setMessage('');stopPreview();stopMicTest();stopSpeakerTest();
+  if(role==='guest'&&!['waiting','admitted'].includes(status?.phase??'')){
+   redeeming.current=true;accessEpoch.current++;setBusy(true);
+   try{
+    const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'redeem',invite:invitation.current,name:name.trim()})});
+    if(!r.ok)throw Error();const admittedStatus=await r.json();
+    if(admittedStatus?.phase!=='waiting')throw Error();
+    if(disposed.current||joinIntent.current?.epoch!==epoch)return;
+    accessEpoch.current++;invitation.current=null;setInviteAvailable(false);setStatus(admittedStatus);setGuestAccessChecked(true);
+   }catch{if(!disposed.current&&joinIntent.current?.epoch===epoch){clearJoinRequest();setMessage('Invitation could not be confirmed. Ask the host for a new link.');}}
+   finally{redeeming.current=false;if(!disposed.current)setBusy(false);}
+  }
+ }
+ async function connectRequested(intent:NonNullable<typeof joinIntent.current>){
+  if(joinInFlight.current||joinIntent.current!==intent||disposed.current)return;
+  joinInFlight.current=true;setBusy(true);setMessage('');
+  const valid=()=>!disposed.current&&joinIntent.current===intent&&joinEpoch.current===intent.epoch;
+  let disconnect:(()=>void)|undefined;
   try{
-    const grant=await call('join',role==='host'?{name}:{});if(!grant?.token||grant.providerOrigin!==providerOrigin)throw Error();
-    const disconnect=await transport.join(grant.providerOrigin,grant.token),off=transport.subscribeAudioBlocked(setBlocked);leave.current=()=>{off();disconnect();setBlocked(false);};setJoined(true);
-  }catch{setMessage('Unable to join the meeting.');}finally{setBusy(false);}
+   const grant=await call('join',role==='host'?{name}:{});
+   if(!valid())return;
+   if(!grant?.token||grant.providerOrigin!==providerOrigin)throw Error();
+   disconnect=await transport.join(grant.providerOrigin,grant.token);
+   if(!valid()){disconnect();return;}
+   const off=transport.subscribeAudioBlocked(setBlocked);leave.current=()=>{off();disconnect?.();setBlocked(false);};
+   setJoined(true);
+   // Explicitly selected devices only. A local preview or test never turns
+   // on a meeting source. The server still grants each admitted participant
+   // ordinary media separately; private capture retains its own notice lease.
+   const failures:string[]=[];
+   if(intent.microphone&&valid()){
+    // A late guest admitted while the tab is hidden should join muted if a
+    // transcript is already active. No hidden/background notice or capture.
+    if(role==='guest'&&document.visibilityState!=='visible')failures.push('microphone (tab was not visible)');
+    else if(await transport.setSource('microphone',true)){if(valid())setMic(true);}
+    else failures.push('microphone');
+   }
+   if(intent.camera&&valid()){
+    if(await transport.setSource('camera',true)){if(valid())setCamera(true);}
+    else failures.push('camera');
+   }
+   if(valid()&&failures.length)setMessage('Joined successfully. Could not enable '+failures.join(' and ')+'. Check device settings; media stays off until enabled.');
+  }catch{disconnect?.();if(valid())setMessage('Unable to join the meeting. Your settings are preserved; try Join meeting again.');}
+  finally{joinInFlight.current=false;if(!disposed.current){if(joinIntent.current===intent)clearJoinRequest();setBusy(false);}}
  }
+ // This is the sole auto-join trigger and consumes an explicit local intent.
+ // A status poll, bare Calendar link or restored cookie alone never joins.
+ useEffect(()=>{
+  if(!joinRequested||busy||joined||ended||!joinIntent.current)return;
+  if(role==='host'&&status?.phase==='open'||role==='guest'&&status?.phase==='admitted')void connectRequested(joinIntent.current);
+ },[joinRequested,busy,joined,ended,role,status?.phase]);
  async function leaveMeeting(){
   setBusy(true);
   try{
@@ -250,7 +337,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   }finally{setBusy(false);}
  }
  async function toggle(source:'microphone'|'camera'|'screen',value:boolean){
-  if(deviceBusy||settingBusy)return;
+  if(deviceBusy||settingBusy||busy||effectBusy)return;
   if(source==='microphone')stopMicTest();
   setDeviceBusy(source);setMessage('');
   try{if(!await transport.setSource(source,value))throw Error();(source==='microphone'?setMic:source==='camera'?setCamera:setSharing)(value);}
@@ -266,7 +353,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   else setMessage('Could not send the message. Try again.');
  }
  async function startTranscript(){
-  if(role!=='host'||!joined||!transcriptionEnabled||captureChange.current||deviceChange.current)return;
+  if(role!=='host'||!joined||busy||!transcriptionEnabled||captureChange.current||deviceChange.current)return;
   stopMicTest();captureChange.current=true;setTranscribeBusy(true);
   try{const r=await call('transcript_start');if(r?.attemptId){setAttempt(r.attemptId);setCapturePhase('awaiting');}else setMessage('Transcript could not start. Your call is unaffected.');}
   catch{setMessage('Transcript start could not be confirmed. Your call is unaffected.');}
@@ -321,37 +408,44 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  const deviceSelect=(kind:MeetDeviceKind,label:string,disabled=false)=>{
   const choices=devices.filter(d=>d.kind===kind&&d.deviceId!=='default');
   return <label className="meet-device-field"><span className="meet-sr-only">{label}</span>
-   <select aria-label={label} value={deviceChoices[kind]} onChange={e=>void chooseDevice(kind,e.target.value)} disabled={disabled||settingBusy!==null||busy||deviceBusy!==null}>
+   <select aria-label={label} value={deviceChoices[kind]} onChange={e=>void chooseDevice(kind,e.target.value)} disabled={disabled||joinRequested||settingBusy!==null||busy||deviceBusy!==null||effectBusy}>
     <option value="">System default</option>
     {deviceChoices[kind]&&!choices.some(d=>d.deviceId===deviceChoices[kind])&&<option value={deviceChoices[kind]}>Previously selected (not listed)</option>}
     {choices.map((d,i)=><option key={d.deviceId} value={d.deviceId}>{d.label||label+' '+(i+1)}</option>)}
    </select>
   </label>;
  };
+ const effectField=<div className="meet-device-block meet-effect-block"><h3>Camera effects</h3>
+  <label className="meet-device-field"><span className="meet-sr-only">Camera effect</span><select aria-label="Camera effect" value={cameraEffect} disabled={joinRequested||busy||settingBusy!==null||effectBusy||deviceBusy!==null||cameraTesting} onChange={e=>void chooseCameraEffect(e.target.value as MeetCameraPreference)}><option value="none">No effect</option><option value="blur" disabled={!blurSupported}>Background blur {blurSupported?'':'(unavailable)'}</option></select></label>
+  <p>{blurSupported?'Native camera blur is verified before video can be shared.':'Background blur is not available on this browser/device. No effect is applied.'}</p>
+ </div>;
  const settingsForm=<section className="meet-device-settings" aria-label="Audio and video settings">
   <div className="meet-share-heading"><span className="meet-emblem meet-small-emblem"><Icon name="settings"/></span><div><h2>Audio &amp; video</h2><p>Settings apply only to your device.</p></div></div>
-  <p>Media stays off until you test or turn it on. Device names may appear after browser permission.</p>
+  <p>Device names may appear after browser permission. Tests are local only; meeting media follows your explicit prejoin choices.</p>
   <div className="meet-device-block">
    <h3><Icon name="mic"/> Microphone</h3>
    {deviceSelect('audioinput','Microphone',microphoneLocked)}
    {microphoneLocked?<p className="meet-device-lock">Microphone switching and testing are locked while transcription is starting or active. Stop transcription and wait for it to finish before changing microphones.</p>:null}
-   {!mic&&!microphoneLocked?<><button type="button" className={btn} disabled={settingBusy!==null||busy} onClick={()=>void testMicrophone()}>{micTesting?'Stop microphone test':'Test microphone'}</button>
+   {!mic&&!microphoneLocked?<><button type="button" className={btn} disabled={joinRequested||settingBusy!==null||busy||effectBusy} onClick={()=>void testMicrophone()}>{micTesting?'Stop microphone test':'Test microphone'}</button>
     {micTesting&&<div className="meet-meter"><span>Local input level</span><progress aria-label="Local microphone level" max={100} value={micLevel}/></div>}<p>Speak during the short local test. Nothing is sent or recorded.</p></>:mic?<p>Microphone is on. Other participants can hear you. Mute it to run a private test.</p>:null}
   </div>
   <div className="meet-device-block">
    <h3><Icon name="camera"/> Camera</h3>{deviceSelect('videoinput','Camera')}
-   {!joined?<button className={btn} disabled={cameraTesting||settingBusy!==null||busy} onClick={()=>void testCamera()}>{preview?'Stop camera test':'Test camera'}</button>:<p>{camera?'Camera is on in this meeting.':'Selection applies when you turn your camera on.'}</p>}
+   {!joined?<button className={btn} disabled={joinRequested||cameraTesting||settingBusy!==null||busy||effectBusy} onClick={()=>void testCamera()}>{preview?'Stop camera test':'Test camera'}</button>:<p>{camera?'Camera is on in this meeting.':'Selection applies when you turn your camera on.'}</p>}
   </div>
   <div className="meet-device-block">
    <h3><Icon name="speaker"/> Speaker</h3>{deviceSelect('audiooutput','Speaker',!speakerSupported)}
    {!speakerSupported&&<p>Direct speaker selection is not supported in this browser. Change output using your device’s system audio controls.</p>}
-   <button type="button" className={btn} disabled={settingBusy!==null||busy} onClick={()=>void testSpeaker()}>{speakerTesting?'Stop speaker test':'Test speaker'}</button>
+   <button type="button" className={btn} disabled={joinRequested||settingBusy!==null||busy||effectBusy} onClick={()=>void testSpeaker()}>{speakerTesting?'Stop speaker test':'Test speaker'}</button>
   </div>
+  {joined&&effectField}
   <button type="button" className={btn} disabled={settingBusy!==null} onClick={()=>void refreshDevices()}>Refresh device list</button>
   {deviceMessage&&<p role="status" className="meet-panel-note">{deviceMessage}</p>}
  </section>;
  const transcriptRunning=!!attempt&&!['off','saved','failed','unconfirmed'].includes(capturePhase);
  const isActiveGuestTranscript=!ended&&role==='guest'&&status?.phase==='admitted'&&status.transcriptPhase==='capturing';
+ const guestCanJoin=role==='guest'&&(['waiting','admitted'].includes(status?.phase??'')||inviteAvailable&&!!name.trim());
+ const pendingJoin=joinRequested||busy;
  const activeSpeaker=people.filter(p=>p.speaking);
  const isHost=role==='host';
  return <main className="setu-meet-room" data-joined={joined}>
@@ -365,9 +459,9 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
    </div>
    <div className="meet-header-actions">
     {joined&&<div className="meet-status-chip"><i className="meet-status-dot"/>In meeting · {people.length} <span className="meet-count-word">participants</span></div>}
-    {!joined&&!ended&&<div className="meet-status-chip"><i className="meet-status-dot"/>{status?.phase==='waiting'?'Waiting room':'Ready to join'}</div>}
+    {!joined&&!ended&&<div className="meet-status-chip"><i className="meet-status-dot"/>{joinRequested&&status?.phase==='waiting'?'Waiting room':pendingJoin?'Joining…':'Ready to join'}</div>}
     {!ended&&<button type="button" className="meet-button meet-settings-button" aria-label="Audio and video settings" aria-expanded={panel==='settings'} onClick={()=>togglePanel('settings')}><Icon name="settings"/><span>Settings</span></button>}
-    {isHost&&!ended&&<button type="button" className="meet-button meet-transcribe-action" aria-label={transcriptRunning?'Stop transcript':'Start transcript'} disabled={!joined||!transcriptionEnabled||transcribeBusy||settingBusy!==null||capturePhase==='stopping'} title={!transcriptionEnabled?'Transcription is unavailable for this meeting':!joined?'Join the meeting to start transcription':undefined} onClick={()=>void (transcriptRunning?stopTranscript():startTranscript())}><Icon name="transcribe"/><span>{transcriptRunning?'Stop transcript':'Transcribe'}</span></button>}
+    {isHost&&!ended&&<button type="button" className="meet-button meet-transcribe-action" aria-label={transcriptRunning?'Stop transcript':'Start transcript'} disabled={!joined||busy||!transcriptionEnabled||transcribeBusy||settingBusy!==null||capturePhase==='stopping'} title={!transcriptionEnabled?'Transcription is unavailable for this meeting':!joined?'Join the meeting to start transcription':undefined} onClick={()=>void (transcriptRunning?stopTranscript():startTranscript())}><Icon name="transcribe"/><span>{transcriptRunning?'Stop transcript':'Transcribe'}</span></button>}
     {isHost&&!ended&&<button type="button" className="meet-button meet-share-button" disabled={status?.phase!=='open'} aria-expanded={panel==='invite'} onClick={()=>togglePanel('invite')}><Icon name="share"/> <span>Share meeting</span></button>}
    </div>
   </header>
@@ -381,22 +475,31 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   </section>}
   {!joined&&!ended&&<section className="meet-prejoin" aria-label="Meeting prejoin">
    <div className="meet-prejoin-card" data-settings={panel==='settings'}>
-    <div className="meet-preview">
-     <video ref={previewRef} autoPlay playsInline muted hidden={!preview}/>
-     {!preview&&<div className="meet-preview-avatar"><span>{initials(ownName)}</span><p>Camera off</p><small>Camera stays private until you turn it on in the call.</small></div>}
-     <button type="button" className="meet-preview-toggle" disabled={cameraTesting||settingBusy!==null} onClick={()=>void testCamera()}><Icon name={preview?'camera':'camera-off'}/> {preview?'Turn camera preview off':'Check camera'}</button>
+    <div className="meet-prejoin-media">
+     <div className="meet-preview">
+      <video ref={previewRef} autoPlay playsInline muted hidden={!preview}/>
+      {!preview&&<div className="meet-preview-avatar"><span>{initials(ownName)}</span><p>{joinCamera&&pendingJoin?'Camera ready':'Camera off'}</p><small>{pendingJoin?'No media is published before admission.':'Preview is private. Choose what to turn on when you join.'}</small></div>}
+      <div className="meet-prejoin-controls" aria-label="Media when joining">
+       <button type="button" aria-pressed={joinMic} aria-label={joinMic?'Join muted':'Join with microphone on'} disabled={pendingJoin||settingBusy!==null} onClick={()=>setJoinMic(v=>!v)}><Icon name={joinMic?'mic':'mic-off'}/><span>{joinMic?'Mic on':'Mic off'}</span></button>
+       <button type="button" aria-pressed={joinCamera} aria-label={joinCamera?'Join with camera off':'Join with camera on'} disabled={pendingJoin||cameraTesting||settingBusy!==null||effectBusy} onClick={()=>void toggleJoinCamera()}><Icon name={joinCamera?'camera':'camera-off'}/><span>{cameraTesting?'Checking…':joinCamera?'Camera on':'Camera off'}</span></button>
+      </div>
+     </div>
+     {effectField}
     </div>
     <div className="meet-prejoin-details">
      <div className="meet-label">Private meeting</div>
-     <h2>{status?.phase==='waiting'?'You’re in the waiting room':'Ready to join?'}</h2>
-     {role==='guest'&&!status&&<><label className="meet-field-label">Your name<input maxLength={64} value={name} onChange={e=>setName(e.target.value)} placeholder="Enter your name"/></label><button type="button" className="meet-primary" disabled={busy||!name.trim()} onClick={()=>void redeem()}>{busy?'Connecting…':'Enter waiting room'}</button></>}
-     {role==='guest'&&status?.phase==='waiting'&&<p role="status">Waiting for the organizer to admit you.</p>}
-     {(role==='host'&&status?.phase==='open'||role==='guest'&&status?.phase==='admitted')&&<button type="button" className="meet-primary" disabled={busy} onClick={()=>void join()}>{busy?'Joining…':'Join meeting'}</button>}
+     <h2>{pendingJoin&&status?.phase==='waiting'?'You’re in the waiting room':pendingJoin?'Connecting to your meeting':'Ready to join?'}</h2>
+     {role==='guest'&&inviteAvailable&&!status&&<label className="meet-field-label">Your name<input maxLength={64} value={name} disabled={pendingJoin} onChange={e=>setName(e.target.value)} placeholder="Enter your name"/></label>}
+     {role==='guest'&&joinRequested&&status?.phase==='waiting'&&<><p role="status">Waiting for the organizer to admit you.</p><p className="meet-muted">You’ll join automatically when admitted. No second Join button.</p><button type="button" className={btn} disabled={busy} onClick={()=>{clearJoinRequest();setMessage('Automatic joining paused. Select Join meeting when you are ready.');}}>Stop waiting</button></>}
+     {role==='guest'&&!pendingJoin&&status?.phase==='waiting'&&<p>Your invitation is verified. Click Join meeting to wait for admission.</p>}
+     {role==='guest'&&!pendingJoin&&!inviteAvailable&&!status&&<p role="status">{guestAccessChecked?'Open the original invitation from your email in this browser. If your link has already been used elsewhere or expired, ask the organizer for a new invitation.':'Checking your invitation…'}</p>}
+     {((isHost&&status?.phase==='open')||guestCanJoin)&&!(joinRequested&&status?.phase==='waiting')&&<button type="button" className="meet-primary" disabled={pendingJoin||cameraTesting||settingBusy!==null||effectBusy} onClick={()=>void requestJoin()}>{pendingJoin?'Joining…':'Join meeting'}</button>}
      {isHost&&!status&&<p>Preparing your private meeting. Please wait.</p>}
-     <p className="meet-muted">Your microphone and camera start off. You can enable them when you join.</p>
+     <p className="meet-muted">You’ll join {joinMic?'with microphone on':'muted'} and {joinCamera?'camera on':'camera off'}. Your settings apply only after admission.</p>
      {role==='guest'&&<p className="meet-muted">No SETU account is required. Only the organizer can admit invited guests.</p>}
      {isHost&&panel==='invite'&&inviteForm}
      {panel==='settings'&&settingsForm}
+     {panel!=='settings'&&!pendingJoin&&<button type="button" className={btn} onClick={()=>togglePanel('settings')}><Icon name="settings"/> Check microphone, camera and speaker</button>}
     </div>
    </div>
   </section>}
@@ -450,9 +553,9 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
    </section>}
    <footer className="meet-footer" aria-label="Meeting controls">
     <div className="meet-tools-main">
-     <Control icon={mic?'mic':'mic-off'} label={mic?'Mute':'Unmute'} active={!mic} disabled={deviceBusy!==null||settingBusy!==null} onClick={()=>void toggle('microphone',!mic)}/>
-     <Control icon={camera?'camera':'camera-off'} label={camera?'Camera off':'Camera on'} active={!camera} disabled={deviceBusy!==null||settingBusy!==null} onClick={()=>void toggle('camera',!camera)}/>
-     <Control icon="screen" label={sharing?'Stop sharing':'Share screen'} active={sharing} disabled={deviceBusy!==null||settingBusy!==null||!canPresent&&!sharing} onClick={()=>void toggle('screen',!sharing)}/>
+     <Control icon={mic?'mic':'mic-off'} label={mic?'Mute':'Unmute'} active={!mic} disabled={busy||effectBusy||deviceBusy!==null||settingBusy!==null} onClick={()=>void toggle('microphone',!mic)}/>
+     <Control icon={camera?'camera':'camera-off'} label={camera?'Camera off':'Camera on'} active={!camera} disabled={busy||effectBusy||deviceBusy!==null||settingBusy!==null} onClick={()=>void toggle('camera',!camera)}/>
+     <Control icon="screen" label={sharing?'Stop sharing':'Share screen'} active={sharing} disabled={busy||effectBusy||deviceBusy!==null||settingBusy!==null||!canPresent&&!sharing} onClick={()=>void toggle('screen',!sharing)}/>
      <Control icon="phone" label={role==='host'?'End meeting':'Leave'} danger disabled={busy} onClick={()=>void leaveMeeting()}/>
     </div>
     <div className="meet-tools-secondary">
@@ -551,6 +654,11 @@ const meetRoomStyle=`
 .setu-meet-room .meet-preview-avatar{text-align:center;padding:20px 15px 56px;display:grid;place-items:center;gap:8px}
 .setu-meet-room .meet-preview-avatar span,.setu-meet-room .meet-avatar{display:grid;place-items:center;width:clamp(56px,8vw,90px);aspect-ratio:1;border-radius:50%;background:var(--sf-teal-300);color:var(--sf-navy-950);font-size:clamp(23px,3vw,34px);font-weight:650;z-index:1}
 .setu-meet-room .meet-preview-avatar small{font-size:11px;color:var(--sf-navy-100);max-width:270px}
+.setu-meet-room .meet-prejoin-media{min-width:0;display:grid;gap:10px;align-content:start}
+.setu-meet-room .meet-prejoin-controls{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);display:flex;gap:8px;z-index:3}
+.setu-meet-room .meet-prejoin-controls button{min-height:44px;min-width:100px;display:flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--sf-navy-600);background:var(--sf-navy-800);color:white;border-radius:var(--sf-radius-ctl);padding:6px 10px;font-weight:600;white-space:nowrap}
+.setu-meet-room .meet-prejoin-controls button[aria-pressed=true]{background:var(--sf-teal-700);border-color:var(--sf-teal-300)}
+.setu-meet-room .meet-effect-block p{font-size:11px}
 .setu-meet-room .meet-preview-toggle{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);min-height:42px;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--sf-navy-600);border-radius:var(--sf-radius-ctl);background:var(--sf-navy-800);color:white;padding:6px 12px;font-weight:600;white-space:nowrap;z-index:3}
 .setu-meet-room .meet-prejoin-details{min-width:0;display:grid;gap:12px}
 .setu-meet-room .meet-label{font-size:11px;text-transform:uppercase;letter-spacing:.07em;font-weight:650;color:var(--sf-text-accent)}

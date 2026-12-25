@@ -2,6 +2,10 @@ const uid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$
 const proof=/^[A-Za-z0-9_-]{43}$/;
 const headers={'Cache-Control':'private,no-store','X-Robots-Tag':'noindex','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
 const hide=()=>new Response(null,{status:404,headers});
+// Exact legacy and branded authorities share the deployment, not cookies.
+const nativeGuestOrigins=new Set(['https://meet.setuflowcrm.com','https://setu-meet-guest.vercel.app']);
+const acceptsGuestOrigin=(configured,requested)=>Boolean(configured)&&
+  (requested===configured||nativeGuestOrigins.has(configured)&&nativeGuestOrigins.has(requested));
 const cookieName=id=>'__Secure-setu-meet-'+id;
 const shape=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const parseCookie=(req,name)=>{const matches=(req.headers.get('cookie')??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(name+'='));return matches.length===1?matches[0].slice(name.length+1):null;};
@@ -14,7 +18,7 @@ export function multiMeetGuestHttp({env,gateway}){
   try{
    const url=new URL(req.url), origin=env.SETU_WORKSPACE_MEET_GUEST_ORIGIN;
    if(env.VERCEL_ENV!=='production'||env.SETU_WORKSPACE_MEET_GUEST_ENABLED!=='true'||!uid.test(eventId)||
-     !origin||url.origin!==origin||url.protocol!=='https:'||req.method!=='POST'||url.search||
+     !acceptsGuestOrigin(origin,url.origin)||url.protocol!=='https:'||req.method!=='POST'||url.search||
      req.headers.get('origin')!==url.origin||req.headers.get('sec-fetch-site')!=='same-origin'||req.headers.get('content-type')!=='application/json')return hide();
    const b=await body(req);if(!b||typeof b.operation!=='string')return hide();
    const name=cookieName(eventId),session=parseCookie(req,name);

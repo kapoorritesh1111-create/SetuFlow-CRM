@@ -73,7 +73,17 @@ test('actual production Calendar route uses four distinct fragment-only emails, 
   const a=state.attendees.find(x=>x.email===m.to[0]),p=state.proofs.get(a.id);
   assert.match(m.html,new RegExp(guestOrigin+'/join/'+state.event.id+'#invite='+p));
   assert.ok(m.html.includes('/rsvp/'+a.response_token+'?response=accepted'));assert.ok(m.text.includes('/rsvp/'+a.response_token+'?response=accepted'));assert.ok(m.text.includes('#invite='+p));
-  assert.ok(!Buffer.from(m.attachments[0].content,'base64').toString().includes(a.response_token));
+  const ics=Buffer.from(m.attachments[0].content,'base64').toString().replace(/\r\n /g,'');
+  const calendarJoin=guestOrigin+'/join/'+state.event.id;
+  assert.ok(ics.includes('URL:'+calendarJoin));
+  assert.ok(ics.includes('Join meeting: '+calendarJoin));
+  assert.ok(ics.includes('private Join meeting button in your original invitation email'));
+  assert.ok(!ics.includes('#invite='));
+  assert.ok(!ics.includes(state.event.meeting_url));
+  assert.ok(!ics.includes(a.response_token));
+  assert.ok(m.text.includes('first time'));
+  assert.ok(ics.includes(':mailto:'+a.email));
+  for(const other of state.attendees){if(other.id!==a.id)assert.ok(!ics.includes(':mailto:'+other.email));}
   for(const [id,proof] of state.proofs){if(id!==a.id)assert.ok(!m.html.includes(proof));assert.ok(!Buffer.from(m.attachments[0].content,'base64').toString().includes(proof));assert.ok(!JSON.stringify(state.event).includes(proof));assert.ok(!JSON.stringify(data).includes(proof));}
  }
  // Forward a separately created empty native event, preserving one new recipient only.
@@ -112,6 +122,11 @@ test('actual production Calendar route uses four distinct fragment-only emails, 
    assert.ok(ics.includes(':mailto:owner@setuflowcrm.com'));assert.ok(ics.includes(':mailto:'+a.email));assert.equal(mail.key,'calendar-guest/'+id+'/'+a.id+'/1');
    for(const [_,p] of proofs){assert.ok(!ics.includes(p));assert.ok(!mail.html.includes(p));}
    assert.ok(!ics.includes(link));assert.ok(mail.html.includes(guestOrigin));
+   assert.ok(ics.includes('URL:'+guestOrigin+'/join/'+id));
+   assert.ok(ics.includes('Join meeting: '+guestOrigin+'/join/'+id));
+   assert.ok(ics.includes('private Join meeting button in your original invitation email'));
+   assert.ok(!ics.includes('#invite='));
+
  }
  const duplicate=await POST(req(moved));assert.equal((await duplicate.json()).unchanged,true);assert.equal(state.mail.length,8);
  const stale=await POST(req({...moved,title:'Stale edit'}));assert.equal(stale.status,409);assert.equal(state.mail.length,8);

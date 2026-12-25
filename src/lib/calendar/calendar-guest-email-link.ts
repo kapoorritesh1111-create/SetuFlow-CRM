@@ -33,3 +33,29 @@ export function calendarGuestEmailLinkWithShare(input:unknown,approvedGuestOrigi
   u.hash=new URL(invite).hash;
   return u.href;
 }
+
+const nativeGuestOrigins = [
+  'https://meet.setuflowcrm.com',
+  'https://setu-meet-guest.vercel.app',
+] as const;
+
+/** Keep the email's guest pass visible when the reader promotes the ICS
+ * attachment into an invitation card. Match the event and actual mailbox;
+ * never copy this URL into the parsed invitation (which is imported to DB). */
+export function nativeGuestEmailJoinLink(invite: {
+  method: string; uid: string; attendees: Array<{ email: string }>;
+}, mailboxAddress: string, html: string | null | undefined) {
+  const suffix='@setuflowcrm.com';
+  if(invite.method!=='REQUEST'||!invite.uid.endsWith(suffix)||
+     !invite.attendees.some(a=>a.email.toLowerCase()===mailboxAddress.trim().toLowerCase()))return null;
+  const eventId=invite.uid.slice(0,-suffix.length);
+  if(!id.test(eventId)||typeof html!=='string'||html.length>1_000_000)return null;
+  const links=new Set<string>();
+  for(const match of html.matchAll(/\bhref\s*=\s*["']([^"'<>]{1,450})["']/gi)){
+    for(const origin of nativeGuestOrigins){
+      const link=calendarGuestEmailLink(match[1],origin,eventId);
+      if(link)links.add(link);
+    }
+  }
+  return links.size===1?[...links][0]:null;
+}

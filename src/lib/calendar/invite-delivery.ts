@@ -71,7 +71,7 @@ function invitationHtml(event: any, attendee: any, organizerName: string, origin
   const join = event.meeting_url && method === 'REQUEST'
     ? `<p style="margin:20px 0"><a href="${escapeHtml(event.meeting_url)}" style="display:inline-block;padding:11px 16px;background:#0B2E4A;color:white;text-decoration:none;border-radius:8px;font-weight:700">Join meeting</a></p>`
     : '';
-  const guidance = native && method === 'REQUEST' ? '<p style="color:#475569">Join directly from this email. Check your camera and microphone, then wait for the host to admit you. No SETU account is required.</p>' : '';
+  const guidance = native && method === 'REQUEST' ? '<p style="color:#475569">Join directly from this email. Check your camera and microphone, then wait for the host to admit you. No SETU account is required. Your Calendar link can reopen the meeting in this verified browser; use this private email link the first time or if you switch browsers.</p>' : '';
   const title = escapeHtml(event.title);
   return `<div style="font-family:Arial,sans-serif;max-width:620px;color:#0f172a"><h2 style="margin-bottom:10px">${method === 'CANCEL' ? `Cancelled: ${title}` : updated ? `Updated: ${title}` : title}</h2><p style="margin:6px 0;color:#475569">${escapeHtml(native ? nativeRescheduleWhen(event) : formatWhen(event))}</p>${location}${join}${guidance}${responses}<p style="margin-top:22px;color:#64748b">Organized by ${escapeHtml(organizerName)}</p><p style="color:#94a3b8;font-size:12px">Setu Calendar · Calendar invitation attached.</p></div>`;
 }
@@ -308,9 +308,17 @@ export async function deliverCalendarInvitations(options: {
             if(!meetingUrl)return {ok:false};
             mailEvent={...event,meeting_url:meetingUrl};
           }
-          // Keep the bearer at the direct email action. A forwarded event
-          // attachment cannot carry this recipient's one-use join pass.
-          mailIcs=buildIcs({...calendarDefinition,meetingUrl:null,description:null,location:null,
+          // Keep the bearer exclusively in the direct email action. For
+          // production native meetings, the already-validated guest link also
+          // supplies a non-secret Calendar URL (only origin and event path).
+          // Opening this link still requires an independently redeemed guest
+          // session. Never copy the guest fragment, query, RSVP token or host URL.
+          const verifiedGuestUrl=multi?new URL(mailEvent.meeting_url):null;
+          const calendarJoinUrl=verifiedGuestUrl?verifiedGuestUrl.origin+verifiedGuestUrl.pathname:null;
+          const calendarJoinGuidance=calendarJoinUrl
+            ?'Joining for the first time, or from a different browser? Use the private Join meeting button in your original invitation email to verify your invitation. Then you can return via this Calendar link.'
+            :null;
+          mailIcs=buildIcs({...calendarDefinition,meetingUrl:calendarJoinUrl,description:calendarJoinGuidance,location:null,
             attendees:icsAttendees.filter(a=>a.email===email)},method);
         }
         if(outside)outsideSubmissionAttempted=true;
@@ -322,6 +330,7 @@ export async function deliverCalendarInvitations(options: {
           html: invitationHtml(mailEvent, attendee, organizerName, origin, method,Boolean(outside),multi,nativeReschedule),
           ...(multi&&outside?{text:[nativeReschedule?'Updated: '+mailEvent.title:mailEvent.title,nativeRescheduleWhen(mailEvent),
             'Join meeting: '+mailEvent.meeting_url,
+            'Use this private email link the first time, or when joining from a different browser. The Calendar link reopens the meeting in your verified browser.',
             'Accept: '+origin+'/rsvp/'+attendee.response_token+'?response=accepted',
             'Tentative: '+origin+'/rsvp/'+attendee.response_token+'?response=tentative',
             'Decline: '+origin+'/rsvp/'+attendee.response_token+'?response=declined',

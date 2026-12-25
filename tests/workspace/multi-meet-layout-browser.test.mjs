@@ -118,9 +118,9 @@ test('actual shared room mobile/desktop: private invite, presentation-first gall
   await gp.goto(origin+'/guest#invite='+invite);
   await gp.getByLabel('Your name').fill('Guest');await capture(gp,'mobile-prejoin');
   assert.equal(await gp.getByRole('button',{name:'Share meeting'}).count(),0);assert.ok(!gp.url().includes(invite));
-  await gp.getByRole('button',{name:'Enter waiting room'}).click();await gp.getByText('Waiting for the organizer to admit you.').waitFor();
-  await hp.getByRole('button',{name:'Admit'}).click();await gp.getByRole('button',{name:'Join meeting'}).waitFor();
-  await gp.getByRole('button',{name:'Join meeting'}).click();await gp.getByRole('button',{name:'Unmute'}).waitFor();
+  await gp.getByRole('button',{name:'Join meeting'}).click();await gp.getByText('Waiting for the organizer to admit you.').waitFor();
+  await hp.getByRole('button',{name:'Admit'}).click();await gp.getByRole('button',{name:'Unmute'}).waitFor();
+  assert.equal(await gp.getByRole('button',{name:'Join meeting'}).count(),0);
   assert.equal(await gp.getByRole('button',{name:'Share meeting'}).count(),0);await fit(gp);
   await gp.evaluate(()=>window.__present(true));
   const mobileScreen=gp.locator('[data-meet-source="presentation"]');const mb=await mobileScreen.boundingBox(),cb=await gp.locator('.meet-gallery [data-meet-tile="camera"]').first().boundingBox();

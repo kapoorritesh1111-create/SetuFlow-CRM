@@ -88,13 +88,23 @@ export function hardwareDeviceId(track?:MediaStreamTrack|null):string|undefined{
  const id=track?.getSettings?.().deviceId;
  return validMeetDeviceId(id)&&id!==''&&id!=='default'?id:undefined;
 }
+// Native browser/OS background processing is optional. Never infer success
+// from a CSS filter or a recognized constraint alone. A selected blur is
+// accepted only when the acquired camera track confirms the setting.
+export type MeetCameraPreference='none'|'blur';
+export function canUseNativeMeetBlur(mediaDevices=globalThis.navigator?.mediaDevices){
+ return (mediaDevices?.getSupportedConstraints?.() as (MediaTrackSupportedConstraints&{backgroundBlur?:boolean})|undefined)?.backgroundBlur===true;
+}
+export function hasNativeMeetBlur(track:MediaStreamTrack){return (track.getSettings?.() as (MediaTrackSettings&{backgroundBlur?:boolean})|undefined)?.backgroundBlur===true;}
 /** Opens a local-only test stream. No published or shared track. */
-export async function openMeetDevicePreview(kind:'audioinput'|'videoinput',id:string,mediaDevices=globalThis.navigator?.mediaDevices){
+export async function openMeetDevicePreview(kind:'audioinput'|'videoinput',id:string,mediaDevices=globalThis.navigator?.mediaDevices,blur=false){
+ if(blur&&(kind!=='videoinput'||!canUseNativeMeetBlur(mediaDevices)))throw Error('Background blur unavailable');
  if(!mediaDevices?.getUserMedia||!validMeetDeviceId(id))throw Error('Device unavailable');
  const constraint=id&&id!=='default'?{deviceId:{exact:id}}:true;
- const stream=await mediaDevices.getUserMedia(kind==='audioinput'?{audio:constraint,video:false}:{audio:false,video:constraint});
+ const video=blur?{...(typeof constraint==='object'?constraint:{}),backgroundBlur:{exact:true}}:constraint;
+ const stream=await mediaDevices.getUserMedia(kind==='audioinput'?{audio:constraint,video:false}:{audio:false,video});
  const tracks=stream.getTracks(),matching=kind==='audioinput'?stream.getAudioTracks():stream.getVideoTracks();
- if(matching.length!==1||matching[0].readyState!=='live'||typeof constraint!=='boolean'&&hardwareDeviceId(matching[0])!==id){
+ if(matching.length!==1||matching[0].readyState!=='live'||typeof constraint!=='boolean'&&hardwareDeviceId(matching[0])!==id||blur&&!hasNativeMeetBlur(matching[0])){
   tracks.forEach(t=>t.stop());throw Error('Selected device could not be confirmed');
  }
  tracks.filter(t=>t!==matching[0]).forEach(t=>t.stop());

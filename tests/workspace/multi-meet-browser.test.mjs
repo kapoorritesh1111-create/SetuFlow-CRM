@@ -93,7 +93,7 @@ test('visible organizer and fresh guest browser: schedule, lobby, admit, transcr
   await hp.goto(url+'/meet/event/'+event);await hp.getByRole('button',{name:'Join meeting'}).click();assert.equal(hostJoined,true);
   await gp.goto(url+'/join/'+event+'#invite='+invite);
   await gp.getByLabel('Your name').fill('Guest');assert.ok(!gp.url().includes(invite));
-  await gp.getByRole('button',{name:'Enter waiting room'}).click();
+  await gp.getByRole('button',{name:'Join meeting'}).click();
   await gp.getByText('Waiting for the organizer to admit you.').waitFor();
   assert.equal(await gp.getByRole('button',{name:'Join meeting'}).count(),0);
   // Start while the one guest is neither admitted nor connected. No approval.
@@ -101,10 +101,12 @@ test('visible organizer and fresh guest browser: schedule, lobby, admit, transcr
   await hp.getByText(/capturing ·/).waitFor();
   assert.equal(noticeReports,0);
   assert.equal(await gp.getByRole('heading',{name:'This meeting is being transcribed'}).count(),0);
+  const ackResponse=gp.waitForResponse(r=>r.url().includes('/api/meet/')&&r.ok()&&r.request().postDataJSON()?.operation==='ack');
   await hp.getByRole('button',{name:'Admit'}).click();
   const heading=gp.getByRole('heading',{name:'This meeting is being transcribed'});
   await heading.waitFor();
-  assert.equal(noticeReports,0); // late guest gets pre-join information, not a receipt.
+  // Joining is automatic; no separate acknowledgment or Join button.
+  assert.equal(await gp.getByRole('button',{name:'Join meeting'}).count(),0);
   assert.equal(await gp.getByRole('button',{name:'OK, understood'}).count(),0);
   for(const dark of [false,true]){
    await gp.evaluate(on=>document.documentElement.classList.toggle('dark',on),dark);
@@ -112,8 +114,7 @@ test('visible organizer and fresh guest browser: schedule, lobby, admit, transcr
    assert.ok(await contrast(heading)>=4.5);
    assert.ok(await contrast(hp.getByRole('button',{name:'Stop transcript'}))>=4.5);
   }
-  await gp.bringToFront();await gp.getByRole('button',{name:'Join meeting'}).click();
-  await gp.waitForResponse(r=>r.url().includes('/api/meet/')&&r.ok()&&r.request().postDataJSON()?.operation==='ack');
+  await gp.bringToFront();await ackResponse;
   assert.equal(noticeReports,1);await heading.waitFor();
   await gp.getByText('To keep your speech out',{exact:false}).waitFor();
   await hp.getByRole('button',{name:'Raise hand'}).click();

@@ -3,6 +3,7 @@ import { mailOrganizerContext, MailAccessError, MAIL_MESSAGE_FIELDS } from '@/li
 import { isMailId } from '@/lib/mail/organization';
 import { sanitizeMailHtml, plainTextToMailHtml } from '@/lib/mail/safe-html';
 import { incomingInviteCardHtml, parseIncomingMailInvite } from '@/lib/calendar/incoming-mail-invite';
+import { nativeGuestEmailJoinLink } from '@/lib/calendar/calendar-guest-email-link';
 export const dynamic = 'force-dynamic';
 const RESEND_API = 'https://api.resend.com';
 const ATTACHMENT_BUCKET = 'setu-mail-attachments';
@@ -50,7 +51,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
         const {data:existing}=await ctx.db.from('calendar_events').select('id,status,meeting_metadata').eq('organization_id',ctx.organizationId).eq('owner_user_id',ctx.userId).contains('meeting_metadata',{source_ics_uid:invite.uid}).limit(1).maybeSingle();
         const response=existing?.meeting_metadata?.source_ics_response||null;
         calendarInvite={...invite,response,eventId:existing?.id||null};
-        calendarCard=incomingInviteCardHtml({invite,messageId:params.id,attachmentId:calendarAttachment.id,mailboxId:ctx.mailbox.id,mailboxAddress:ctx.mailbox.address,response});
+        calendarCard=incomingInviteCardHtml({invite,messageId:params.id,attachmentId:calendarAttachment.id,mailboxId:ctx.mailbox.id,mailboxAddress:ctx.mailbox.address,response,privateJoinUrl:nativeGuestEmailJoinLink(invite,ctx.mailbox.address,messageFields.html_body)});
       }
     }
     const htmlBody=calendarCard ? calendarCard : (sanitizeMailHtml(messageFields.html_body)||null);

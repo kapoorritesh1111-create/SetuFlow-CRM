@@ -33,3 +33,27 @@ test('distinct fragment proofs exchange into event-scoped HttpOnly cookies, no c
  const leave=await post(a,{operation:'leave'},cookieA);assert.equal(leave.status,200);assert.ok(leave.headers.get('set-cookie').includes('Max-Age=0'));
  assert.equal(seen.length,4);
 });
+
+test('legacy and branded hosts are both exact accepted origins with separate host-only cookies',async()=>{
+ const legacy='https://setu-meet-guest.vercel.app',brand='https://meet.setuflowcrm.com';
+ const event=randomUUID(), guest=randomUUID(), session=token(), invite=token();
+ for(const configured of [legacy,brand]){
+  let seen=0;
+  const handle=multiMeetGuestHttp({env:{VERCEL_ENV:'production',SETU_WORKSPACE_MEET_GUEST_ENABLED:'true',SETU_WORKSPACE_MEET_GUEST_ORIGIN:configured},
+   gateway:async(_req,x)=>{seen++;return x.operation==='redeem'?{guestId:guest,phase:'waiting',session}:{guestId:guest,phase:'admitted'};}});
+  const call=(host,origin,body,cookie='')=>handle(new Request(host+'/api/meet/'+event,{method:'POST',headers:{origin,'sec-fetch-site':'same-origin','content-type':'application/json',cookie},body:JSON.stringify(body)}),event);
+  for(const host of [legacy,brand]){
+   const r=await call(host,host,{operation:'redeem',invite,name:'Guest'});
+   assert.equal(r.status,200);
+   const cookie=r.headers.get('set-cookie');
+   assert.doesNotMatch(cookie,/\bDomain=/i);
+   assert.match(cookie,/Secure; HttpOnly; SameSite=Strict/);
+   assert.equal((await call(host,host,{operation:'status',input:{}})).status,404);
+   assert.equal((await call(host,host,{operation:'status',input:{}},cookie.split(';')[0])).status,200);
+  }
+  for(const host of ['https://meet.setuflowcrm.com.evil.invalid','https://meet.setuflowcrm.com:9443','https://evil.invalid'])
+   assert.equal((await call(host,host,{operation:'redeem',invite,name:'Guest'})).status,404);
+  assert.equal((await call(brand,legacy,{operation:'redeem',invite,name:'Guest'})).status,404);
+  assert.equal(seen,4);
+ }
+});
