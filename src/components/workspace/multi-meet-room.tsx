@@ -59,6 +59,22 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   void tick();const timer=setInterval(tick,1200);
   return()=>{alive=false;clearInterval(timer);};
  },[path,role,joined,ended,attempt,capture]);
+ // Once ordinary media closes, the organizer may still need to wait for
+ // finalization. Poll only that exact attempt, and stop on a durable outcome.
+ useEffect(()=>{
+  if(role!=='host'||!ended||!attempt||!transcriptionEnabled||['saved','failed','unconfirmed'].includes(capturePhase))return;
+  let alive=true,running=false;const deadline=Date.now()+3*60_000;
+  const tick=async()=>{
+   if(running)return;
+   if(Date.now()>deadline){if(alive)setCapturePhase('unconfirmed');return;}
+   running=true;
+   try{const t=await call('transcript_status',{attemptId:attempt});
+    if(alive&&t?.attemptId===attempt)setCapturePhase(t.phase);
+   }catch{}finally{running=false;}
+  };
+  void tick();const timer=setInterval(tick,2500);
+  return()=>{alive=false;clearInterval(timer);};
+ },[path,role,ended,attempt,transcriptionEnabled,capturePhase]);
  // Report that the informational notice has been visibly rendered. This is
  // not an affirmative approval, and it never gates the host or other inputs.
  useEffect(()=>{
@@ -123,7 +139,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  }
  async function stopTranscript(){
   if(!attempt)return;capture?.finish();
-  const r=await call('transcript_stop',{attemptId:attempt});if(r){setCapturePhase('stopping');}else setMessage('Transcript stop not confirmed; retry.');
+  const r=await call('transcript_stop',{attemptId:attempt});if(r){setCapturePhase(r.phase==='failed'?'failed':'stopping');}else setMessage('Transcript stop not confirmed; retry.');
  }
  return <main className="mx-auto max-w-6xl space-y-4 bg-surface-app p-4 text-content-primary">
   <header><h1 className="text-2xl font-semibold">{title||'SETU Meet'}</h1><p className="text-sm">{joined?people.length+' in meeting':ended?'Meeting ended':role==='host'?'Organizer':'Guest access'}</p></header>
@@ -157,6 +173,14 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   {joined&&showChat&&<section aria-label="Meeting chat" className="rounded-xl border border-line bg-surface-1 p-4 space-y-3"><h2 className="font-semibold">Meeting chat</h2><p className="text-xs text-content-secondary">Messages are shared only in this live meeting.</p><ul className="max-h-64 overflow-y-auto space-y-2" aria-live="polite">{activity.messages.map(m=><li key={m.id}><strong>{m.name}:</strong> <span className="break-words">{m.text}</span></li>)}</ul><form className="flex gap-2" onSubmit={e=>{e.preventDefault();void sendChat();}}><input aria-label="Chat message" className="min-w-0 flex-1 rounded-lg border border-line bg-surface-1 px-3 text-content-primary" maxLength={messageLimit} value={chat} onChange={e=>setChat(e.target.value)} /><button className={btn} disabled={!chat.trim()}>Send</button></form></section>}
   {role==='host'&&!ended&&<section className="rounded-xl border border-line bg-surface-1 p-4"><h2 className="font-semibold">Waiting room and participants</h2>{status?.guests?.filter(g=>g.phase==='waiting'||g.phase==='admitted').map(g=><div key={g.guestId} className="flex justify-between items-center gap-2 py-2"><span>{g.name||'Guest'} · {g.phase}</span><button className={btn} onClick={()=>void call(g.phase==='waiting'?'admit':'revoke',{guestId:g.guestId})}>{g.phase==='waiting'?'Admit':'Remove'}</button></div>)}</section>}
   {joined&&transcriptionEnabled&&role==='host'&&<section className="rounded-xl border border-line bg-surface-1 p-4"><h2 className="font-semibold">SETU Transcribe</h2><p className="text-sm">Transcript only. No audio or video recording is saved.</p><p aria-live="polite">{capturePhase} · {inputPhase}</p>{['off','saved','failed'].includes(capturePhase)?<button className={btn} onClick={()=>void startTranscript()}>Start transcript</button>:<button disabled={capturePhase==='stopping'} className={btn} onClick={()=>void stopTranscript()}>Stop transcript</button>}</section>}
-  {ended&&<p>You may close this tab. {role==='host'?'The transcript is saved privately when processing completes.':''}</p>}
+  {ended&&<section className="space-y-2 rounded-xl border border-line bg-surface-1 p-4">
+   <p>Meeting ended.</p>
+   {role==='host'&&attempt&&<div aria-live="polite">
+     {capturePhase==='saved'?<p>Transcript saved privately in Drive → Meetings. <a className="underline" href="/mail/workspace/drive">Open Drive</a> and choose Meetings.</p>:
+      capturePhase==='failed'?<p role="alert">No transcript was saved for this meeting. Check your meeting connection and try again.</p>:
+      capturePhase==='unconfirmed'?<p role="status">Final save status could not be verified. Check Drive → Meetings later.</p>:
+      <p>Finishing transcription. Keep this tab open to see whether saving succeeds.</p>}
+   </div>}
+  </section>}
  </main>;
 }

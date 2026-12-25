@@ -24,7 +24,11 @@ export function multiMeetCallGateway({rpc,verifyWorkload,provider,transcript,ena
    if(role==='host'&&shape(b,['eventId','organizationId','ownerId','operation','input'])&&[b.eventId,b.organizationId,b.ownerId].every(x=>uuid.test(x))){
     if(!['open','status','invite','admit','revoke','join','close','transcript_start','transcript_status','transcript_stop','transcript_input'].includes(b.operation))return hidden();
     if(b.operation==='open'&&(shape(b.input,[])||shape(b.input,['name'])))return response(await host(b,'open',{name:b.input.name??'Organizer'}));
-    const r=await host(b,'status');if(!r||r.ownerId!==b.ownerId||r.organizationId!==b.organizationId||r.eventId!==b.eventId)return hidden();
+    // Transcript result is independent of call admission and expiry, but
+   // only this exact authenticated organizer may read its own attempt.
+   if(transcript&&b.operation==='transcript_status'&&shape(b.input,['attemptId']))
+     return response(await transcript.status({eventId:b.eventId,organizationId:b.organizationId,ownerId:b.ownerId},b.input.attemptId));
+   const r=await host(b,'status');if(!r||r.ownerId!==b.ownerId||r.organizationId!==b.organizationId||r.eventId!==b.eventId)return hidden();
     if(b.operation==='status'&&shape(b.input,[]))return response(r);
     if(r.phase!=='open')return hidden();
     if(b.operation==='invite'&&shape(b.input,['attendeeId'])&&uuid.test(b.input.attendeeId)){
@@ -34,7 +38,7 @@ export function multiMeetCallGateway({rpc,verifyWorkload,provider,transcript,ena
     }
     if(now()<r.opensAt||now()>=r.endsAt)return hidden();
     if(transcript&&b.operation==='transcript_start'&&shape(b.input,[]))return response(await transcript.start(scope(b.eventId,r)));
-    if(transcript&&['transcript_status','transcript_stop'].includes(b.operation)&&shape(b.input,['attemptId']))return response(await transcript[b.operation==='transcript_status'?'status':'stop'](scope(b.eventId,r),b.input.attemptId));
+    if(transcript&&b.operation==='transcript_stop'&&shape(b.input,['attemptId']))return response(await transcript.stop(scope(b.eventId,r),b.input.attemptId));
     if(transcript&&b.operation==='transcript_input'&&shape(b.input,['attemptId','op','data']))return response(await transcript.input(scope(b.eventId,r),b.ownerId,b.input.attemptId,b.input.op,b.input.data));
     if(b.operation==='join'&&shape(b.input,['name'])){
       const grant=await provider.hostToken(scope(b.eventId,r),b.input.name);

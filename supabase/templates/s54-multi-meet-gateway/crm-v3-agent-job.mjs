@@ -1,13 +1,15 @@
+import {randomUUID} from 'node:crypto';
 import {runSelectivePreview} from './selective-entry-v3.mjs';
 
 const callback='https://sjzfzloggabsmcuxktnl.supabase.co/functions/v1/setu-workspace-meet-v3/crm-transcript-worker';
-const operations={'claim-selective-input':'claim','read-selective-input':'state',
-  'selective-input-stopped':'stopped','finish-selective-input':'finalize'};
-/** Called by the named preview agent's job entry only. No provider secret is
- * exposed to this client and metadata is never a network destination. */
-export async function handleCrmV3TranscriptJob({job,stage,slotPurpose,providerOrigin,openMedia,openRecognition,fetcher=fetch,wait=ms=>new Promise(r=>setTimeout(r,ms))}){
- // LiveKit's free default slot is labeled production. Never infer permission
- // from that label: it is accepted only with the explicit preview-only marker.
+const operations={'claim-selective-input':'claim','selective-input-started':'ready','read-selective-input':'state',
+  'selective-input-stopped':'stopped','finish-selective-input':'finalize','discard-selective-input':'abandon'};
+const safeStages=new Set(['claim','private-room-connect','ready','initial-authority','capture-authority','finalize','no-speech','complete']);
+const safeResults=new Set(['start','retry','ok','failed']);
+const defaultDiagnostic=event=>{process.stderr.write(JSON.stringify({event:'setu-v3-transcript-stage',...event})+'\n');};
+/** Called by the named managed agent. No provider secret is exposed in logs
+ * or used as a URL. A retry uses the same nonce, never another worker claim. */
+export async function handleCrmV3TranscriptJob({job,stage,slotPurpose,providerOrigin,openMedia,openRecognition,fetcher=fetch,wait=ms=>new Promise(r=>setTimeout(r,ms)),diagnostic=defaultDiagnostic}){
  const allowed=stage==='production'&&slotPurpose==='multi-meet-v3-verified';
  if(!allowed||job?.agentName!=='setu-transcribe-v3'||!/^RM_[a-zA-Z0-9]{3,96}$/.test(job.roomSid??'')||
    typeof job.metadata!=='string'||job.metadata.length>1700)return false;
@@ -18,25 +20,49 @@ export async function handleCrmV3TranscriptJob({job,stage,slotPurpose,providerOr
     !/^[A-Za-z0-9_-]{1,1500}\.[A-Za-z0-9_-]{43}$/.test(parsed.capability))return false;
   token=parsed.capability;
  }catch{return false;}
- let claim=null, attempted=false;
- async function call(payload){
-  const op=operations[payload.action];
-  if(!op)return payload.action==='selective-input-started'&&claim&&payload.attemptId===claim.attemptId&&payload.run===claim.providerRun;
-  if(op==='claim'){if(attempted)throw Error('One worker claim per job');attempted=true;}
-  else if(!claim||payload.attemptId!==claim.attemptId||payload.run!==claim.providerRun)return null;
-  const data=op==='finalize'?{runId:claim.providerRun,stopRevision:payload.stopRevision,document:payload.document}:
-    op==='stopped'?{runId:claim.providerRun,stopRevision:payload.stopRevision}:op==='state'?{runId:claim.providerRun}:{};
+ const report=(stage,result)=>{if(safeStages.has(stage)&&safeResults.has(result)){try{diagnostic({stage,result});}catch{}}};
+ let claim=null,attempted=false;
+ const claimRunId=randomUUID();
+ async function request(op,data,ms){
   const r=await fetcher(callback,{method:'POST',redirect:'error',cache:'no-store',
-    signal:AbortSignal.timeout(op==='finalize'?16000:op==='state'?480:2200),
+    signal:AbortSignal.timeout(ms),
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Setu-Worker-Operation':op},
     body:JSON.stringify(data)});
-  if(!r.ok){if(op==='claim')throw Error('Worker claim unavailable');return null;}
-  const result=await r.json();
+  if(!r.ok)return null;
+  return r.json();
+ }
+ async function call(payload){
+  const op=operations[payload.action];
+  if(!op)return null;
   if(op==='claim'){
-   if(result?.roomSid!==job.roomSid||result?.providerOrigin!==providerOrigin)throw Error('Wrong capture room');
-   claim=result;
+   if(attempted)throw Error('One worker claim per job');
+   attempted=true;
+   // A response can be lost after the database committed the claim. Both
+   // attempts carry one stable nonce, and the gateway rejects a rival worker.
+   for(let i=0;i<2;i++){
+    try{
+     const result=await request(op,{runId:claimRunId},5500);
+     if(result){
+      if(result.roomSid!==job.roomSid||result.providerOrigin!==providerOrigin||result.providerRun!==claimRunId)return null;
+      claim=result;return result;
+     }
+    }catch{}
+    if(i===0){report('claim','retry');await new Promise(r=>setTimeout(r,200));}
+   }
+   return null;
   }
+  if(!claim||payload.attemptId!==claim.attemptId||payload.run!==claim.providerRun)return null;
+  const data=op==='finalize'?{runId:claim.providerRun,stopRevision:payload.stopRevision,document:payload.document}:
+    op==='stopped'?{runId:claim.providerRun,stopRevision:payload.stopRevision}:{runId:claim.providerRun};
+  if(op==='ready'){
+   for(let i=0;i<2;i++){
+    try{if(await request(op,data,3500)===true)return true;}catch{}
+    if(i===0){report('ready','retry');await new Promise(r=>setTimeout(r,150));}
+   }
+   return false;
+  }
+  const result=await request(op,data,op==='finalize'?16000:op==='state'?(payload.initial?1800:480):2200);
   return op==='finalize'?result?.saved===true:result;
  }
- return runSelectivePreview({providerOrigin,call,openMedia,openRecognition,wait,inputPolicy:'fresh-publication-v1'});
+ return runSelectivePreview({providerOrigin,call,openMedia,openRecognition,wait,inputPolicy:'fresh-publication-v1',report});
 }

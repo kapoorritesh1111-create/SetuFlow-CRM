@@ -63,7 +63,7 @@ export function createPrivateTranscriptLiveKit({env,sdk,now=Date.now,authorizedM
   // Call only inside a successful atomic or idempotent start reservation.
   async startAuthorized(binding){
     const scope=scopeOf(binding);if(!scope)return null;
-    const row=await provider.createRoom({name:scope.name,metadata:scope.tag,emptyTimeout:20,departureTimeout:5,maxParticipants:6});
+    const row=await provider.createRoom({name:scope.name,metadata:scope.tag,emptyTimeout:authorizedMode==='multi-meet-v3'?45:20,departureTimeout:5,maxParticipants:6});
     const ref={name:scope.name,sid:row?.sid};
     return await current(binding,ref)?ref:null;
   },

@@ -48,7 +48,9 @@ export function multiTranscriptControl({rpc,provider,callProvider,secret,submit,
   try{const dispatch=await submit(c.roomName,'setu-transcribe-v3',JSON.stringify({capability:sign(c)}));if(dispatch?.id)await worker(c,'confirm',{roomName:c.roomName,roomSid:c.roomSid,dispatchId:dispatch.id});}catch{}
   return {attemptId,phase:'awaiting',expiresAt:c.captureEndsAt};
  },
- async status(s,attemptId){if(!enabled()||!uid.test(attemptId))return null;const a=await worker({...s,attemptId},'lookup');return a?{attemptId,phase:a.phase==='capturing'?(a.workerReady?'capturing':'awaiting'):a.phase,driveId:a.objectId,expiresAt:a.captureEndsAt}:null;},
+ // Owner-only result, including after the call closes or expires. The
+ async status(s,attemptId){if(!enabled()||!uid.test(attemptId))return null;
+   return rpc('setu_workspace_meet_transcript_result_v3',{ev:s.eventId,org:s.organizationId,actor:s.ownerId,att:attemptId});},
  async stop(s,attemptId){
   if(!enabled()||!uid.test(attemptId))return null;
   const stopped=await host(s,'stop',{attemptId});
@@ -96,21 +98,38 @@ export function multiTranscriptControl({rpc,provider,callProvider,secret,submit,
   return null;
  },
  async worker(token,op,data){
-  if(!enabled()||!['claim','state','stopped','finalize'].includes(op))return null;
-  const s=verify(token,op==='stopped'||op==='finalize');if(!s)return null;
+  if(!enabled()||!['claim','ready','state','stopped','finalize','abandon'].includes(op))return null;
+  const s=verify(token,['stopped','finalize','abandon'].includes(op));if(!s)return null;
   let row=await pinned(s);if(!row)return null;
   const binding=privateScope(s),ref=room(s);
   const scope={organizationId:s.organizationId,meetingId:s.eventId,roomId:s.roomSid};
-  if(op==='claim'&&shape(data,[])){
-   const runId=randomUUID();
+  if(op==='claim'&&(shape(data,[])||shape(data,['runId'])&&uid.test(data.runId))){
+   // New workers generate one nonce per dispatch job and reuse it only for
+   // a lost claim response. A different worker or a stopped/ready run is denied.
+   const runId=data.runId??randomUUID();
+   if(row.phase!=='submitting'&&!(row.phase==='capturing'&&!row.workerReady&&row.workerRun===runId))return null;
    // Actual provider verifies HMAC room metadata and server-observed room ID
    // before minting narrow subscribe-only token.
    const grant=await provider.issueSubscriber({workerId:binding.workerId,rehearsalId:s.eventId,providerOrigin:provider.providerOrigin},{providerBinding:binding,providerRoom:ref,attemptId:s.attemptId,roomSid:s.roomSid,providerRun:runId});
-   if(!grant||await worker(s,'claim',{roomName:s.roomName,roomSid:s.roomSid,runId})!==true)return null;
+   if(!grant)return null;
+   if(row.phase==='submitting'){
+    const acquired=await worker(s,'claim',{roomName:s.roomName,roomSid:s.roomSid,runId});
+    if(acquired!==true){const x=await pinned(s);if(!x||x.phase!=='capturing'||x.workerReady||x.workerRun!==runId)return null;}
+   }
+   const latest=await pinned(s);
+   if(!latest||latest.phase!=='capturing'||latest.workerReady||latest.workerRun!==runId)return null;
    return {...grant,scope,roomSid:s.roomSid,attemptId:s.attemptId,epoch:s.roomRevision,providerRun:runId,inputPolicy:'fresh-publication-v1',language:'en',expiresAt:s.captureEndsAt};
   }
   if(!uid.test(data?.runId)||data.runId!==row.workerRun)return null;
   let base=common(s,row);
+  if(op==='abandon'&&shape(data,['runId'])){
+   const abandoned=await rpc('setu_workspace_meet_transcript_abandon_v3',{ev:s.eventId,org:s.organizationId,actor:s.ownerId,att:s.attemptId,run:row.workerRun,roomname:s.roomName,roomsid:s.roomSid});
+   if(abandoned===true)await provider.closeAuthorized(binding,ref).catch(()=>false);
+   return abandoned===true;
+  }
+  // Explicit readiness is idempotent and only accepted after the narrow
+  // subscriber has connected; the worker cannot resume after a host stop.
+  if(op==='ready'&&shape(data,['runId']))return row.phase==='capturing'&&(row.workerReady||await worker(s,'ready',base)===true)?true:null;
   if(op==='state'&&shape(data,['runId'])){
    if(!row.workerReady&&await worker(s,'ready',base)!==true)return null;
    const state=await worker(s,'state',base);

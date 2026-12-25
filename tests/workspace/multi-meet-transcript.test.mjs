@@ -16,6 +16,8 @@ test('multi-room actual SQL, gateway and managed worker: host-only and host+gues
  const rpc=async(name,a)=>{
   let vals=[a.ev];
   if(name.includes('_guest_'))vals.push(a.op,a.proof,JSON.stringify(a.data));
+  else if(name.includes('_transcript_result_'))vals.push(a.org,a.actor,a.att);
+  else if(name.includes('_transcript_abandon_'))vals.push(a.org,a.actor,a.att,a.run,a.roomname,a.roomsid);
   else{vals.push(a.org,a.actor);if(name.includes('_worker_')||name.includes('_input_')) vals.push(a.att);if(name.includes('_input_'))vals.push(a.participant);vals.push(a.op,JSON.stringify(a.data));}
   return (await db.query('select public.'+name+'('+vals.map((_,i)=>'$'+(i+1)).join(',')+') as x',vals)).rows[0].x;
  };
@@ -31,7 +33,7 @@ test('multi-room actual SQL, gateway and managed worker: host-only and host+gues
     roomSid:ref.sid,identity:'setu-caption-'+hash(JSON.stringify([s.rehearsalId,s.attemptId,s.callIdentity,s.callParticipantSid,s.connectionEpoch])).slice(0,35),
     participantSid:'PA_cap'+scope.meetingId.replaceAll('-',''),tracks:[{sid:'TR_cap'+scope.meetingId.replaceAll('-',''),name:pubByEvent.get(scope.meetingId)}]
   }:null;},closeAuthorized:async()=>true};
- const callProvider={derive:s=>({name:'setu-ext-'+s.organizationId+'-'+s.eventId+'-'+s.revision}),
+ const callProvider={close:async()=>true,derive:s=>({name:'setu-ext-'+s.organizationId+'-'+s.eventId+'-'+s.revision}),
   observe:async(s,p)=>activeCall.get(s.eventId)?.get(p)??null,
   observeActive:async s=>activeCall.get(s.eventId)??null};
  const driveFor=async(org,owner)=>createTranscriptDrive({maxEndMs:30*60_000,ownerEntitled:async(o,u)=>o===org&&u===owner,files:{
@@ -56,6 +58,7 @@ test('multi-room actual SQL, gateway and managed worker: host-only and host+gues
  create table public.organization_member_product_access(organization_id uuid,user_id uuid,mail_enabled bool);`);
  await db.exec(readFileSync('supabase/migrations/20261223185142_s54_multi_meet_private_prod.sql','utf8'));
  await db.exec(readFileSync('supabase/templates/s54_active_transcript_notice_candidate.sql','utf8'));
+ await db.exec(readFileSync('supabase/templates/s54_transcript_terminal_status_candidate.sql','utf8'));
  for(const role of ['anon','authenticated']){
   const acl=(await db.query("select has_function_privilege($1,'public.setu_workspace_meet_guest_v3(uuid,text,text,jsonb)','execute') f, has_table_privilege($1,'workspace_meet_private.notice_receipts','select') t",[role])).rows[0];
   assert.deepEqual(acl,{f:false,t:false});
@@ -165,6 +168,14 @@ test('multi-room actual SQL, gateway and managed worker: host-only and host+gues
   assert.equal(await drive.reopen({...actor,guest:true},row.objectId),null);
   const guru=createTranscriptGuru({drive,getProvider:()=>({name:'synthetic',configured:()=>true,invoke:async()=>({ok:true,data:{summary:'Synthetic summary',highlights:['Next steps'],evidence:[1]}})}),providerApproved:async()=>true});
   assert.equal((await guru(actor,row.objectId,'summary')).sent,false);
+  assert.equal((await host(s,'close')).closed,true);
+  const afterClose=await host(s,'transcript_status',{attemptId:s.attempt});
+  assert.equal(afterClose.phase,'saved');assert.equal(afterClose.driveId,row.objectId);
+  await db.query("update calendar_events set ends_at=now()-interval '1 second' where id=$1",[s.eventId]);
+  assert.equal((await host(s,'transcript_status',{attemptId:s.attempt})).phase,'saved');
+  assert.equal(await host({...s,ownerId:randomUUID()},'transcript_status',{attemptId:s.attempt}),null);
+  assert.equal(await host({...s,organizationId:randomUUID()},'transcript_status',{attemptId:s.attempt}),null);
+  assert.equal(await host(s,'transcript_status',{attemptId:randomUUID()}),null);
  }
  assert.equal(objects.size,2);
  // A deployment rollback must not delete the durable notice evidence.
