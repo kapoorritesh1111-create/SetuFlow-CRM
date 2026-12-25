@@ -32,6 +32,7 @@ import {
   readInboundWorkspaceV2,
 } from '@/features/integrations/interakt/workspace-v2';
 import { clearStarkInboundReview, markStarkInboundBadInquiry, setStarkInboundReview } from '@/features/integrations/interakt/inbound-actions';
+import { canReadPendingInteraktAssignment } from '@/features/integrations/interakt/pending-assignment-access';
 import { getWorkspaceRenderAccess } from '@/lib/workspace/render-access';
 
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
@@ -238,6 +239,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const isStark = workspace.organization.id === STARK_PACKMATE_ORG_ID || String(workspace.organization.slug ?? '').toLowerCase() === STARK_PACKMATE_SLUG;
   if (!isStark) return <WorkspaceState eyebrow="Leads · Inbound" title="Inbound connector not enabled" description="The inbound qualification workspace is currently enabled for Stark Packmate." primaryActionHref="/leads" primaryActionLabel="Back to Leads" />;
 
+  const canSeePending = canReadPendingInteraktAssignment(workspace);
   const canWorkInbound = workspace.currentRoles.some((role) => WRITE_ROLES.has(String(role)));
   const assignmentChanged = searchParams.assignmentChanged === '1';
   const convertedLeadId = String(searchParams.converted ?? '').trim();
@@ -264,7 +266,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const inboxScopes = <InboxScopes canSeeTeam={workspaceData.canSeeTeam} searchParams={searchParams} ready={Boolean(workspaceData.inboxFacets)} />;
 
   if (view === 'list') {
-    return <div className="space-y-3 pb-8"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{inboxScopes}{actionTabs}<ListView rows={rows} workspaceData={workspaceData} searchParams={searchParams} canWorkInbound={canWorkInbound} /></div>;
+    return <div className="space-y-3 pb-8"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} canSeePending={canSeePending} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{inboxScopes}{actionTabs}<ListView rows={rows} workspaceData={workspaceData} searchParams={searchParams} canWorkInbound={canWorkInbound} /></div>;
   }
 
   const requestedId = String(searchParams.review ?? '').trim();
@@ -285,7 +287,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const currentGuru = selected ? guruLabel(selected.guru_evaluation_status) : guruLabel(null);
 
   if (linkedHistory) return <div className="space-y-4">
-    <Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} />
+    <Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} canSeePending={canSeePending} />
     <StarkSalesWorkQueueTabs surface="inbound" />
     <section className="space-y-4 rounded-xl border border-line bg-surface p-4">
       <h2 className="text-section font-semibold">Converted inquiry history</h2>
@@ -296,7 +298,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
     </section>
   </div>;
 
-  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{inboxScopes}{actionTabs}{selectedQueue ? <Pagination page={workspaceData.page} totalPages={workspaceData.totalPages} count={workspaceData.count} pageSize={workspaceData.pageSize} searchParams={searchParams} /> : null}<WorkspaceState eyebrow="Leads · Inbound" title={requestedId ? "Requested inquiry is not available in this view" : "No matching inbound records"} description={requestedId ? "No other customer has been opened. Return to the queue and select the inquiry you want to review." : "Try changing the current filters or syncing the selected inbound provider."} primaryActionHref="/leads/inbound" primaryActionLabel={requestedId ? "Return to inbound queue" : "Clear filters"} /></div>;
+  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} canSeePending={canSeePending} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{inboxScopes}{actionTabs}{selectedQueue ? <Pagination page={workspaceData.page} totalPages={workspaceData.totalPages} count={workspaceData.count} pageSize={workspaceData.pageSize} searchParams={searchParams} /> : null}<WorkspaceState eyebrow="Leads · Inbound" title={requestedId ? "Requested inquiry is not available in this view" : "No matching inbound records"} description={requestedId ? "No other customer has been opened. Return to the queue and select the inquiry you want to review." : "Try changing the current filters or syncing the selected inbound provider."} primaryActionHref="/leads/inbound" primaryActionLabel={requestedId ? "Return to inbound queue" : "Clear filters"} /></div>;
 
   const leadBlockers = (selected.lead_blockers ?? selected.missing_fields ?? []) as string[];
   const laterEnrichment = (selected.later_enrichment ?? []) as string[];
@@ -316,7 +318,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   ];
 
   return <div className="space-y-3 pb-8">
-    <div className={mobilePane === 'inbox' ? '' : 'hidden xl:block'}><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} /></div>
+    <div className={mobilePane === 'inbox' ? '' : 'hidden xl:block'}><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} canSeePending={canSeePending} /></div>
     {assignmentChanged ? <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><strong>Lead not created.</strong> This inquiry is assigned to {assignedName}. Only the assigned Sales owner, Admin, or Owner can convert it, so it stays visible in the correct queue.</div> : null}
     {convertedLeadId ? <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><strong>Lead created successfully.</strong> It is assigned to {assignedName}. If it is not in your Leads list, it is visible to that owner and Stark managers/admins.</div> : null}
     {workspaceData.canSeeTeam ? <details className={`${mobilePane === 'inbox' ? '' : 'hidden xl:block'} rounded-card border border-line bg-surface px-3 py-2`}>
@@ -464,8 +466,8 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   </div>;
 }
 
-function Header({ canWorkInbound, canManageAssignments }: { canWorkInbound: boolean; canManageAssignments: boolean }) {
-  return <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm"><div><div className="flex items-center gap-2"><span className="rounded-full bg-blue-600 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-white">Inbound</span><h1 className="text-lg font-black text-slate-950">Sales Inbox</h1></div><p className="mt-1 text-xs text-slate-500">Review Interakt and IndiaMART buyer inquiries, qualify them, and move the right opportunities into the permanent Lead pipeline.</p></div><div className="flex items-center gap-2"><Link prefetch={false} href="/leads" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600">Lead Queue</Link><Link prefetch={false} href="/leads/meetings" className="rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700">Customer Meetings</Link>{canManageAssignments ? <Link prefetch={false} href="/leads/inbound/assignments" className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">Manage assignments</Link> : null}{canWorkInbound ? <form action={refreshStarkInteraktStaging}><PendingSubmitButton idleLabel="↻ Sync Interakt" pendingLabel="Syncing Interakt…" pendingDetail="Checking Interakt for new or updated contacts" className="rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white" /></form> : null}</div></div>;
+function Header({ canWorkInbound, canManageAssignments, canSeePending }: { canWorkInbound: boolean; canManageAssignments: boolean; canSeePending: boolean }) {
+  return <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm"><div><div className="flex items-center gap-2"><span className="rounded-full bg-blue-600 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-white">Inbound</span><h1 className="text-lg font-black text-slate-950">Sales Inbox</h1></div><p className="mt-1 text-xs text-slate-500">Review Interakt and IndiaMART buyer inquiries, qualify them, and move the right opportunities into the permanent Lead pipeline.</p></div><div className="flex flex-wrap items-center gap-2"><Link prefetch={false} href="/leads" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600">Lead Queue</Link><Link prefetch={false} href="/leads/meetings" className="rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700">Customer Meetings</Link>{canSeePending ? <Link prefetch={false} href="/leads/inbound/pending-assignment" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">Pending assignment</Link> : null}{canManageAssignments ? <Link prefetch={false} href="/leads/inbound/assignments" className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">Manage assignments</Link> : null}{canWorkInbound ? <form action={refreshStarkInteraktStaging}><PendingSubmitButton idleLabel="↻ Sync Interakt" pendingLabel="Syncing Interakt…" pendingDetail="Checking Interakt for new or updated contacts" className="rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white" /></form> : null}</div></div>;
 }
 
 function Kpis({ kpis, searchParams }: { kpis: Awaited<ReturnType<typeof readInboundWorkspaceV2>>['kpis']; searchParams: SearchParams }) {

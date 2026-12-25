@@ -162,16 +162,20 @@ test('Interakt and image intelligence secrets stay server-only', () => {
 });
 
 
-test('provider owner changes reconcile without overriding manual SETU assignments', () => {
+test('provider owner changes reconcile without overriding manual or qualified SETU assignments', () => {
   const assignmentManagement = fs.readFileSync('src/features/integrations/interakt/assignment-management.ts', 'utf8');
-  const migration = fs.readFileSync('supabase/migrations/20261112160000_stark_interakt_owner_resync_manual_guard.sql', 'utf8');
-  assert.match(webhook, /\['setu_auto', 'interakt'\]\.includes\(intake\.setu_assignment_origin\)/);
-  assert.match(webhook, /\.eq\('action', 'inbound_lead_reassigned'\)/);
-  assert.match(webhook, /resolvedOwner\.userId !== intake\.setu_assigned_user_id/);
+  const migration = fs.readFileSync('supabase/migrations/20261225065000_s54_stark_interakt_pending_queue.sql', 'utf8');
+  const allocation = fs.readFileSync('supabase/migrations/20261225065100_s54_stark_interakt_provider_assignment.sql', 'utf8');
+  assert.match(webhook, /interakt_owner_observed_at\.lt/);
+  assert.match(webhook, /verifiedAssignee: reportedAssignee/);
+  assert.ok(webhook.indexOf('if (reportedAssignee && intake.source_provider') < webhook.indexOf('if (incoming) await preserveUnknownInteraktReplyContext'));
+  assert.doesNotMatch(webhook, /setu_assigned_user_id: initialOwner/);
   assert.match(assignmentManagement, /setu_assignment_origin: 'manual'/);
-  assert.match(migration, /before update of interakt_assignee_name/);
   assert.match(migration, /inbound_lead_reassigned/);
-  assert.match(migration, /new\.qualified_lead_id is not null/);
+  assert.match(migration, /NEW\.qualified_lead_id IS NOT NULL THEN RETURN NEW/);
+  assert.match(migration, /NEW\.interakt_owner_observed_at < OLD\.interakt_owner_observed_at/);
+  assert.match(allocation, /Missing provider evidence is pending, never a personal allocation/);
+  assert.doesNotMatch(allocation, /pg_advisory_xact_lock/);
 });
 
 test('contact refresh carries the current provider assignee', () => {

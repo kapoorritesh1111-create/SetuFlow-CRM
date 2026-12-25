@@ -1,4 +1,3 @@
-import { isInboundSupportAssignee } from '@/features/integrations/interakt/inbound-owner-policy';
 import 'server-only';
 
 import crypto from 'crypto';
@@ -162,49 +161,8 @@ function industryFromMessage(textValue: unknown) {
 
 function assigneeFromTraits(traits: Record<string, unknown>) {
   const assignee = safeObject(traits.chat_assignee);
-  return [clean(assignee.first_name), clean(assignee.last_name)].filter(Boolean).join(' ').trim() || clean(assignee.email);
-}
-
-async function initialSetuOwnerFromInterakt(db: any, assigneeName: string | null | undefined) {
-  const normalized = String(clean(assigneeName) ?? '').toLowerCase().replace(/\s+/g, ' ');
-  if (!normalized) return null;
-
-  const { data: members, error } = await db
-    .from('organization_members')
-    .select('user_id,is_internal_support,profiles!inner(id,email,full_name),user_roles!inner(roles!inner(name,organization_id))')
-    .eq('organization_id', STARK_PACKMATE_ORG_ID)
-    .eq('is_active', true);
-
-  if (error) throw new Error(`Unable to resolve Interakt assignee: ${String(error.message ?? 'unknown database error')}`);
-
-  for (const member of members ?? []) {
-    const profile = Array.isArray(member.profiles) ? member.profiles[0] : member.profiles;
-    const roles = Array.isArray(member.user_roles) ? member.user_roles : [];
-    const eligible = roles.some((link: any) => {
-      const role = Array.isArray(link.roles) ? link.roles[0] : link.roles;
-      return ['sales', 'field_sales'].includes(String(clean(role?.name) ?? '').toLowerCase())
-        && (!role?.organization_id || role.organization_id === STARK_PACKMATE_ORG_ID);
-    });
-    if (!eligible || isInboundSupportAssignee({ internalSupport: member.is_internal_support, email: profile?.email, name: profile?.full_name })) continue;
-
-    const fullName = String(clean(profile?.full_name) ?? '').toLowerCase().replace(/\s+/g, ' ');
-    const email = String(clean(profile?.email) ?? '').toLowerCase();
-    const matches =
-      normalized === email ||
-      (Boolean(fullName) && (normalized === fullName || normalized.startsWith(`${fullName} `))) ||
-      (normalized === 'simran simran' && email === 'cse@starkpackmate.com') ||
-      (normalized === 'anita singh' && email === 'anita.singh@starkpackmate.com');
-
-    if (matches) {
-      return {
-        userId: member.user_id,
-        email,
-        displayName: clean(profile?.full_name) || email,
-      };
-    }
-  }
-
-  return null;
+  // Provider email is the stable identity; names are only a last resort.
+  return clean(assignee.email) || [clean(assignee.first_name), clean(assignee.last_name)].filter(Boolean).join(' ').trim() || null;
 }
 
 function evidenceEntry(intelligence: InteraktCompanyIntelligence, input: { messageId?: string | null; mediaUrl?: string | null; question?: string | null; at?: string | null }) {
@@ -230,7 +188,7 @@ async function requiredWrite(promise: PromiseLike<{ error?: { message?: string; 
   return result;
 }
 
-async function findOrCreateIntake(db: any, input: { customerId?: string | null; phone?: string | null; name?: string | null; email?: string | null; sourcePayload?: Record<string, unknown> }) {
+async function findOrCreateIntake(db: any, input: { customerId?: string | null; phone?: string | null; name?: string | null; email?: string | null; sourcePayload?: Record<string, unknown>; verifiedAssignee?: string | null; ownerObservedAt?: string | null }) {
   let row: any = null;
   if (input.customerId) { const result = await db.from('lead_intake_staging').select('*').eq('organization_id', STARK_PACKMATE_ORG_ID).eq('source_provider', SOURCE_PROVIDER).eq('external_contact_id', input.customerId).maybeSingle(); row = result.data; }
   if (!row && input.phone) { const result = await db.from('lead_intake_staging').select('*').eq('organization_id', STARK_PACKMATE_ORG_ID).eq('source_provider', SOURCE_PROVIDER).eq('full_phone_number', input.phone).order('updated_at', { ascending: false }).limit(1).maybeSingle(); row = result.data; }
@@ -238,8 +196,14 @@ async function findOrCreateIntake(db: any, input: { customerId?: string | null; 
   const attribution = attributionFromPayload(input.sourcePayload ?? {});
   const externalContactId = input.customerId || input.phone || crypto.randomUUID();
   const now = new Date().toISOString();
-  const { data, error } = await db.from('lead_intake_staging').insert({ organization_id: STARK_PACKMATE_ORG_ID, source_provider: SOURCE_PROVIDER, source_account: 'stark-packmate', external_contact_id: externalContactId, external_user_id: input.customerId ?? null, full_phone_number: input.phone, contact_name: input.name, person_name: input.name, email: input.email, source_created_at: now, source_modified_at: now, source_created_via: 'webhook', intake_status: 'new', fetched_at: now, updated_at: now, raw_payload: input.sourcePayload ?? {}, traits: {}, ...attribution }).select('*').single();
-  if (error) throw error;
+  const { data, error } = await db.from('lead_intake_staging').insert({ organization_id: STARK_PACKMATE_ORG_ID, source_provider: SOURCE_PROVIDER, source_account: 'stark-packmate', external_contact_id: externalContactId, external_user_id: input.customerId ?? null, full_phone_number: input.phone, contact_name: input.name, person_name: input.name, email: input.email, source_created_at: now, source_modified_at: now, source_created_via: 'webhook', intake_status: 'new', fetched_at: now, updated_at: now, raw_payload: input.sourcePayload ?? {}, traits: {}, ...(input.verifiedAssignee ? { interakt_assignee_name: input.verifiedAssignee, interakt_owner_observed_at: input.ownerObservedAt } : {}), ...attribution }).select('*').single();
+  if (error) {
+    if (error.code === '23505' && input.customerId) {
+      const existing = await db.from('lead_intake_staging').select('*').eq('organization_id',STARK_PACKMATE_ORG_ID).eq('source_provider',SOURCE_PROVIDER).eq('external_contact_id',input.customerId).maybeSingle();
+      if (!existing.error && existing.data) return existing.data;
+    }
+    throw new Error('Interakt intake creation failed: ' + String(error.message ?? error.code ?? 'database error'));
+  }
   return data;
 }
 
@@ -396,12 +360,14 @@ async function notifyInboundLeadRecipients(db: any, input: { intake: any; messag
   });
 }
 
-async function processMessageEvent(db: any, payload: InteraktWebhookPayload) {
+async function processMessageEvent(db: any, payload: InteraktWebhookPayload, eventObservedAt: string) {
   const data = safeObject(payload.data); const customer = safeObject(data.customer); const message = safeObject(data.message); const traits = safeObject(customer.traits);
   const customerId = clean(customer.id); const phone = normalizePhone(customer.channel_phone_number); const name = clean(traits.name); const email = clean(traits.email); const messageId = clean(message.id); if (!messageId) return;
   const eventType = clean(payload.type) ?? 'message_received';
   const incoming = eventType === 'message_received';
   const receivedAt = iso(message.received_at_utc);
+  const reportedAssignee = incoming ? assigneeFromTraits(traits) : null;
+  const ownerObservedAt = receivedAt ?? eventObservedAt;
   const deliveredAt = iso(message.delivered_at_utc);
   const readAt = iso(message.seen_at_utc);
   const status = incoming ? 'received' : eventType.endsWith('_read') ? 'read' : eventType.endsWith('_delivered') ? 'delivered' : eventType.endsWith('_failed') ? 'failed' : 'sent';
@@ -429,9 +395,26 @@ async function processMessageEvent(db: any, payload: InteraktWebhookPayload) {
     if (found.error || !found.data?.id) throw new Error('The originally recorded outbound conversation is unavailable.');
     intake = found.data;
   } else {
-    intake = await findOrCreateIntake(db, { customerId, phone, name, email, sourcePayload: data });
+    intake = await findOrCreateIntake(db, { customerId, phone, name, email, sourcePayload: data, verifiedAssignee: reportedAssignee, ownerObservedAt });
   }
-  const assignee = assigneeFromTraits(traits) || intake.interakt_assignee_name || null;
+  // Commit provider ownership before enrichment, context reconciliation or message processing.
+  // A missing owner cannot clear known evidence, and an older/replayed message cannot
+  // overwrite a newer owner's snapshot. The database trigger is the sole allocator.
+  if (reportedAssignee && intake.source_provider === SOURCE_PROVIDER && !intake.qualified_lead_id) {
+    const synced = await db.from('lead_intake_staging').update({
+      interakt_assignee_name: reportedAssignee, interakt_owner_observed_at: ownerObservedAt,
+    }).eq('organization_id', STARK_PACKMATE_ORG_ID).eq('id', intake.id)
+      .eq('source_provider', SOURCE_PROVIDER).is('qualified_lead_id', null)
+      .or(`interakt_owner_observed_at.is.null,interakt_owner_observed_at.lt.${ownerObservedAt}`)
+      .select('*').maybeSingle();
+    if (synced.error) throw new Error('Interakt owner synchronization failed: '+String(synced.error.message ?? synced.error.code));
+    if (synced.data) intake = synced.data;
+    else {
+      const current = await db.from('lead_intake_staging').select('*').eq('organization_id',STARK_PACKMATE_ORG_ID).eq('id',intake.id).maybeSingle();
+      if (current.error || !current.data) throw new Error('Unable to verify current Interakt assignment.');
+      intake = current.data;
+    }
+  }
   if (incoming) await preserveUnknownInteraktReplyContext(db, { intakeId: intake.id, message, receivedAt, customerPhone: phone ?? intake.full_phone_number ?? null });
   const textIntelligence = incoming ? extractExplicitCompanyFromText(visibleText) : null; const imageIntelligence = incoming && isImageMessage(message, mediaUrl) ? await analyzeInteraktCustomerImage(mediaUrl, visibleText) : null; const intelligence = textIntelligence ?? imageIntelligence;
   const messageData = {
@@ -470,46 +453,6 @@ async function processMessageEvent(db: any, payload: InteraktWebhookPayload) {
   if (textIntelligence) companyEvidence = mergeEvidence(companyEvidence, evidenceEntry(textIntelligence, { messageId, mediaUrl, at: receivedAt ?? now }));
   if (imageIntelligence) companyEvidence = mergeEvidence(companyEvidence, evidenceEntry(imageIntelligence, { messageId, mediaUrl, at: receivedAt ?? now }));
   const attribution = mergeAttribution(intake, attributionFromPayload(data));
-  // Interakt owns explicit provider assignments. Never impose IndiaMART's Anita-only policy here.
-  // A provider assignee arriving after an automatic SETU allocation takes precedence,
-  // unless an Owner/Admin already reassigned the lead.
-  const eligibleForInitialAssignment = !intake.setu_assigned_user_id
-    && !intake.setu_assigned_invitation_id
-    && !intake.setu_assigned_email;
-  // Provider ownership may change after the first sync. A previous Interakt owner
-  // must not permanently lock the staging assignment to that salesperson.
-  // Do not change qualified CRM leads or override an explicit SETU reassignment.
-  const eligibleForProviderSync = !intake.qualified_lead_id
-    && ['setu_auto', 'interakt'].includes(intake.setu_assignment_origin);
-  let hasManualAssignment = false;
-  if ((eligibleForInitialAssignment || eligibleForProviderSync) && assignee) {
-    const { data: manualHistory, error: auditError } = await db
-      .from('audit_logs')
-      .select('id')
-      .eq('organization_id', STARK_PACKMATE_ORG_ID)
-      .eq('entity_id', intake.id)
-      .eq('action', 'inbound_lead_reassigned')
-      .limit(1);
-    if (auditError) throw new Error(`Unable to verify inbound assignment history: ${auditError.message}`);
-    hasManualAssignment = (manualHistory?.length ?? 0) > 0;
-  }
-  const resolvedOwner = assignee && !hasManualAssignment
-    && (eligibleForInitialAssignment || eligibleForProviderSync)
-    ? await initialSetuOwnerFromInterakt(db, assignee)
-    : null;
-  // Avoid rewriting assignment timestamps for duplicate/delivery/read events.
-  const initialOwner = resolvedOwner && resolvedOwner.userId !== intake.setu_assigned_user_id
-    ? resolvedOwner
-    : null;
-  const ownerPatch = initialOwner ? {
-    setu_assigned_user_id: initialOwner.userId,
-    setu_assigned_invitation_id: null,
-    setu_assigned_email: initialOwner.email,
-    setu_assigned_name: initialOwner.displayName,
-    setu_assigned_at: now,
-    setu_assignment_origin: 'interakt',
-  } : {};
-
   await requiredWrite(db.from('lead_intake_staging').update({
     contact_name: intake.contact_name ?? name,
     person_name: intake.person_name ?? name,
@@ -520,9 +463,7 @@ async function processMessageEvent(db: any, payload: InteraktWebhookPayload) {
     raw_payload: data,
     company_evidence: companyEvidence,
     company_intelligence_updated_at: intelligence ? now : intake.company_intelligence_updated_at,
-    interakt_assignee_name: assignee,
     updated_at: now,
-    ...ownerPatch,
     ...identityPatch,
     ...attribution,
   }).eq('id', intake.id).eq('organization_id', STARK_PACKMATE_ORG_ID), 'message staging');
@@ -544,8 +485,8 @@ export async function processInteraktWebhook(rawBody: string, signature: string 
   let payload: InteraktWebhookPayload; try { payload = JSON.parse(rawBody) as InteraktWebhookPayload; } catch { return { ok: false as const, status: 400, error: 'Invalid JSON.' }; }
   const db = createAdminSupabaseClient() as any; if (!db) return { ok: false as const, status: 503, error: 'Database admin client unavailable.' };
   const eventType = clean(payload.type) ?? 'unknown'; const data = safeObject(payload.data); const eventKey = webhookEventKey(eventType, data, rawBody);
-  const { data: existing, error: previousEventError } = await db.from('lead_intake_webhook_events').select('id, processed_at').eq('organization_id', STARK_PACKMATE_ORG_ID).eq('provider', SOURCE_PROVIDER).eq('event_key', eventKey).maybeSingle(); if (previousEventError) throw new Error(`Unable to read Interakt webhook ledger: ${previousEventError.message}`); if (existing?.processed_at) return { ok: true as const, duplicate: true };
+  const { data: existing, error: previousEventError } = await db.from('lead_intake_webhook_events').select('id, processed_at, created_at').eq('organization_id', STARK_PACKMATE_ORG_ID).eq('provider', SOURCE_PROVIDER).eq('event_key', eventKey).maybeSingle(); if (previousEventError) throw new Error(`Unable to read Interakt webhook ledger: ${previousEventError.message}`); if (existing?.processed_at) return { ok: true as const, duplicate: true };
   await requiredWrite(db.from('lead_intake_webhook_events').upsert({ organization_id: STARK_PACKMATE_ORG_ID, provider: SOURCE_PROVIDER, event_key: eventKey, event_type: eventType, signature_valid: true, payload }, { onConflict: 'organization_id,provider,event_key' }), 'webhook ledger');
-  try { if (eventType === 'workflow_response_update') await processWorkflowResponse(db, payload); else if (eventType === 'message_received' || eventType.startsWith('message_api_') || eventType.startsWith('message_campaign_')) await processMessageEvent(db, payload); await requiredWrite(db.from('lead_intake_webhook_events').update({ processed_at: new Date().toISOString(), processing_error: null }).eq('organization_id', STARK_PACKMATE_ORG_ID).eq('provider', SOURCE_PROVIDER).eq('event_key', eventKey), 'webhook completion'); return { ok: true as const, duplicate: false }; }
-  catch (error) { const errorMessage = error instanceof Error ? error.message : 'Webhook processing failed.'; await db.from('lead_intake_webhook_events').update({ processing_error: errorMessage }).eq('organization_id', STARK_PACKMATE_ORG_ID).eq('provider', SOURCE_PROVIDER).eq('event_key', eventKey); return { ok: false as const, status: 500, error: errorMessage }; }
+  try { if (eventType === 'workflow_response_update') await processWorkflowResponse(db, payload); else if (eventType === 'message_received' || eventType.startsWith('message_api_') || eventType.startsWith('message_campaign_')) await processMessageEvent(db, payload, existing?.created_at ?? new Date().toISOString()); await requiredWrite(db.from('lead_intake_webhook_events').update({ processed_at: new Date().toISOString(), processing_error: null }).eq('organization_id', STARK_PACKMATE_ORG_ID).eq('provider', SOURCE_PROVIDER).eq('event_key', eventKey), 'webhook completion'); return { ok: true as const, duplicate: false }; }
+  catch (error) { const errorMessage = error instanceof Error ? error.message : String(safeObject(error).message ?? safeObject(error).code ?? 'Webhook processing failed.'); await db.from('lead_intake_webhook_events').update({ processing_error: errorMessage }).eq('organization_id', STARK_PACKMATE_ORG_ID).eq('provider', SOURCE_PROVIDER).eq('event_key', eventKey); return { ok: false as const, status: 500, error: errorMessage }; }
 }
