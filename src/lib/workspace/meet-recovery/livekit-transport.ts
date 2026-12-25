@@ -20,7 +20,7 @@ export function classifyMeetJoinFailure(error:unknown,phase:'access'|'media',tim
   return 'connection-failed';
 }
 export type ConnectionDescriptor={url:string;token:string};
-type RemoteMedia={track:RemoteTrack;participant:RemoteParticipant;element:HTMLMediaElement;tile?:HTMLElement;label?:HTMLElement;status?:HTMLElement};
+type RemoteMedia={track:RemoteTrack;participant:RemoteParticipant;element:HTMLMediaElement;tile?:HTMLElement;label?:HTMLElement;status?:HTMLElement;handBadge?:HTMLElement};
 export type MeetPerson={id:string;name:string;local:boolean;camera:boolean;microphone:boolean;speaking:boolean;presenting:boolean};
 export type LiveKitTransportOptions={
   trustedOrigin:string;
@@ -72,8 +72,18 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
   let expiration:ReturnType<typeof setTimeout>|undefined;
   let inFlight=false;
   const activityOpen=()=>!!activity&&!closed&&phase==='connected'&&Number.isSafeInteger(options.endsAt)&&Date.now()<options.endsAt!;
-  const emitActivity=()=>{if(activity&&!closed)options.onActivity?.(activity.snapshot());};
-  const resetActivity=()=>{clearTimeout(expiration);activity?.close();};
+  const emitActivity=()=>{
+    if(!activity||closed)return;
+    const snapshot=activity.snapshot(),raised=new Set(snapshot.raised);
+    // Camera-on remote tiles are SDK-created DOM, not React placeholders.
+    // Use the authenticated SDK participant identity, never display names or
+    // sender-supplied identities, to keep their badge in sync with hand state.
+    for(const row of remote.values())if(row.tile&&row.handBadge){
+      const up=raised.has(row.participant.identity);row.tile.dataset.meetHandRaised=String(up);row.handBadge.hidden=!up;
+    }
+    options.onActivity?.(snapshot);
+  };
+  const resetActivity=()=>{clearTimeout(expiration);activity?.close();emitActivity();};
   function refreshReactions(){
     emitActivity();
     clearTimeout(expiration);
@@ -269,7 +279,7 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
         element.setAttribute('data-meet-source',track.source===Track.Source.ScreenShare?'presentation':'camera');
         element.setAttribute('aria-label',track.source===Track.Source.ScreenShare?'Shared screen':'Participant camera');
       }
-      let tile:HTMLElement|undefined,label:HTMLElement|undefined,status:HTMLElement|undefined;
+      let tile:HTMLElement|undefined,label:HTMLElement|undefined,status:HTMLElement|undefined,handBadge:HTMLElement|undefined;
       if(track.source===Track.Source.Camera&&options.onParticipants){
         tile=mount.ownerDocument.createElement('div');
         tile.dataset.meetTile='camera';
@@ -278,9 +288,14 @@ export function createLiveKitTransport(options:LiveKitTransportOptions){
         label.dataset.meetName = '';
         status=mount.ownerDocument.createElement('span');
         status.dataset.meetMic = '';
-        tile.append(element,label,status);
+        handBadge=mount.ownerDocument.createElement('span');
+        handBadge.dataset.meetHand='';handBadge.hidden=true;handBadge.title='Hand raised';
+        const handIcon=mount.ownerDocument.createElement('span');handIcon.textContent='✋';handIcon.setAttribute('aria-hidden','true');
+        const handText=mount.ownerDocument.createElement('span');handText.textContent='Hand raised';
+        handBadge.append(handIcon,handText);
+        tile.append(element,label,status,handBadge);
       }
-      remote.set(track,{track,participant,element,tile,label,status});
+      remote.set(track,{track,participant,element,tile,label,status,handBadge});
       mount.appendChild(tile??element);
       if(track.kind===Track.Kind.Audio&&preferred.audiooutput){
         const target=element,id=preferred.audiooutput;

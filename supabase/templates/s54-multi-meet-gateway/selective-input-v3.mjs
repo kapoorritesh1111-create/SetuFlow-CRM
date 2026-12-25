@@ -69,7 +69,7 @@ function runCleanup(fn){try{return Promise.resolve(fn()).catch(()=>{});}catch{re
  * media frames require provider-verified capture intervals, not delivery time.
  * No PCM queue, file, echo track, video, or alternative recognition pathway.
  */
-export function createSelectiveInputs(claim,{media,readAuthority,openRecognition,now=Date.now,onPause=()=>{}}){
+export function createSelectiveInputs(claim,{media,readAuthority,openRecognition,now=Date.now,onPause=()=>{},onForwardedFrame=()=>{}}){
   if(!validSelectiveClaim(claim,now())||!mediaSupports(claim,media)||media.roomSid!==claim.roomSid||
     typeof readAuthority!=='function'||typeof openRecognition!=='function')return null;
   const fresh=claim.inputPolicy===FRESH_PUBLICATION_POLICY;
@@ -160,6 +160,7 @@ export function createSelectiveInputs(claim,{media,readAuthority,openRecognition
         entry.gap=false;
         if(stream.frameCount>=MAX_FRAME_COUNT||(!fresh&&spans.length&&fromMs<spans.at(-1).throughMs))return;
         stream.recognition.push(frame);
+        try{onForwardedFrame(frame.some(sample=>sample!==0));}catch{/* counter only */}
         // Presentation offset only: receiver arrival is not a consent or capture clock.
         if(!fresh)spans.push({fromMs,throughMs});
         stream.frameCount++;
@@ -233,12 +234,12 @@ export function createSelectiveInputs(claim,{media,readAuthority,openRecognition
     // an expired but structurally authentic response from a malformed response.
     // It is never installed, never updates the accepted revision or grants,
     // and cannot authorize audio. Hard-reject old revisions or issuance.
-    if(fresh&&!checked&&response?.issuedMs<=t&&response?.expiresMs<=t){
+    if(fresh&&!checked&&(response?.issuedMs<=t&&response?.expiresMs<=t||response?.issuedMs>t&&response.issuedMs-t<=1000)){
       const stale=parseAuthority(claim,response,response.issuedMs);
       if(stale&&stale.revision>=observedRevision&&stale.issued>=observedIssued&&
         (meetingStart===null||stale.attempt.startedMs===meetingStart)){
         observedRevision=stale.revision;observedIssued=stale.issued;
-        return pause('authority-expired');
+        pause(response.issuedMs>t?'authority-clock-skew':'authority-expired');return 'paused-live';
       }
     }
     const downgrade=checked&&active&&checked.phase===active.phase&&checked.attempt.startedMs===active.attempt.startedMs&&

@@ -6,10 +6,13 @@ const note='transcription-notice-v1';
 const sid=x=>typeof x==='string'&&/^PA_[A-Za-z0-9]{3,96}$/.test(x);
 const track=x=>typeof x==='string'&&/^TR_[A-Za-z0-9]{3,96}$/.test(x);
 const shape=(x,keys)=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+const progressKeys=['frames','nonzeroFrames','authorityFresh','authorityStale','hidden','transport','skew','denied','elapsedMs'];
+const validProgress=x=>shape(x,progressKeys)&&progressKeys.every(k=>Number.isSafeInteger(x[k])&&x[k]>=0&&x[k]<=(k==='elapsedMs'?2_100_000:1_000_000))&&x.nonzeroFrames<=x.frames;
+const quietProgress=x=>console.info(JSON.stringify(x));
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const epoch=(sid,attempt)=>{const a=hash(attempt+':'+sid);return a.slice(0,8)+'-'+a.slice(8,12)+'-4'+a.slice(13,16)+'-8'+a.slice(17,20)+'-'+a.slice(20,32);};
 const cleanName=(x,fallback)=>typeof x==='string'&&x.length<=64&&x.trim()&&!/[\p{C}\p{Zl}\p{Zp}@]/u.test(x)?x.trim():fallback;
-export function multiTranscriptControl({rpc,provider,callProvider,secret,submit,driveFor,enabled=()=>false,now=Date.now}){
+export function multiTranscriptControl({rpc,provider,callProvider,secret,submit,driveFor,enabled=()=>false,now=Date.now,diagnostic=quietProgress}){
  if(!secret||secret.length<20)return null;
  const seal=x=>createHmac('sha256',secret).update('setu-meet-v3-worker\0'+x).digest();
  function sign(x){const a=Buffer.from(JSON.stringify(x)).toString('base64url');return a+'.'+seal(a).toString('base64url');}
@@ -122,7 +125,13 @@ export function multiTranscriptControl({rpc,provider,callProvider,secret,submit,
   }
   if(!uid.test(data?.runId)||data.runId!==row.workerRun)return null;
   let base=common(s,row);
-  if(op==='abandon'&&shape(data,['runId'])){
+  // Only an authenticated exact worker run may submit bounded counters. No
+  // audio, text, token, name, identifiers, arbitrary strings or DB writes.
+  const workerProgress=((op==='state'||op==='abandon')&&shape(data,['runId','progress'])||op==='stopped'&&shape(data,['runId','stopRevision','progress']))&&validProgress(data.progress);
+  if(workerProgress){
+    try{diagnostic({event:'setu-v3-worker-progress',...Object.fromEntries(progressKeys.map(k=>[k,data.progress[k]]))});}catch{/* diagnostic cannot grant access */}
+  }
+  if(op==='abandon'&&(shape(data,['runId'])||workerProgress)){
    const abandoned=await rpc('setu_workspace_meet_transcript_abandon_v3',{ev:s.eventId,org:s.organizationId,actor:s.ownerId,att:s.attemptId,run:row.workerRun,roomname:s.roomName,roomsid:s.roomSid});
    if(abandoned===true)await provider.closeAuthorized(binding,ref).catch(()=>false);
    return abandoned===true;
@@ -130,7 +139,7 @@ export function multiTranscriptControl({rpc,provider,callProvider,secret,submit,
   // Explicit readiness is idempotent and only accepted after the narrow
   // subscriber has connected; the worker cannot resume after a host stop.
   if(op==='ready'&&shape(data,['runId']))return row.phase==='capturing'&&(row.workerReady||await worker(s,'ready',base)===true)?true:null;
-  if(op==='state'&&shape(data,['runId'])){
+  if(op==='state'&&(shape(data,['runId'])||workerProgress)){
    if(!row.workerReady&&await worker(s,'ready',base)!==true)return null;
    const state=await worker(s,'state',base);
    if(!state)return null;
@@ -157,7 +166,7 @@ export function multiTranscriptControl({rpc,provider,callProvider,secret,submit,
   }
   if(!Number.isSafeInteger(data.stopRevision)||data.stopRevision!==row.stopRevision)return null;
   base={...base,stopRevision:data.stopRevision};
-  if(op==='stopped'&&shape(data,['runId','stopRevision']))return worker(s,'stopped',base);
+  if(op==='stopped'&&(shape(data,['runId','stopRevision'])||workerProgress))return worker(s,'stopped',base);
   if(op!=='finalize'||!shape(data,['runId','stopRevision','document']))return null;
   const drive=await driveFor(s.organizationId,s.ownerId);if(!drive)return null;
   const read=async()=>{const a=await pinned(s);return a?{...scope,organizerId:s.ownerId,attemptId:s.attemptId,providerRun:a.workerRun,stopRevision:a.stopRevision,phase:a.phase==='stopped'&&a.sha256?'reserved':a.phase,sha256:a.sha256,objectId:a.objectId,finishUntil:a.finishUntil}:null;};

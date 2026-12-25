@@ -72,7 +72,7 @@ test('actual production Calendar route uses four distinct fragment-only emails, 
  for(const m of state.mail){
   const a=state.attendees.find(x=>x.email===m.to[0]),p=state.proofs.get(a.id);
   assert.match(m.html,new RegExp(guestOrigin+'/join/'+state.event.id+'#invite='+p));
-  assert.ok(m.html.includes('/rsvp/'+a.response_token+'?response=accepted'));assert.ok(m.text.includes('/rsvp/'+a.response_token+'?response=accepted'));assert.ok(m.text.includes('#invite='+p));
+  assert.ok(m.html.includes('/rsvp/'+a.response_token+'?response=accepted'));assert.ok(!m.text.includes(a.response_token));assert.equal((m.text.match(/https:\/\//g)||[]).length,1);assert.ok(m.text.includes('attached calendar invitation'));assert.ok(m.text.includes('#invite='+p));
   const ics=Buffer.from(m.attachments[0].content,'base64').toString().replace(/\r\n /g,'');
   const calendarJoin=guestOrigin+'/join/'+state.event.id;
   assert.ok(ics.includes('URL:'+calendarJoin));
@@ -115,7 +115,7 @@ test('actual production Calendar route uses four distinct fragment-only emails, 
    const proof=mail.html.match(/#invite=([A-Za-z0-9_-]{43})/)[1];
    assert.equal(createHash('sha256').update(proof).digest('hex'),state.aliases.get(a.id+':1'));
    assert.ok(mail.html.includes('/rsvp/'+a.response_token+'?response=accepted'));assert.ok(mail.html.includes('/rsvp/'+a.response_token+'?response=tentative'));assert.ok(mail.html.includes('/rsvp/'+a.response_token+'?response=declined'));
-   assert.ok(mail.text.includes('#invite='+proof));assert.ok(!ics.includes(proof));assert.ok(!ics.includes(a.response_token));
+   assert.ok(mail.text.includes('#invite='+proof));assert.equal((mail.text.match(/https:\/\//g)||[]).length,1);assert.ok(!mail.text.includes(a.response_token));assert.ok(!ics.includes(proof));assert.ok(!ics.includes(a.response_token));
    assert.match(mail.html,/Jan 7, 2035, 11:35 PM GMT-5.*Jan 8, 2035, 12:15 AM GMT-5/);assert.match(mail.html,/America\/New_York/);
    assert.ok(ics.includes('UID:'+id+'@setuflowcrm.com'));assert.ok(ics.includes('SEQUENCE:1'));assert.ok(ics.includes('METHOD:REQUEST'));
    assert.ok(ics.includes('DTSTART:20350108T043500Z'));assert.ok(ics.includes('DTEND:20350108T051500Z'));

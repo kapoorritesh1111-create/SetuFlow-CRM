@@ -62,9 +62,15 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  const [attempt,setAttempt]=useState<string|null>(null),[capturePhase,setCapturePhase]=useState('off'),[inputPhase,setInputPhase]=useState('idle');
  const [mic,setMic]=useState(false),[camera,setCamera]=useState(false),[sharing,setSharing]=useState(false),[blocked,setBlocked]=useState(false),[people,setPeople]=useState<MeetPerson[]>([]);
  const [activity,setActivity]=useState(emptyMeetActivity),[chat,setChat]=useState('');
+ const [handNotice,setHandNotice]=useState(''),[handBusy,setHandBusy]=useState(false);
+ const previousHands=useRef(new Set<string>()),handNoticeTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),handInFlight=useRef(false);
  const [panel,setPanel]=useState<'people'|'chat'|'invite'|'settings'|null>(null),[more,setMore]=useState(false),[hideTiles,setHideTiles]=useState(false),[canPresent,setCanPresent]=useState(false);
  const [inviteEmail,setInviteEmail]=useState(''),[inviteMessage,setInviteMessage]=useState(''),[inviteBusy,setInviteBusy]=useState(false);
+ const [privateInvite,setPrivateInvite]=useState<{url:string;expiresAt:number}|null>(null);
  const inviteInFlight=useRef(false);
+ useEffect(()=>{if(ended||role!=='host')setPrivateInvite(null);},[ended,role]);
+ useEffect(()=>{setPrivateInvite(null);},[eventId]);
+ useEffect(()=>{if(!privateInvite)return;const timer=setTimeout(()=>setPrivateInvite(null),Math.max(0,privateInvite.expiresAt-Date.now()));return()=>clearTimeout(timer);},[privateInvite]);
  const [deviceBusy,setDeviceBusy]=useState<string|null>(null),[guestAction,setGuestAction]=useState<string|null>(null);
  const [devices,setDevices]=useState<MeetDevice[]>([]),[deviceChoices,setDeviceChoices]=useState(defaultMeetDevices),[settingBusy,setSettingBusy]=useState<MeetDeviceKind|null>(null);
  const [deviceMessage,setDeviceMessage]=useState(''),[speakerSupported,setSpeakerSupported]=useState(false);
@@ -90,7 +96,20 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
  function closePanel(){setPanel(null);}
  useEffect(()=>{setCanPresent(typeof navigator.mediaDevices?.getDisplayMedia==='function');setBlurSupported(canUseNativeMeetBlur());},[]);
 
- const localId=people.find(p=>p.local)?.id,raised=!!localId&&activity.raised.includes(localId);
+ const localId=localPerson?.id,raised=!!localId&&activity.raised.includes(localId);
+ const raisedPeople=people.filter(p=>activity.raised.includes(p.id));
+ useEffect(()=>{
+  if(!joined){previousHands.current.clear();clearTimeout(handNoticeTimer.current);setHandNotice('');return;}
+  const valid=people.filter(p=>activity.raised.includes(p.id)),current=new Set(valid.map(p=>p.id));
+  const fresh=valid.filter(p=>!previousHands.current.has(p.id));previousHands.current=current;
+  if(!current.size){clearTimeout(handNoticeTimer.current);setHandNotice('');return;}
+  if(!fresh.length)return;
+  clearTimeout(handNoticeTimer.current);
+  const names=fresh.map(p=>p.local?'You':p.name);
+  setHandNotice(names.join(', ')+(fresh.length===1?' raised a hand':' raised their hands'));
+  handNoticeTimer.current=setTimeout(()=>setHandNotice(''),3400);
+ },[joined,people,activity.raised]);
+ useEffect(()=>()=>clearTimeout(handNoticeTimer.current),[]);
  const [preview,setPreview]=useState(false);
  const transcriptNotice=useRef<HTMLElement|null>(null);
  const invitation=useRef<string|null>(null),invitationScope=useRef(path),previewRef=useRef<HTMLVideoElement|null>(null),previewStream=useRef<MediaStream|null>(null),audio=useRef<HTMLDivElement|null>(null),video=useRef<HTMLDivElement|null>(null),self=useRef<HTMLDivElement|null>(null),leave=useRef<(()=>void)|null>(null);
@@ -367,6 +386,13 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   catch{setMessage('Unable to change device. Check permissions.');}
   finally{setDeviceBusy(null);}
  }
+ async function toggleHand(){
+  if(handInFlight.current||!joined||mediaPhase==='reconnecting'||mediaPhase==='disconnected')return;
+  handInFlight.current=true;setHandBusy(true);
+  try{if(!await transport.sendActivity({kind:'hand',raised:!raised}))setMessage('Could not change your raised hand. Try again.');}
+  catch{setMessage('Could not change your raised hand. Try again.');}
+  finally{handInFlight.current=false;setHandBusy(false);}
+ }
  async function interaction(payload:Parameters<typeof transport.sendActivity>[0]){
   if(!await transport.sendActivity(payload))setMessage('Could not send meeting activity. Try again.');
  }
@@ -389,22 +415,31 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   catch{setMessage('Transcript stop not confirmed; retry.');}
   finally{captureChange.current=false;setTranscribeBusy(false);}
  }
- async function sendInvitation(e:FormEvent<HTMLFormElement>){
-  e.preventDefault();
-  // Reuse the existing owner/session/Mail-scoped Calendar forwarding route.
-  // A guest receives a single-use private link by email; this client never
-  // obtains a raw link, emits an organizer URL or attempts to forward a token.
+ async function copyPrivateInvitation(link:string){
+  try{await navigator.clipboard.writeText(link);setInviteMessage('Guest link copied. Paste it into your private chat with this attendee.');}
+  catch{setInviteMessage('Copy the link from the field below and paste it into your private chat.');}
+ }
+ async function sendInvitation(e?:FormEvent<HTMLFormElement>,copy=false){
+  e?.preventDefault();
+  // The server issues exactly one private credential per new named attendee.
+  // Keep it in organizer component state only; do not persist or share a host URL.
   if(role!=='host'||ended||status?.phase!=='open'||inviteInFlight.current)return;
   const email=inviteEmail.trim();
   if(!emailPattern.test(email)){setInviteMessage('Enter a valid attendee email address.');return;}
-  inviteInFlight.current=true;setInviteBusy(true);setInviteMessage('');
+  inviteInFlight.current=true;setInviteBusy(true);setInviteMessage('');setPrivateInvite(null);
   try{
-   const r=await fetch('/api/workspace/calendar/meet-v3',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'forward',eventId,email})});
+   const r=await fetch('/api/workspace/calendar/meet-v3',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:copy?'copy_invitation':'forward',eventId,email})});
    const result=await r.json().catch(()=>null);
    if(!r.ok){setInviteMessage(typeof result?.error==='string'?result.error:'Invitation unavailable. No link was copied.');return;}
+   if(copy){
+    const link=result?.invitation?.joinUrl,expiry=result?.invitation?.expiresAt;
+    let valid=false;try{const u=new URL(link);valid=['https://meet.setuflowcrm.com','https://setu-meet-guest.vercel.app'].includes(u.origin)&&u.pathname==='/join/'+eventId&&!u.search&&!u.username&&!u.password&&/^#invite=[A-Za-z0-9_-]{43}$/.test(u.hash);}catch{}
+    if(result?.invitation?.status!=='ready'||!valid||!Number.isFinite(expiry)||expiry<=Date.now()){setInviteMessage('Guest link could not be confirmed. Check Calendar before trying again.');return;}
+    setPrivateInvite({url:link,expiresAt:expiry});setInviteEmail('');await copyPrivateInvitation(link);return;
+   }
    if(result?.invitation?.status==='accepted'){setInviteMessage('Invitation accepted for delivery. Ask the attendee to check their email for the private join link.');setInviteEmail('');}
    else setInviteMessage('Invitation delivery could not be confirmed. Check Calendar before sending again.');
-  }catch{setInviteMessage('Could not confirm invitation delivery. Check Calendar before trying again.');}
+  }catch{setInviteMessage(copy?'Could not confirm the guest link. Check Calendar before trying again.':'Could not confirm invitation delivery. Check Calendar before trying again.');}
   finally{inviteInFlight.current=false;setInviteBusy(false);}
  }
  async function manageGuest(g:LobbyGuest){
@@ -418,15 +453,17 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
   finally{setGuestAction(null);}
  }
  const inviteForm=<div className="meet-invite-form">
-  <div className="meet-share-heading"><span className="meet-emblem meet-small-emblem"><Icon name="share"/></span><div><h2>Share meeting</h2><p>Send a private invitation link</p></div></div>
-  <p>Enter the intended attendee’s email. They receive their own single-use link by email and wait for you to admit them. Already invited guests should use their original email.</p>
+  <div className="meet-share-heading"><span className="meet-emblem meet-small-emblem"><Icon name="share"/></span><div><h2>Share meeting</h2><p>Invite a guest privately</p></div></div>
+  <p>Enter a new attendee’s email, then copy their single-use guest link for a private chat or send it by email. They will wait for you to admit them. Already invited guests should use their original invitation.</p>
   <form onSubmit={e=>void sendInvitation(e)}>
    <label htmlFor="meet-invite-email">Attendee email address</label>
    <input id="meet-invite-email" type="email" autoComplete="off" placeholder="name@example.com" value={inviteEmail} onChange={e=>setInviteEmail(e.target.value)} required maxLength={254}/>
-   <button className="meet-primary" type="submit" disabled={inviteBusy||!inviteEmail.trim()||status?.phase!=='open'}>{inviteBusy?'Sending invitation…':'Send invitation'}</button>
+   <button className="meet-primary" type="button" disabled={inviteBusy||!inviteEmail.trim()||status?.phase!=='open'} onClick={()=>void sendInvitation(undefined,true)}>Copy guest link</button>
+   <button className={btn} type="submit" disabled={inviteBusy||!inviteEmail.trim()||status?.phase!=='open'}>Send invitation by email</button>
   </form>
   {inviteMessage&&<p role="status" className="meet-panel-note">{inviteMessage}</p>}
-  <p className="meet-muted">Do not share your organizer page. The email is the secure way to share access for this meeting.</p>
+  {privateInvite&&!ended&&privateInvite.expiresAt>Date.now()&&<div className="meet-invite-private"><label htmlFor="meet-private-invite">Private guest link</label><input id="meet-private-invite" readOnly value={privateInvite.url} onFocus={e=>e.currentTarget.select()}/><button className={btn} type="button" onClick={()=>void copyPrivateInvitation(privateInvite.url)}>Copy link again</button><p className="meet-muted">One attendee only. It expires when the meeting ends; share with the named attendee privately, not in a group chat.</p></div>}
+  <p className="meet-muted">Never share the organizer page. Use a private guest link.</p>
  </div>;
  const deviceSelect=(kind:MeetDeviceKind,label:string,disabled=false)=>{
   const choices=devices.filter(d=>d.kind===kind&&d.deviceId!=='default');
@@ -537,18 +574,22 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
      <div><span className="meet-stage-label">{presentation?'Presentation':'Gallery'}</span><span className="meet-stage-subtitle">{presentation?presenters.map(p=>p.local?'You':p.name).join(', ')||'You are presenting':'Your meeting space'}{presentation?' · sharing screen':''}</span></div>
      <button type="button" className="meet-stage-toggle" aria-pressed={hideTiles} onClick={()=>setHideTiles(v=>!v)}><Icon name="tiles"/><span>{hideTiles?'Show camera tiles':'Hide camera tiles'}</span></button>
     </div>
+    {raisedPeople.length>0&&<div className="meet-hands-summary" role="status" aria-label="Raised hands"><Icon name="hand"/><strong>{raisedPeople.length} {raisedPeople.length===1?'raised hand':'raised hands'}</strong><span title={raisedPeople.map(p=>p.local?p.name+' (you)':p.name).join(', ')}>{raisedPeople.map(p=>p.local?'You':p.name).join(', ')}</span></div>}
+    {handNotice&&<div className="meet-hand-toast" aria-hidden="true"><span aria-hidden="true">✋</span>{handNotice}</div>}
     <div ref={audio} aria-hidden="true" className="meet-audio-mount"/>
     {/* LiveKit's three mount refs remain mounted and retain their identities;
         CSS reflows tracks without changing subscriptions or capture state. */}
     <div className="meet-gallery" data-count={Math.max(1,Math.min(5,people.length))} data-presenting={presentation} data-presentation-count={presentationCount} data-hide-tiles={hideTiles}>
-     <div className="meet-media-tile" data-meet-tile="camera" data-meet-speaking={!!localPerson?.speaking} aria-label={ownName+' camera tile'}>
+     <div className="meet-media-tile" data-meet-tile="camera" data-meet-speaking={!!localPerson?.speaking} data-meet-hand-raised={raised} aria-label={ownName+' camera tile'}>
       <div className="meet-self-mount" ref={self}/>
       {!camera&&<span className="meet-avatar">{initials(ownName)}</span>}
       <span data-meet-name title={ownName}>{ownName} (you)</span><span data-meet-mic>{mic?'Mic on':'Muted'}</span>
+      {raised&&<span data-meet-hand title="Hand raised"><span aria-hidden="true">✋</span><span>Hand raised</span></span>}
      </div>
      <div className="meet-video-mount" ref={video}/>
-     {people.filter(p=>!p.local&&!p.camera).map(p=><div key={p.id} className="meet-media-tile" data-meet-tile="camera" data-meet-speaking={p.speaking}>
+     {people.filter(p=>!p.local&&!p.camera).map(p=><div key={p.id} className="meet-media-tile" data-meet-tile="camera" data-meet-speaking={p.speaking} data-meet-hand-raised={activity.raised.includes(p.id)}>
        <span className="meet-avatar">{initials(p.name)}</span><span data-meet-name title={p.name}>{p.name}</span><span data-meet-mic>{p.speaking?'Speaking':p.microphone?'Mic on':'Muted'}</span>
+       {activity.raised.includes(p.id)&&<span data-meet-hand title="Hand raised"><span aria-hidden="true">✋</span><span>Hand raised</span></span>}
      </div>)}
      {sharing&&<div className="meet-local-presentation"><Icon name="screen"/><strong>You’re presenting</strong><p>Your screen is shared with the meeting.</p></div>}
      {hideTiles&&!presentation&&<div className="meet-gallery-hidden"><Icon name="tiles"/><strong>Camera tiles hidden</strong><p>Audio continues. Show the camera tiles whenever you like.</p></div>}
@@ -561,7 +602,7 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
    {joined&&panel&&<aside className="meet-sidebar" aria-label={panel==='people'?'Participants':panel==='chat'?'Meeting chat':panel==='settings'?'Device settings':'Share meeting'}>
     <div className="meet-sidebar-head"><h2>{panel==='people'?'Participants ('+people.length+')':panel==='chat'?'Meeting chat':panel==='settings'?'Device settings':'Invite attendee'}</h2><button className="meet-icon-close" aria-label="Close panel" onClick={closePanel}><Icon name="close"/></button></div>
     {panel==='people'&&<div className="meet-sidebar-body">
-     <ul className="meet-roster">{people.map(p=><li key={p.id}><span className="meet-roster-avatar">{initials(p.name)}</span><div><strong>{p.name}{p.local?' (you)':''}</strong><small>{p.speaking?'Speaking':p.microphone?'Microphone on':'Muted'}{p.presenting?' · presenting':''}{activity.raised.includes(p.id)?' · Hand raised':''}</small></div><Icon name={p.microphone?'mic':'mic-off'}/></li>)}</ul>
+     <ul className="meet-roster">{people.map(p=><li key={p.id}><span className="meet-roster-avatar">{initials(p.name)}</span><div><strong>{p.name}{p.local?' (you)':''}</strong><small>{p.speaking?'Speaking':p.microphone?'Microphone on':'Muted'}{p.presenting?' · presenting':''}</small>{activity.raised.includes(p.id)&&<span className="meet-roster-hand"><span aria-hidden="true">✋</span> Hand raised</span>}</div><Icon name={p.microphone?'mic':'mic-off'}/></li>)}</ul>
      {isHost&&<div className="meet-guest-controls"><h3>Admitted guests</h3>{admitted.length===0&&<p className="meet-muted">No invited guests admitted yet.</p>}
       {admitted.map(g=><div key={g.guestId}><span>{g.name||'Guest'}</span><button className={btn} disabled={guestAction!==null} onClick={()=>void manageGuest(g)}>Remove</button></div>)}
      </div>}
@@ -592,13 +633,13 @@ export function MultiMeetRoom({eventId,role,providerOrigin,endsAt,name:initialNa
     </div>
     <div className="meet-tools-secondary">
       <Control icon="people" label={'Participants ('+people.length+')'} displayLabel={'People ('+people.length+')'} active={panel==='people'} expanded={panel==='people'} onClick={()=>togglePanel('people')}/>
+      <button type="button" className="meet-control meet-hand-action" aria-label={raised?'Lower hand':'Raise hand'} aria-pressed={raised} data-active={raised} data-raised={raised} disabled={handBusy||mediaPhase==='reconnecting'||mediaPhase==='disconnected'} onClick={()=>void toggleHand()}><Icon name="hand"/><span>{raised?'Lower hand':'Raise hand'}</span></button>
       <Control icon="chat" label="Chat" active={panel==='chat'} expanded={panel==='chat'} onClick={()=>togglePanel('chat')}/>
       <Control icon="settings" label="Audio and video settings" displayLabel="Settings" active={panel==='settings'} expanded={panel==='settings'} onClick={()=>togglePanel('settings')}/>
       {isHost&&shareButton('meet-control meet-share-action')}
       <button type="button" className="meet-control meet-more-button" aria-label="More" aria-expanded={more} onClick={()=>setMore(v=>!v)}><Icon name="dots"/><span>More</span></button>
     </div>
     <div className="meet-tools-extra" data-open={more}>
-     <button className="meet-control" aria-pressed={raised} onClick={()=>void interaction({kind:'hand',raised:!raised})}><Icon name="hand"/><span>{raised?'Lower hand':'Raise hand'}</span></button>
      <div className="meet-emojis" aria-label="Reactions">{meetingReactions.map(r=><button key={r} className="meet-emoji" aria-label={'React '+r} onClick={()=>void interaction({kind:'reaction',reaction:r})}>{emoji[r]}</button>)}</div>
     </div>
     {!canPresent&&!sharing&&<p className="meet-present-note">Screen sharing isn’t supported in this browser.</p>}
@@ -644,6 +685,12 @@ const meetRoomStyle=`
 .setu-meet-room .meet-brand{font-size:11px;font-weight:650;color:var(--sf-text-secondary);letter-spacing:.065em}
 .setu-meet-room .meet-brand strong{font-weight:650;color:var(--sf-text-accent)}
 .setu-meet-room .meet-subtitle{font-size:11px;color:var(--sf-text-secondary);line-height:1.3}
+.setu-meet-room .meet-hands-summary{flex:none;display:flex;align-items:center;gap:7px;align-self:stretch;min-width:0;min-height:28px;padding:4px 9px;background:#3d2f12;color:#ffe6a4;border:1px solid #a97a2f;border-radius:var(--sf-radius-ctl);font-size:12px}
+.setu-meet-room .meet-hands-summary svg{flex:none;width:17px;height:17px;color:#ffd365}
+.setu-meet-room .meet-hands-summary strong{white-space:nowrap;font-weight:700}
+.setu-meet-room .meet-hands-summary>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.setu-meet-room .meet-hand-toast{position:absolute;top:76px;left:50%;transform:translateX(-50%);width:max-content;max-width:min(90%,400px);display:flex;gap:8px;align-items:center;z-index:7;padding:9px 13px;background:#ffe8a8;color:#33240a;border:1px solid #dda648;border-radius:var(--sf-radius-ctl);box-shadow:0 4px 14px #0005;font-size:13px;font-weight:700;overflow-wrap:anywhere;pointer-events:none}
+.setu-meet-room .meet-hand-toast>span{flex:none}
 .setu-meet-room .meet-status-chip{display:flex;align-items:center;gap:7px;white-space:nowrap;color:var(--sf-text-secondary);font-size:12px}
 .setu-meet-room .meet-status-dot{width:8px;height:8px;background:var(--sf-teal-500);border-radius:50%;flex:none}
 .setu-meet-room .meet-elapsed{display:flex;align-items:center;gap:6px;white-space:nowrap;color:var(--sf-text-primary);font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
@@ -704,7 +751,7 @@ const meetRoomStyle=`
 .setu-meet-room .meet-field-label{display:grid;gap:7px;font-weight:600}
 .setu-meet-room input{width:100%;min-width:0;border:1px solid var(--sf-border-strong);border-radius:var(--sf-radius-ctl);padding:10px 12px;min-height:44px;color:var(--sf-text-primary);background:var(--sf-surface-1)}
 .setu-meet-room .meet-room-layout{min-height:0;flex:1;display:flex;background:var(--sf-navy-950);padding:12px;gap:12px;overflow:hidden}
-.setu-meet-room .meet-stage{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;gap:8px;color:white}
+.setu-meet-room .meet-stage{position:relative;flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;gap:8px;color:white}
 .setu-meet-room .meet-stage-head,.setu-meet-room .meet-stage-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex:none;min-width:0}
 .setu-meet-room .meet-stage-head>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .setu-meet-room .meet-stage-label{font-weight:650;font-size:13px;margin-right:8px;color:white}
@@ -728,12 +775,17 @@ const meetRoomStyle=`
 .setu-meet-room [data-meet-tile="camera"][data-meet-speaking="true"]::after{content:"";position:absolute;pointer-events:none;inset:1px;border:2px solid var(--sf-teal-300);border-radius:inherit}
 .setu-meet-room [data-meet-name],.setu-meet-room [data-meet-mic]{position:absolute;z-index:3;bottom:10px;padding:5px 9px;border-radius:7px;background:var(--sf-navy-950);color:white;max-width:68%;font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .setu-meet-room [data-meet-name]{left:10px}
+.setu-meet-room [data-meet-hand]{position:absolute;top:10px;left:10px;z-index:4;display:flex;align-items:center;gap:4px;padding:5px 8px;max-width:calc(100% - 20px);background:#ffe8a8;color:#33240a;font-weight:750;font-size:11px;border-radius:7px;white-space:nowrap;box-shadow:0 2px 8px #0004;line-height:1.2}
+.setu-meet-room [data-meet-hand]>span:first-child{font-size:14px}
+.setu-meet-room [data-meet-tile="camera"][data-meet-hand-raised=true]:not([data-meet-speaking=true]){border-color:#ffd365}
+.setu-meet-room .meet-roster-hand{display:inline-flex;align-items:center;gap:4px;width:max-content;max-width:100%;font-size:10px;font-weight:750;margin-top:3px;padding:3px 6px;background:#ffe8a8;color:#33240a;border-radius:5px;line-height:1.2}
 .setu-meet-room [data-meet-mic]{right:10px;max-width:38%;font-size:10px;color:var(--sf-navy-100);font-weight:500}
 .setu-meet-room [data-meet-source="presentation"]{width:100%;height:100%;min-height:0;min-width:0;object-fit:contain;order:-1;grid-column:1/-1;background:var(--sf-navy-900);border-radius:var(--sf-radius-ctl)}
 .setu-meet-room .meet-local-presentation{order:-1;grid-column:1/-1;align-content:center;gap:8px;padding:12px;text-align:center}
 .setu-meet-room .meet-local-presentation svg{width:34px;height:34px;color:var(--sf-teal-200)}
 .setu-meet-room .meet-local-presentation p,.setu-meet-room .meet-gallery-hidden p{color:var(--sf-navy-100);font-size:12px}
 .setu-meet-room .meet-gallery[data-presenting="true"]{grid-template-columns:repeat(var(--meet-count),minmax(0,1fr));grid-template-rows:repeat(var(--meet-share-count),minmax(0,1fr)) minmax(58px,20%);grid-auto-rows:minmax(0,1fr)}
+.setu-meet-room .meet-gallery[data-presenting="true"] [data-meet-hand]>span:last-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .setu-meet-room .meet-gallery[data-presenting="true"] .meet-avatar{width:clamp(30px,7vw,66px);font-size:18px}
 .setu-meet-room .meet-gallery[data-hide-tiles="true"]{grid-template-columns:1fr;grid-template-rows:repeat(var(--meet-share-count),minmax(0,1fr))}
 .setu-meet-room .meet-gallery[data-hide-tiles="true"] [data-meet-tile="camera"]{display:none!important}
@@ -774,6 +826,8 @@ const meetRoomStyle=`
 .setu-meet-room .meet-invite-form>p{color:var(--sf-text-secondary)}
 .setu-meet-room .meet-invite-form form{display:grid;gap:8px}
 .setu-meet-room .meet-invite-form label{font-size:12px;font-weight:600}
+.setu-meet-room .meet-invite-private{display:grid;gap:8px;min-width:0}
+.setu-meet-room .meet-invite-private input{font-size:12px}
 .setu-meet-room .meet-panel-note{padding:10px;background:var(--sf-info-bg);color:var(--sf-info-fg)!important;border:1px solid var(--sf-info-border);border-radius:var(--sf-radius-ctl);overflow-wrap:anywhere}
 .setu-meet-room .meet-sound{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 18px;background:var(--sf-surface-1);border-top:1px solid var(--sf-border)}
 .setu-meet-room .meet-footer{flex:none;display:flex;align-items:center;justify-content:center;gap:7px 14px;flex-wrap:wrap;padding:10px 18px max(10px,env(safe-area-inset-bottom));background:var(--sf-navy-950);color:white;border-top:1px solid var(--sf-navy-800)}
@@ -790,6 +844,8 @@ const meetRoomStyle=`
 .setu-meet-room .meet-control:hover,.setu-meet-room .meet-emoji:hover{background:var(--sf-navy-700)}
 .setu-meet-room .meet-control[data-active=true]{background:var(--sf-navy-800);border-color:var(--sf-teal-400)}
 .setu-meet-room .meet-control[aria-pressed=true]{color:var(--sf-teal-100)}
+.setu-meet-room .meet-control.meet-hand-action[data-raised=true]{background:#ffe8a8;border-color:#ffd365;color:#33240a;box-shadow:inset 0 0 0 1px #ffd365}
+.setu-meet-room .meet-control.meet-hand-action[data-raised=true]:hover{background:#ffda80}
 .setu-meet-room .meet-control.meet-danger{background:var(--sf-danger-solid);border-color:var(--sf-danger-solid);color:white}
 .setu-meet-room .meet-danger:hover{filter:brightness(.9)}
 .setu-meet-room .meet-emojis{display:flex;gap:4px}
@@ -832,6 +888,12 @@ const meetRoomStyle=`
  .setu-meet-room .meet-room-layout{flex-direction:column;padding:8px;gap:7px}
  .setu-meet-room .meet-stage{gap:5px}
  .setu-meet-room .meet-stage-head{gap:5px}
+ .setu-meet-room .meet-hands-summary{min-height:25px;padding:3px 6px;font-size:11px;gap:5px}
+ .setu-meet-room .meet-hands-summary svg{width:15px;height:15px}
+ .setu-meet-room .meet-hand-toast{font-size:12px;padding:6px 9px;top:68px}
+ .setu-meet-room [data-meet-hand]{top:5px;left:5px;padding:4px 6px;max-width:calc(100% - 10px);font-size:10px}
+ .setu-meet-room [data-meet-hand]>span:first-child{font-size:12px}
+ .setu-meet-room .meet-gallery[data-presenting=true] [data-meet-hand]>span:last-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
  .setu-meet-room .meet-stage-label{font-size:11px;margin-right:5px}
  .setu-meet-room .meet-stage-subtitle{font-size:10px}
  .setu-meet-room .meet-stage-toggle{padding:4px 7px;min-height:38px}

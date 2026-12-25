@@ -38,9 +38,8 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
    const stream=req.body?.getReader();if(!stream)return reply(400);
    let chunks:Uint8Array[]=[],size=0;try{for(;;){const {value,done}=await stream.read();if(done)break;size+=value.length;if(size>8192){await stream.cancel();return reply(400);}chunks.push(value);}}finally{stream.releaseLock();}
    const b=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(Buffer.concat(chunks)));
-   const domains=JSON.parse(env.SETU_WORKSPACE_MEET_RESEND_DOMAIN_IDS??'{}');
    const verifySender=async(sender:string)=>{
-    try{const domain=sender.split('@').at(-1)??'',id=domains[domain];
+    try{const domains=JSON.parse(env.SETU_WORKSPACE_MEET_RESEND_DOMAIN_IDS??'{}'),domain=sender.split('@').at(-1)??'',id=domains[domain];
      if(!['setuflowcrm.com','setugroups.com'].includes(domain)||!uid.test(id)||!env.RESEND_API_KEY)return false;
      const r=await fetcher('https://api.resend.com/domains/'+id,{method:'GET',headers:{Authorization:'Bearer '+env.RESEND_API_KEY},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(4500)});
      const d=r.ok?await r.json():null;return d?.id===id&&d.name===domain&&d.status==='verified'&&d.capabilities?.sending==='enabled'&&d.click_tracking===false;
@@ -56,13 +55,21 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
     not_confirmed:'Meeting saved, but guest updates could not be confirmed. Do not resend by saving again.',
    };
 
-   if(b?.operation==='edit'||b?.operation==='forward'){
+   if(b?.operation==='edit'||b?.operation==='forward'||b?.operation==='copy_invitation'){
+    const copy=b.operation==='copy_invitation';
     if(!uid.test(b.eventId)||!loadAdminDb)return reply(404);
     const eventId=b.eventId;
     const {data:event,error}=await db.from('calendar_events').select('*,calendar_attendees(*)').eq('id',eventId).eq('owner_user_id',ownerId).eq('organization_id',organizationId).single();
     if(error||event?.mail_private!==true||event?.visibility!=='private'||event?.meeting_metadata?.setu_meet_v3!==true||event?.meeting_url!=='/meet/event/'+eventId||event.status!=='confirmed')return reply(404);
     const admin=loadAdminDb();if(!admin)return reply(503);
     const attendees=Array.isArray(event.calendar_attendees)?event.calendar_attendees:[];
+    if(copy){
+     if(!['https://meet.setuflowcrm.com','https://setu-meet-guest.vercel.app'].includes(origin))return reply(404);
+     const start=Date.parse(event.starts_at),end=Date.parse(event.ends_at),current=now();
+     if(!Number.isFinite(start)||!Number.isFinite(end)||current<start-15*60_000||current>=end)
+      return reply(409,{error:'Copy a guest link when the meeting joining window is open.'});
+     if(Object.keys(b).length!==3||!Object.hasOwn(b,'email'))return reply(400,{error:'Enter only the intended attendee email address.'});
+    }
     const withGuests=b.operation==='edit'&&attendees.length>0;
     if(withGuests&&!rescheduleEnabled)return reply(409,{error:'This meeting already has invitations. Rescheduling isn’t available for it yet.'});
     const manage=(op:string,data:object)=>admin.rpc('setu_workspace_calendar_owner_v3',{ev:eventId,org:organizationId,actor:ownerId,op,data});
@@ -98,7 +105,7 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
       if(bindingError||(!binding?.bound&&!binding?.legacy))return reply(409,{error:'This meeting’s original invitation sender couldn’t be confirmed. No guest was added.'});
       boundForForward=binding.bound===true;
     }
-    const {data:changed,error:changeError}=await manage(withGuests?'reschedule':b.operation,payload);
+    const {data:changed,error:changeError}=await manage(withGuests?'reschedule':copy?'forward':b.operation,payload);
     if(changeError)return reply(503,{error:'Meeting update could not be confirmed.'});
     if(!changed)return reply(404);
     if(changed.error){const messages:Record<string,string>={closed:'This meeting has ended.',already_invited:'This guest is already on the meeting. Ask them to use their original invitation.',capacity:'This meeting already has four guests.',invite_exists:'This meeting already has invitations. Rescheduling isn’t available for it yet.',started:'A meeting can only be edited before its joining window opens.',unverified_sender:'This meeting’s original invitation sender couldn’t be verified. Nothing changed.',stale:'The meeting has changed. Refresh Calendar and reopen it before saving.',unconfirmed_attendees:'One or more original invitations couldn’t be confirmed. Nothing changed.',delivery_in_progress:'Guest updates are still processing. Refresh Calendar in a moment.',invalid:'Check the meeting dates and details.'};return reply(409,{error:messages[changed.error]??'Meeting update not available.'});}
@@ -140,13 +147,25 @@ export function createMultiMeetScheduler({env,loadWorkspace,verifySession,loadCa
      const r=await fetcher('https://sjzfzloggabsmcuxktnl.supabase.co/functions/v1/setu-workspace-meet-v3',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({eventId,ownerId,organizationId,operation,input}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
      return r.ok?await r.json():null;
     };
-    const result=(status:string)=>reply(200,{invitation:{status}});
+    const result=(status:string)=>copy?reply(409,{error:'Guest link could not be confirmed. Check Calendar before trying again.'}):reply(200,{invitation:{status}});
     try{
      const opened=await gateway('open',{name:organizerName});if(opened?.eventId!==eventId||opened.ownerId!==ownerId||opened.organizationId!==organizationId)return result('not_sent');
      const {data:current,error:currentError}=await db.from('calendar_events').select('*,calendar_attendees(*)').eq('id',eventId).eq('owner_user_id',ownerId).eq('organization_id',organizationId).single();
      if(currentError||current?.meeting_metadata?.setu_meet_v3!==true||current?.status!=='confirmed')return result('not_sent');
      const attendee=current.calendar_attendees?.find((a:any)=>a.id===changed.attendeeId&&a.email===payload.email);
      if(!attendee)return result('not_sent');
+     if(copy){
+      // New named guest only: reuse the existing atomic attendee limit and
+      // single-use guest credential issuance. No provider email, RSVP, sender
+      // binding or Calendar proof storage. Never recover an earlier proof.
+      const start=Date.parse(current.starts_at),endsAt=Date.parse(current.ends_at),clock=now();
+      if(!Number.isFinite(start)||!Number.isFinite(endsAt)||clock<start-15*60_000||clock>=endsAt||current.mail_private!==true||current.visibility!=='private'||current.meeting_url!=='/meet/event/'+eventId)
+       return result('not_sent');
+      const issued=await gateway('invite',{attendeeId:attendee.id});
+      const joinUrl=issued?.invitation?calendarGuestEmailLink(origin+'/join/'+eventId+'#invite='+issued.invitation,origin,eventId):null;
+      if(!joinUrl||now()>=endsAt)return result('not_confirmed');
+      return reply(200,{invitation:{status:'ready',joinUrl,expiresAt:endsAt}});
+     }
      const delivered=await deliver({db,event:{...current,calendar_attendees:[attendee]},organizerName,organizerEmail:sender??'',origin:url.origin,action:'request',outsideMeet:{
       approvedGuestOrigin:origin,productionMultiMeet:true,originalOrganizer:boundForForward?sender??undefined:undefined,outsideAttendeeIds:new Set([attendee.id]),
       clickTrackingDisabled:async address=>address===sender&&await verifySender(address),

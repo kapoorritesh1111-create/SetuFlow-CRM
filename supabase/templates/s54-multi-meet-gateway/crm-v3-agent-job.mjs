@@ -4,7 +4,7 @@ import {runSelectivePreview} from './selective-entry-v3.mjs';
 const callback='https://sjzfzloggabsmcuxktnl.supabase.co/functions/v1/setu-workspace-meet-v3/crm-transcript-worker';
 const operations={'claim-selective-input':'claim','selective-input-started':'ready','read-selective-input':'state',
   'selective-input-stopped':'stopped','finish-selective-input':'finalize','discard-selective-input':'abandon'};
-const safeStages=new Set(['claim','private-room-connect','ready','initial-authority','capture-authority','authority-unavailable','authority-transport','authority-expired','authority-denied','finalize','no-speech','complete']);
+const safeStages=new Set(['claim','private-room-connect','ready','initial-authority','capture-authority','authority-unavailable','authority-transport','authority-expired','authority-denied','authority-clock-skew','authority-fresh','finalize','no-speech','complete']);
 const safeResults=new Set(['start','retry','ok','failed']);
 const defaultDiagnostic=event=>{process.stderr.write(JSON.stringify({event:'setu-v3-transcript-stage',...event})+'\n');};
 /** Called by the named managed agent. No provider secret is exposed in logs
@@ -20,7 +20,17 @@ export async function handleCrmV3TranscriptJob({job,stage,slotPurpose,providerOr
     !/^[A-Za-z0-9_-]{1,1500}\.[A-Za-z0-9_-]{43}$/.test(parsed.capability))return false;
   token=parsed.capability;
  }catch{return false;}
- const report=(stage,result)=>{if(safeStages.has(stage)&&safeResults.has(result)){try{diagnostic({stage,result});}catch{}}};
+ const began=Date.now(),progress={frames:0,nonzeroFrames:0,authorityFresh:0,authorityStale:0,hidden:0,transport:0,skew:0,denied:0};
+ let lastProgressAt=0;
+ const bump=k=>{progress[k]=Math.min(1_000_000,progress[k]+1);};
+ const report=(stage,result)=>{
+   if(safeStages.has(stage)&&safeResults.has(result)){
+     const counter={'authority-unavailable':'hidden','authority-transport':'transport','authority-clock-skew':'skew','authority-denied':'denied'}[stage];
+     if(counter)bump(counter);
+     try{diagnostic({stage,result});}catch{}
+   }
+ };
+ const progressSnapshot=()=>({...progress,elapsedMs:Math.min(2_100_000,Math.max(0,Date.now()-began))});
  let claim=null,attempted=false;
  const claimRunId=randomUUID();
  async function request(op,data,ms){
@@ -37,7 +47,14 @@ export async function handleCrmV3TranscriptJob({job,stage,slotPurpose,providerOr
     }
     return null;
   }
-  return r.json();
+  const result=await r.json();
+  if(op==='state'&&result){
+    const t=Date.now();
+    if(result.issuedMs>t)report('authority-clock-skew','retry');
+    else if(result.expiresMs<=t)report('authority-expired','retry');
+    else if(result.issuedMs<=t&&result.expiresMs>t)report('authority-fresh','ok');
+  }
+  return result;
  }
  async function call(payload){
   const op=operations[payload.action];
@@ -60,8 +77,11 @@ export async function handleCrmV3TranscriptJob({job,stage,slotPurpose,providerOr
    return null;
   }
   if(!claim||payload.attemptId!==claim.attemptId||payload.run!==claim.providerRun)return null;
-  const data=op==='finalize'?{runId:claim.providerRun,stopRevision:payload.stopRevision,document:payload.document}:
+  let data=op==='finalize'?{runId:claim.providerRun,stopRevision:payload.stopRevision,document:payload.document}:
     op==='stopped'?{runId:claim.providerRun,stopRevision:payload.stopRevision}:{runId:claim.providerRun};
+  if(op==='state'&&Date.now()-lastProgressAt>=5000||op==='abandon'||op==='stopped'){
+   data={...data,progress:progressSnapshot()};lastProgressAt=Date.now();
+  }
   if(op==='ready'){
    for(let i=0;i<2;i++){
     try{if(await request(op,data,3500)===true)return true;}catch{}
@@ -72,5 +92,7 @@ export async function handleCrmV3TranscriptJob({job,stage,slotPurpose,providerOr
   const result=await request(op,data,op==='finalize'?16000:op==='state'?3800:2200);
   return op==='finalize'?result?.saved===true:result;
  }
- return runSelectivePreview({providerOrigin,call,openMedia,openRecognition,wait,inputPolicy:'fresh-publication-v1',report});
+ return runSelectivePreview({providerOrigin,call,openMedia,openRecognition,wait,inputPolicy:'fresh-publication-v1',report,
+  onForwardedFrame:nonzero=>{bump('frames');if(nonzero)bump('nonzeroFrames');},
+  onAuthority:kind=>bump(kind==='fresh'?'authorityFresh':'authorityStale')});
 }

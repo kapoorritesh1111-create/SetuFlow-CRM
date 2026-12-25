@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID,randomBytes} from 'node:crypto';
+import {build} from 'esbuild';
+const stubs={'@/lib/mail/resolve-user-mailbox':'resolveUserMailbox','@/lib/supabase/server':'createClient','@/lib/supabase/admin':'createAdminSupabaseClient','@/lib/workspace/auth':'getCurrentWorkspace','@/lib/workspace/transcript/owner-session':'verifyPilotSession'};
+const built=await build({entryPoints:['src/app/api/workspace/calendar/meet-v3/route.ts'],bundle:true,write:false,platform:'node',format:'esm',plugins:[{name:'fixture-only',setup(b){b.onResolve({filter:/^@\//},({path})=>stubs[path]?{path:stubs[path],namespace:'fixture'}:undefined);b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:'export const '+path+' = (...a)=>globalThis.__copyFixture.'+path+'(...a)'}));}}]});
+const {POST}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
+test('native copy route issues one private join proof without email; owner, joining window, duplicate, capacity, credentials and guest event binding enforced',async t=>{
+ const [id,org,owner,foreign]=Array.from({length:4},randomUUID),origin='https://mail.setuflowcrm.com',guestOrigin='https://meet.setuflowcrm.com';
+ const settings={VERCEL_ENV:'production',SETU_WORKSPACE_MEET_ROOMS_ENABLED:'true',SETU_WORKSPACE_MEET_PROVIDER_VERIFIED:'true',SETU_WORKSPACE_MEET_GUEST_ORIGIN:guestOrigin,SETU_WORKSPACE_MEET_RESEND_DOMAIN_IDS:'invalid mail configuration'};
+ const previous=Object.fromEntries(Object.keys(settings).map(k=>[k,process.env[k]]));Object.assign(process.env,settings);
+ const previousFetch=globalThis.fetch; t.after(()=>{globalThis.fetch=previousFetch;for(const [k,v] of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;delete globalThis.__copyFixture;});
+ const now=Date.now();
+ const event={id,organization_id:org,owner_user_id:owner,mail_private:true,visibility:'private',meeting_metadata:{setu_meet_v3:true},meeting_url:'/meet/event/'+id,status:'confirmed',starts_at:new Date(now-60000).toISOString(),ends_at:new Date(now+1800000).toISOString()};
+ const attendees=[],proofs=new Map();let actor=owner,eligible=true,session=true,mailbox=true,issued=0,forwarded=0;
+ const db={from(table){return {filters:{},eq(k,v){this.filters[k]=v;return this;},select(){return this;},single(){return this.maybeSingle();},maybeSingle(){
+  if(table==='organization_member_product_access')return {data:{mail_enabled:eligible}};
+  if(table==='org_module_grants')return {data:{enabled:true}};
+  if(table==='calendar_events')return {data:this.filters.id===id&&this.filters.owner_user_id===owner&&this.filters.organization_id===org?{...event,calendar_attendees:attendees}:null};
+  throw Error('Unexpected DB table '+table);
+ }};},async rpc(name,args){
+   assert.equal(name,'setu_workspace_calendar_owner_v3');assert.equal(args.ev,id);assert.equal(args.org,org);assert.equal(args.actor,owner);assert.equal(args.op,'forward');
+   assert.deepEqual(Object.keys(args.data),['email']);
+   if(attendees.some(a=>a.email===args.data.email))return {data:{error:'already_invited'}};
+   if(attendees.length>=4)return {data:{error:'capacity'}};
+   const attendee={id:randomUUID(),email:args.data.email};attendees.push(attendee);forwarded++;return {data:{attendeeId:attendee.id}};
+ }};
+ globalThis.__copyFixture={getCurrentWorkspace:async()=>({user:{id:actor},organization:{id:org},membership:{user_id:actor,organization_id:org,is_active:true}}),verifyPilotSession:async()=>session,resolveUserMailbox:async()=>mailbox?{id:'fixture'}:null,createClient:()=>db,createAdminSupabaseClient:()=>db};
+ globalThis.fetch=async(url,init)=>{
+  assert.ok(String(url).endsWith('setu-workspace-meet-v3'),'No Resend or other external provider calls');
+  const b=JSON.parse(init.body);assert.equal(b.eventId,id);assert.equal(b.ownerId,owner);assert.equal(b.organizationId,org);
+  if(b.operation==='open')return Response.json({eventId:id,ownerId:owner,organizationId:org});
+  assert.equal(b.operation,'invite');assert.ok(attendees.some(a=>a.id===b.input.attendeeId));assert.ok(!proofs.has(b.input.attendeeId));
+  const p=randomBytes(32).toString('base64url');proofs.set(b.input.attendeeId,p);issued++;return Response.json({invitation:p});
+ };
+ const request=(patch={},headers={})=>new Request(origin+'/api/workspace/calendar/meet-v3',{method:'POST',headers:{origin,'sec-fetch-site':'same-origin','content-type':'application/json','x-vercel-oidc-token':'fake.workload.token',...headers},body:JSON.stringify({operation:'copy_invitation',eventId:id,email:'guest@example.invalid',...patch})});
+ assert.equal((await POST(request({}, {origin:'https://evil.invalid'}))).status,404);
+ actor=foreign;assert.equal((await POST(request())).status,404);actor=owner;
+ eligible=false;assert.equal((await POST(request())).status,404);eligible=true;
+ mailbox=false;assert.equal((await POST(request())).status,404);mailbox=true;
+ session=false;assert.equal((await POST(request())).status,404);session=true;
+ assert.equal((await POST(request({eventId:foreign}))).status,404);
+ assert.equal((await POST(request({email:'not-a-mail'}))).status,400);
+ assert.equal((await POST(request({origin:'https://evil.invalid'}))).status,400);
+ event.starts_at=new Date(now+3600000).toISOString();assert.equal((await POST(request())).status,409);
+ event.starts_at=new Date(now-60000).toISOString();event.ends_at=new Date(now-1000).toISOString();assert.equal((await POST(request())).status,409);
+ event.ends_at=new Date(now+1800000).toISOString();
+ assert.equal(forwarded,0);assert.equal(issued,0);
+ const response=await POST(request());assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'private,no-store');
+ const data=await response.json();assert.deepEqual(Object.keys(data),['invitation']);assert.equal(data.invitation.status,'ready');assert.equal(data.invitation.expiresAt,Date.parse(event.ends_at));
+ const proof=proofs.get(attendees[0].id);assert.equal(data.invitation.joinUrl,guestOrigin+'/join/'+id+'#invite='+proof);
+ assert.ok(!JSON.stringify(event).includes(proof));assert.ok(!JSON.stringify(attendees).includes(proof));
+ assert.equal((await POST(request())).status,409);assert.equal(issued,1);assert.equal(forwarded,1);
+ for(let i=2;i<=4;i++)assert.equal((await POST(request({email:'guest'+i+'@example.invalid'}))).status,200);
+ assert.equal((await POST(request({email:'guest5@example.invalid'}))).status,409);
+ assert.equal(issued,4);assert.equal(forwarded,4);
+});

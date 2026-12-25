@@ -57,13 +57,48 @@ function formatWhen(event: any) {
 }
 
 function nativeRescheduleWhen(event: any) {
-  const formatter = new Intl.DateTimeFormat('en-US', {timeZone:event.timezone,weekday:'short',
+  const timezone = event.timezone || 'UTC';
+  const start = new Date(event.starts_at), end = new Date(event.ends_at);
+  const date = new Intl.DateTimeFormat('en-US', {timeZone:timezone,weekday:'short',year:'numeric',month:'short',day:'numeric'});
+  const time = new Intl.DateTimeFormat('en-US', {timeZone:timezone,hour:'numeric',minute:'2-digit'});
+  const offset = new Intl.DateTimeFormat('en-US', {timeZone:timezone,timeZoneName:'shortOffset'});
+  const zone = (value:Date) => offset.formatToParts(value).find(part=>part.type==='timeZoneName')?.value;
+  if (date.format(start)===date.format(end) && zone(start)===zone(end)) {
+    return `${date.format(start)} · ${time.format(start)} – ${time.format(end)} ${zone(end)} (${timezone})`;
+  }
+  const formatter = new Intl.DateTimeFormat('en-US', {timeZone:timezone,weekday:'short',
     year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'shortOffset'});
-  return `${formatter.format(new Date(event.starts_at))} to ${formatter.format(new Date(event.ends_at))} (${event.timezone})`;
+  return `${formatter.format(start)} to ${formatter.format(end)} (${timezone})`;
+}
+
+/** Only new native guest emails; the secure direct action remains in the href. */
+function nativeGuestInvitationHtml(event:any, organizerName:string, responseBase:string, updated:boolean) {
+  const action=(label:string,response:string)=>`<a href="${escapeHtml(responseBase+'?response='+response)}" class="setu-rsvp" style="display:inline-block;box-sizing:border-box;min-height:44px;line-height:22px;padding:11px 13px;margin:0 4px 6px 0;background:#eef2f7;color:#16334f;text-decoration:none;border-radius:8px;font-size:14px;font-weight:bold">${label}</a>`;
+  return `<!doctype html><html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>${escapeHtml(event.title)}</title>
+<style>
+@media only screen and (max-width:480px){.setu-card{padding:20px 16px!important}.setu-join{display:block!important;text-align:center!important}.setu-rsvp{padding-left:10px!important;padding-right:10px!important}}
+@media(prefers-color-scheme:dark){.setu-bg{background-color:#111827!important}.setu-card{background-color:#1e293b!important;color:#f8fafc!important}.setu-muted{color:#cbd5e1!important}.setu-brand{color:#93c5fd!important}.setu-rsvp{background:#334155!important;color:#f8fafc!important}}
+</style></head>
+<body class="setu-bg" style="margin:0;padding:0;background-color:#f1f5f9;color:#0f172a;font-family:Arial,Helvetica,sans-serif;-webkit-text-size-adjust:100%">
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="width:100%;table-layout:fixed"><tr><td align="center" style="padding:12px 8px"><table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="width:100%;max-width:560px"><tr><td class="setu-card" style="background-color:#ffffff;border-radius:16px;padding:28px;color:#0f172a;font-size:16px;line-height:1.5;overflow-wrap:anywhere;word-break:break-word">
+<p class="setu-brand" style="margin:0 0 18px;color:#194a78;font-size:13px;font-weight:bold;letter-spacing:1.1px">SETU MEET</p>
+<p class="setu-muted" style="margin:0 0 4px;color:#475569;font-size:14px">${updated?'Updated meeting invitation':'Meeting invitation'}</p>
+<h1 style="font-size:24px;line-height:1.25;margin:0 0 12px;font-weight:bold">${escapeHtml(event.title)}</h1>
+<p class="setu-muted" style="margin:0 0 8px;color:#475569"><strong style="font-weight:bold">When:</strong> ${escapeHtml(nativeRescheduleWhen(event))}</p>
+<p class="setu-muted" style="margin:0 0 8px;color:#475569"><strong>Organizer:</strong> ${escapeHtml(organizerName)}</p>
+${event.location?`<p class="setu-muted" style="margin:0 0 8px;color:#475569"><strong>Location:</strong> ${escapeHtml(event.location)}</p>`:''}
+<table role="presentation" cellspacing="0" cellpadding="0" width="100%" style="width:100%;margin:22px 0 12px"><tr><td align="center" bgcolor="#0B2E4A" style="background-color:#0B2E4A;border-radius:8px"><a href="${escapeHtml(event.meeting_url)}" class="setu-join" style="display:block;padding:14px 22px;color:#fff;background-color:#0B2E4A;text-decoration:none;border-radius:8px;font-size:17px;font-weight:bold;line-height:22px">Join meeting</a></td></tr></table>
+<p class="setu-muted" style="margin:0 0 22px;color:#475569;font-size:14px">No SETU account needed. Open the meeting in your browser, check your camera and microphone, then wait for the host. Use this private button the first time or when switching browsers.</p>
+<p style="margin:0 0 8px;font-size:15px;font-weight:bold">Will you attend?</p>
+<div style="margin:0 0 5px">${action('Accept','accepted')}${action('Tentative','tentative')}${action('Decline','declined')}</div>
+<p class="setu-muted" style="margin:0;color:#475569;font-size:13px">You can also respond or add this event with the attached Calendar invitation. Its Join link works after you verify in your browser.</p>
+<p class="setu-muted" style="margin:22px 0 0;color:#64748b;font-size:12px">SETU Calendar · This invitation is personal to you.</p>
+</td></tr></table></td></tr></table></body></html>`;
 }
 
 function invitationHtml(event: any, attendee: any, organizerName: string, origin: string, method: 'REQUEST' | 'CANCEL', guestOnly=false, native=false, updated=false) {
   const responseBase = `${origin}/rsvp/${attendee.response_token}`;
+  if (native && guestOnly && method==='REQUEST') return nativeGuestInvitationHtml(event,organizerName,responseBase,updated);
   const responses = guestOnly && !native ? '<p style="color:#475569">Open the link in your browser, check your camera and microphone, and wait for the host to admit you. No SETU account is needed.</p>' : method === 'REQUEST'
     ? `<div style="margin:22px 0 8px"><a href="${responseBase}?response=accepted" style="display:inline-block;margin-right:8px;padding:9px 13px;background:#0B2E4A;color:#fff;text-decoration:none;border-radius:7px;font-weight:700">Accept</a><a href="${responseBase}?response=tentative" style="display:inline-block;margin-right:8px;padding:9px 13px;background:#f1f5f9;color:#0f172a;text-decoration:none;border-radius:7px;font-weight:700">Tentative</a><a href="${responseBase}?response=declined" style="display:inline-block;padding:9px 13px;background:#f1f5f9;color:#0f172a;text-decoration:none;border-radius:7px;font-weight:700">Decline</a></div><p style="margin:6px 0;color:#64748b;font-size:12px">You can also respond from Outlook, Google Calendar or Apple Calendar using the attached calendar invitation.</p>`
     : '<p style="margin:16px 0;color:#b91c1c;font-weight:700">This meeting has been cancelled.</p>';
@@ -329,12 +364,9 @@ export async function deliverCalendarInvitations(options: {
           subject: `${subjectPrefix}: ${event.title}`,
           html: invitationHtml(mailEvent, attendee, organizerName, origin, method,Boolean(outside),multi,nativeReschedule),
           ...(multi&&outside?{text:[nativeReschedule?'Updated: '+mailEvent.title:mailEvent.title,nativeRescheduleWhen(mailEvent),
-            'Join meeting: '+mailEvent.meeting_url,
+            'Join meeting\n'+mailEvent.meeting_url,
             'Use this private email link the first time, or when joining from a different browser. The Calendar link reopens the meeting in your verified browser.',
-            'Accept: '+origin+'/rsvp/'+attendee.response_token+'?response=accepted',
-            'Tentative: '+origin+'/rsvp/'+attendee.response_token+'?response=tentative',
-            'Decline: '+origin+'/rsvp/'+attendee.response_token+'?response=declined',
-            'You can also respond using the attached calendar invitation.',
+            'To Accept, Tentative or Decline, use the attached calendar invitation.',
             'Organized by '+organizerName].join('\n\n')}:{}),
           attachments: [{
             filename: method === 'CANCEL' ? 'cancelled-event.ics' : 'invite.ics',

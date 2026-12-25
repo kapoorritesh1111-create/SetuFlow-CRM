@@ -14,17 +14,17 @@ export function createPrivateTranscriptLiveKit({env,sdk,now=Date.now,authorizedM
   !Number.isInteger(sdk?.TrackSource?.MICROPHONE)||!Number.isInteger(sdk?.TrackType?.AUDIO))return null;
  const provider=new sdk.RoomServiceClient('https://'+new URL(origin).hostname,key,secret,{requestTimeout:4});
  const hmac=(value)=>createHmac('sha256',secret).update(value).digest('hex');
- function scopeOf(p){
+ function scopeOf(p,cleanup=false){
   const at=now();
   if(p?.mode!==authorizedMode||!id(p.rehearsalId)||!id(p.meetingId)||!id(p.attemptId)||
    !id(p.organizationId)||!id(p.workerId)||!id(p.normalRoomName)||!Number.isSafeInteger(p.endsAt)||
-   p.endsAt-at<5000||p.endsAt-at>(authorizedMode==='multi-meet-v3'?30*60_000:120_000))return null;
+   (cleanup?p.endsAt+120_000<=at:p.endsAt-at<5000)||p.endsAt-at>(authorizedMode==='multi-meet-v3'?30*60_000:120_000))return null;
   const scope=JSON.stringify([p.rehearsalId,p.organizationId,p.meetingId,p.attemptId,p.workerId,p.normalRoomName,p.endsAt]);
   const name='setu-xcv-'+hmac('room:'+scope).slice(0,40);
   return {name,tag:'setu-transcribe:'+hmac('metadata:'+scope)};
  }
- async function current(binding,ref){
-  const scope=scopeOf(binding);
+ async function current(binding,ref,cleanup=false){
+  const scope=scopeOf(binding,cleanup);
   if(!scope||!ref||scope.name!==ref.name||typeof ref.sid!=='string'||!/^RM_[A-Za-z0-9]+$/.test(ref.sid))return null;
   const rows=await provider.listRooms([scope.name]);
   return rows.length===1&&rows[0]?.name===scope.name&&rows[0]?.sid===ref.sid&&equal(rows[0].metadata,scope.tag)?rows[0]:null;
@@ -63,7 +63,13 @@ export function createPrivateTranscriptLiveKit({env,sdk,now=Date.now,authorizedM
   // Call only inside a successful atomic or idempotent start reservation.
   async startAuthorized(binding){
     const scope=scopeOf(binding);if(!scope)return null;
-    const row=await provider.createRoom({name:scope.name,metadata:scope.tag,emptyTimeout:authorizedMode==='multi-meet-v3'?45:20,departureTimeout:5,maxParticipants:6});
+    // SDK-managed AGENT participants are dependent: neither a muted
+    // organizer before first publication nor a gap after the last publisher
+    // may prematurely close the sidecar while the signed capture is active.
+    // Only room idle timers change; all speech authority still expires as
+    // before, and the exact terminal callback explicitly deletes this room.
+    const lifetime=authorizedMode==='multi-meet-v3'?Math.min(1830,Math.max(35,Math.ceil((binding.endsAt-now())/1000)+30)):null;
+    const row=await provider.createRoom({name:scope.name,metadata:scope.tag,emptyTimeout:lifetime??20,departureTimeout:lifetime??5,maxParticipants:6});
     const ref={name:scope.name,sid:row?.sid};
     return await current(binding,ref)?ref:null;
   },
@@ -80,16 +86,30 @@ export function createPrivateTranscriptLiveKit({env,sdk,now=Date.now,authorizedM
     return mint(binding,room,publisherIdentity(binding,session),{canSubscribe:false,canPublish:true,canPublishSources:[sdk.TrackSource.MICROPHONE]});
   },
   async observePublisher(binding,ref,session){
-    if(!validSession(binding,session)||!await current(binding,ref)||!await isUnmuted(binding,session))return null;
+    if(!validSession(binding,session)||!await current(binding,ref))return null;
     const identity=publisherIdentity(binding,session);
-    const row=await provider.getParticipant(ref.name,identity);
+    // The private room is verified first; never query a mismatched room.
+    // For multi-meet the ordinary microphone and exact private participant
+    // observations are independent after verification. Wait for BOTH before
+    // returning a grant; the gateway still performs its final DB recheck.
+    let row;
+    if(authorizedMode==='multi-meet-v3'){
+      const [unmuted,observed]=await Promise.all([isUnmuted(binding,session),provider.getParticipant(ref.name,identity)]);
+      if(!unmuted)return null;
+      row=observed;
+    }else{
+      if(!await isUnmuted(binding,session))return null;
+      row=await provider.getParticipant(ref.name,identity);
+    }
     if(row?.identity!==identity||!/^PA_[A-Za-z0-9]+$/.test(row.sid??''))return null;
     return {identity,participantSid:row.sid,roomSid:ref.sid,tracks:(row.tracks??[]).filter(x=>x.type===sdk.TrackType.AUDIO&&
       x.source===sdk.TrackSource.MICROPHONE&&x.muted===false&&/^TR_[A-Za-z0-9]+$/.test(x.sid??'')&&
       /^setu-capture-[A-Za-z0-9_-]{32,64}$/.test(x.name??'')).map(({sid,name})=>({sid,name}))};
   },
   async closeAuthorized(binding,ref){
-   if(!await current(binding,ref))return false;
+   // Cleanup only may verify the immutable HMAC/SID for the existing
+   // finish window after capture expiry. No mint/observe path gets this flag.
+   if(!await current(binding,ref,authorizedMode==='multi-meet-v3'))return false;
    await provider.deleteRoom(ref.name);
    return true;
   },

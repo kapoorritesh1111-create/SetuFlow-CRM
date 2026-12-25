@@ -12,6 +12,7 @@ const {handleCrmV3TranscriptJob}=await import('data:text/javascript;base64,'+Buf
 const hash=x=>createHash('sha256').update(x).digest('hex');
 test('regional gateway delays: expired authority pauses, retries while active, resumes only exact live inputs, and saves authorized speech',{skip:!PGlite},async()=>{
  const db=new PGlite(), origin='wss://synthetic.livekit.cloud';
+ const progressMetrics=[];
  const activeCall=new Map(),jobs=new Map(),objects=new Map(),published=new Map(),scopeByEvent=new Map(),notices=new Map(),subscriptions=new Map(),listeners=new Map(), pubByEvent=new Map(),guestTrack=new Map();
  const rpc=async(name,a)=>{
   let vals=[a.ev];
@@ -40,7 +41,7 @@ test('regional gateway delays: expired authority pauses, retries while active, r
   putPrivateIfAbsent:async x=>{const id=randomUUID();objects.set(id,{...x,objectId:id});return {objectId:id};},
   readPrivate:async x=>{const y=objects.get(x.objectId);return y?.organizationId===x.organizationId&&y.organizerId===x.organizerId?y:null;}
  }});
- const transcript=multiTranscriptControl({rpc,provider,callProvider,secret:'local-only-synthetic-worker-secret',enabled:()=>true,driveFor,
+ const transcript=multiTranscriptControl({rpc,provider,callProvider,diagnostic:x=>progressMetrics.push(x),secret:'local-only-synthetic-worker-secret',enabled:()=>true,driveFor,
   submit:async(room,agentName,metadata)=>{const c=JSON.parse(Buffer.from(JSON.parse(metadata).capability.split('.')[0],'base64url'));jobs.set(c.eventId,{agentName,roomSid:c.roomSid,metadata});return {id:'AD_synthetic'};}});
  const gateway=multiMeetCallGateway({rpc,provider:callProvider,transcript,enabled:()=>true,verifyWorkload:async t=>t==='host-test'?'host':t==='guest-test'?'guest':null});
  const url='https://synthetic.invalid/setu-workspace-meet-v3';
@@ -84,7 +85,7 @@ test('regional gateway delays: expired authority pauses, retries while active, r
  }
  assert.equal(jobs.size,2);
  for(const s of scopeByEvent.values()){
-  const job=jobs.get(s.eventId);let loops=0;const handlers=new Map(),received=[],stageEvents=[];
+  const job=jobs.get(s.eventId),metricStart=progressMetrics.length;let loops=0;const handlers=new Map(),received=[],stageEvents=[];
   let initial=true;
   const delay=ms=>new Promise(r=>setTimeout(r,ms));
   const frames=marker=>{for(const fn of handlers.values())fn({pcm:new Int16Array(320).fill(marker),sampleRate:16000,channels:1,samplesPerChannel:320});};
@@ -101,6 +102,13 @@ test('regional gateway delays: expired authority pauses, retries while active, r
     fetcher:async(_,req)=>{
       assert.equal(req.headers['x-region'],'us-west-2');
       const op=req.headers['X-Setu-Worker-Operation'],request=new Request(url+'/crm-transcript-worker',req);
+      const body=JSON.parse(req.body);
+      if(op==='state'&&body.progress){
+        const count=progressMetrics.length,cap=JSON.parse(job.metadata).capability;
+        assert.equal(await transcript.worker(cap,'state',{runId:randomUUID(),progress:body.progress}),null);
+        assert.equal(await transcript.worker(cap,'state',{runId:body.runId,progress:{...body.progress,text:'must never log'}}),null);
+        assert.equal(progressMetrics.length,count,'invalid diagnostics were never emitted');
+      }
       if(op==='state'&&loops===4){await delay(1317);frames(99);throw Error('simulated transient network failure');}
       if(op==='state'&&loops===5){await delay(1357);frames(99);return gateway(request);}
       const response=await gateway(request);
@@ -192,6 +200,13 @@ test('regional gateway delays: expired authority pauses, retries while active, r
     }catch(e){console.error("fixture in worker loop",loops,e);throw e;}}});
   assert.equal(done,true,`worker failed after ${loops} loops`);
   assert.equal(received.includes(99),false);
+  const observed=progressMetrics.slice(metricStart),last=observed.at(-1);
+  assert.ok(last,'missing bounded worker diagnostics');
+  assert.equal(last.frames,s.speakingGuest?3:2);assert.equal(last.nonzeroFrames,last.frames);
+  assert.ok(last.authorityFresh>=2);assert.ok(last.authorityStale>=1);
+  assert.ok(last.hidden>=1);assert.ok(last.transport>=1);
+  assert.ok(observed.every(x=>Object.keys(x).sort().join(',')==='authorityFresh,authorityStale,denied,elapsedMs,event,frames,hidden,nonzeroFrames,skew,transport'&&Object.entries(x).every(([k,v])=>k==='event'?v==='setu-v3-worker-progress':Number.isSafeInteger(v))));
+
   for(const stage of ['authority-expired','authority-unavailable','authority-transport'])assert.ok(stageEvents.some(e=>e.stage===stage&&e.result==='retry'),stage);
   const row=[...objects.values()].find(x=>x.organizationId===s.organizationId);assert.ok(row);
   const drive=await driveFor(s.organizationId,s.ownerId),actor={organizationId:s.organizationId,userId:s.ownerId,guest:false};

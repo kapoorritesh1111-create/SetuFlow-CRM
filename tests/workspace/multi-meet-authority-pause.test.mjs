@@ -19,25 +19,25 @@ function fixture(){
 test('expired higher revision never grants capture or permits fresh older revision replay',async()=>{
  const f=fixture(),i=createSelectiveInputs(claim,{media:f.media,readAuthority:f.read,openRecognition:f.recognition,now:f.clock});
  assert.equal(await i.sync(),'capturing');f.frame(1);
- f.setTime(1700);f.setResponse(authority(2,1100,[]));assert.equal(await i.sync(),'paused');f.frame(99);
+ f.setTime(1700);f.setResponse(authority(2,1100,[]));assert.equal(await i.sync(),'paused-live');f.frame(99);
  assert.deepEqual(f.accepted,[1]);
  f.setTime(1800);f.setResponse(authority(1,1800));assert.equal(await i.sync(),null);f.frame(99);
  assert.equal(f.aborts(),1);assert.deepEqual(f.accepted,[1]);await i.close();
 });
 test('hidden denial pauses permanently unless a fresh strict allowlist is returned; bounded worker exhaustion does not save',async()=>{
- const f=fixture();let stateReads=0,finalized=0,abandoned=0,started=0,diagnostics=[];
- const ok=await runSelectivePreview({providerOrigin:claim.providerOrigin,inputPolicy:claim.inputPolicy,now:f.clock,openMedia:async()=>f.media,openRecognition:f.recognition,
+ const f=fixture();let stateReads=0,finalized=0,abandoned=0,started=0,diagnostics=[],order=[];
+ const ok=await runSelectivePreview({providerOrigin:claim.providerOrigin,inputPolicy:claim.inputPolicy,now:f.clock,openMedia:async()=>({...f.media,close:async()=>{order.push('rtc-close');}}),openRecognition:f.recognition,
    report:(stage,result)=>diagnostics.push([stage,result]),
    call:async ({action})=>{
      if(action==='claim-selective-input')return claim;
      if(action==='selective-input-started'){started++;return true;}
      if(action==='read-selective-input'){stateReads++;return stateReads===1?authority(1,f.clock()):null;}
-     if(action==='discard-selective-input'){abandoned++;return true;}
+     if(action==='discard-selective-input'){abandoned++;order.push('abandon');return true;}
      if(action==='finish-selective-input'){finalized++;return true;}
      return true;
    },
    wait:async()=>{if(stateReads===1)f.frame(1);else f.frame(99);f.setTime(f.clock()+1000);}});
- assert.equal(ok,false);assert.equal(started,1);assert.equal(finalized,0);assert.equal(abandoned,1);
+ assert.equal(ok,false);assert.equal(started,1);assert.equal(finalized,0);assert.equal(abandoned,1);assert.deepEqual(order,['abandon','rtc-close']);
  assert.ok(stateReads>=15&&stateReads<=17);assert.ok(f.clock()<=18000);
  assert.deepEqual(f.accepted,[1]);assert.equal(f.aborts(),1);
  assert.ok(diagnostics.some(([stage,result])=>stage==='capture-authority'&&result==='failed'));
@@ -48,5 +48,40 @@ test('fresh changed revision withdrawing the grant aborts prior recognition and 
  f.setTime(1600);f.setResponse(null);assert.equal(await i.sync(),'paused');f.frame(99);
  f.setTime(1700);f.setResponse(authority(2,1700,[]));assert.equal(await i.sync(),'capturing');assert.equal(f.aborts(),1);f.frame(99);
  f.setTime(1800);f.setResponse(authority(3,1800,[grant]));assert.equal(await i.sync(),'capturing');f.frame(99);
+ assert.deepEqual(f.accepted,[1]);await i.close();
+});
+
+test('measured 688–1133ms server work does not consume freshly minted 450ms grant; >15s late but authentic responses preserve speech and stop finalizes',async()=>{
+ const f=fixture();let reads=0,abandoned=0,finalized=null,order=[],events=[];
+ const durations=[688,819,777,1133,802,924,830,910];
+ const ok=await runSelectivePreview({providerOrigin:claim.providerOrigin,inputPolicy:claim.inputPolicy,now:f.clock,
+   openMedia:async()=>({...f.media,close:async()=>{order.push('rtc-close');}}),
+   openRecognition:()=>({push:x=>f.accepted.push(x[0]),abort(){},finish:async()=>[{text:'Synthetic first speech',startMs:0,endMs:20},{text:'Synthetic final speech',startMs:20,endMs:40}]}),
+   report:(stage,result)=>events.push([stage,result]),
+   call:async ({action,document})=>{
+     if(action==='claim-selective-input')return claim;
+     if(action==='selective-input-started')return true;
+     if(action==='read-selective-input'){
+       reads++;f.setTime(f.clock()+durations[(reads-1)%durations.length]); // server work BEFORE mint
+       const phase=reads===25?'stopping':'capturing',issued=f.clock();
+       f.setTime(issued+(reads>=2&&reads<=23?600:120)); // only actual post-mint delivery age matters
+       return authority(phase==='stopping'?2:1,issued,[grant],phase);
+     }
+     if(action==='selective-input-stopped'){order.push('stopped');return true;}
+     if(action==='finish-selective-input'){finalized=document;order.push('finalized');return true;}
+     if(action==='discard-selective-input'){abandoned++;return true;}
+     return true;
+   },
+   wait:async()=>{if(reads===1)f.frame(1);else if(reads>=2&&reads<=23)f.frame(99);else if(reads===24)f.frame(7);f.setTime(f.clock()+50);}});
+ assert.equal(ok,true);assert.equal(reads,25);assert.equal(abandoned,0);
+ assert.deepEqual(f.accepted,[1,7]);assert.deepEqual(order,['stopped','finalized','rtc-close']);
+ assert.ok(finalized.lines[1].startMs-finalized.lines[0].endMs>15000);
+ assert.ok(events.some(([stage,result])=>stage==='authority-expired'&&result==='retry'));
+});
+
+test('small future timestamp is liveness only, no media granted until clock-aligned fresh response',async()=>{
+ const f=fixture(),i=createSelectiveInputs(claim,{media:f.media,readAuthority:f.read,openRecognition:f.recognition,now:f.clock});
+ f.setResponse(authority(1,1250));assert.equal(await i.sync(),'paused-live');f.frame(99);
+ f.setTime(1500);f.setResponse(authority(1,1400));assert.equal(await i.sync(),'capturing');f.frame(1);
  assert.deepEqual(f.accepted,[1]);await i.close();
 });
