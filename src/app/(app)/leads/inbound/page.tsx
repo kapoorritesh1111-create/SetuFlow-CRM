@@ -34,6 +34,8 @@ import {
 import { claimStarkSharedInboundInquiry, clearStarkInboundReview, markStarkInboundBadInquiry, setStarkInboundReview } from '@/features/integrations/interakt/inbound-actions';
 import { canReadPendingInteraktAssignment, canReadSharedStarkInbound } from '@/features/integrations/interakt/pending-assignment-access';
 import { getWorkspaceRenderAccess } from '@/lib/workspace/render-access';
+import { readReturningInboundPage } from '@/features/integrations/interakt/returning-inbound';
+import { ReturningInquiryPreview, returningHref } from '@/features/integrations/interakt/components/returning-inquiry-preview';
 
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const STARK_PACKMATE_SLUG = 'starkpackmate';
@@ -252,6 +254,9 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
   const view = searchParams.view === 'list' ? 'list' : 'review';
   const rawPage = Number(searchParams.page ?? '1');
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 1_000_000 ? rawPage : 1;
+  const returningPromise = (searchParams.provider === 'indiamart' || (!searchParams.q && (activeInboundQueue(searchParams.queue) || (searchParams.status && searchParams.status !== 'all') || (searchParams.guru && searchParams.guru !== 'all') || (searchParams.source && !['all','whatsapp'].includes(searchParams.source)))))
+    ? Promise.resolve({ allowed: false, total: 0, rows: [] })
+    : readReturningInboundPage({ q: searchParams.q, inbox: searchParams.inbox, owner: searchParams.owner, pageSize: searchParams.q ? 15 : 3 }, workspace).catch(() => ({ allowed: true, total: 0, rows: [], unavailable: true }));
   const workspaceData = await readInboundWorkspaceV2({ page, pageSize: view === 'list' ? 30 : 15, q: searchParams.q, status: searchParams.status, guru: searchParams.guru, source: searchParams.source, provider: searchParams.provider, owner: searchParams.owner, inboxScope: searchParams.inbox, sort: searchParams.sort, queue: searchParams.queue }, workspace).catch(error => {
     if (error instanceof InboundWorkspaceUnavailableError) return 'inbox-unavailable' as const;
     if (error instanceof InboundActionQueueUnavailableError) return null;
@@ -264,13 +269,15 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
     description="We couldn't verify this queue's records or counts. Reload this page to retry, or return to all matching inquiries."
     primaryActionHref={paramsHref(searchParams, { queue: undefined, inbox: undefined, page: undefined, review: undefined, panel: undefined })}
     primaryActionLabel="All matching inquiries" />;
+  const returningData = await returningPromise;
+  const returningPreview = <ReturningInquiryPreview result={returningData} search={searchParams} />;
   const selectedQueue = activeInboundQueue(searchParams.queue);
   const rows = workspaceData.rows.filter((row: any) => row.next_action?.queue !== 'excluded' && row.next_action?.queue !== 'linked_converted');
   const actionTabs = <ActionQueueTabs summary={workspaceData.actionSummary} facets={workspaceData.inboxFacets} searchParams={searchParams} />;
   const inboxScopes = <InboxScopes canSeeTeam={workspaceData.canSeeTeam} searchParams={searchParams} ready={Boolean(workspaceData.inboxFacets)} />;
 
   if (view === 'list') {
-    return <div className="space-y-3 pb-8"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} canSeePending={canSeePending} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{inboxScopes}{actionTabs}<ListView rows={rows} workspaceData={workspaceData} searchParams={searchParams} canWorkInbound={canWorkInbound} viewerId={workspace.user?.id} managerAccess={managerAccess} /></div>;
+    return <div className="space-y-3 pb-8"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} canSeePending={canSeePending} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{inboxScopes}{actionTabs}{returningPreview}<ListView rows={rows} workspaceData={workspaceData} searchParams={searchParams} canWorkInbound={canWorkInbound} viewerId={workspace.user?.id} managerAccess={managerAccess} /></div>;
   }
 
   const requestedId = String(searchParams.review ?? '').trim();
@@ -302,7 +309,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
     </section>
   </div>;
 
-  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} canSeePending={canSeePending} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{inboxScopes}{actionTabs}{selectedQueue ? <Pagination page={workspaceData.page} totalPages={workspaceData.totalPages} count={workspaceData.count} pageSize={workspaceData.pageSize} searchParams={searchParams} /> : null}<WorkspaceState eyebrow="Leads · Inbound" title={requestedId ? "Requested inquiry is not available in this view" : "No matching inbound records"} description={requestedId ? "No other customer has been opened. Return to the queue and select the inquiry you want to review." : "Try changing the current filters or syncing the selected inbound provider."} primaryActionHref="/leads/inbound" primaryActionLabel={requestedId ? "Return to inbound queue" : "Clear filters"} /></div>;
+  if (!selected) return <div className="space-y-4"><Header canWorkInbound={canWorkInbound} canManageAssignments={canManageAssignments} canSeePending={canSeePending} /><Kpis kpis={workspaceData.kpis} searchParams={searchParams} /><StarkSalesWorkQueueTabs surface="inbound" /><FilterBar searchParams={searchParams} />{inboxScopes}{actionTabs}{returningPreview}{selectedQueue ? <Pagination page={workspaceData.page} totalPages={workspaceData.totalPages} count={workspaceData.count} pageSize={workspaceData.pageSize} searchParams={searchParams} /> : null}<WorkspaceState eyebrow="Leads · Inbound" title={requestedId ? "Requested inquiry is not available in this view" : returningData.total > 0 ? "No additional regular inbound records" : "No matching inbound records"} description={requestedId ? "No other customer has been opened. Return to the queue and select the inquiry you want to review." : "Try changing the current filters or syncing the selected inbound provider."} primaryActionHref="/leads/inbound" primaryActionLabel={requestedId ? "Return to inbound queue" : "Clear filters"} /></div>;
 
   const canWorkSelected = canWorkInbound && canWorkRow(selected);
   const canClaimSelected = sharedInbound && !selected.setu_assigned_user_id && !selected.setu_assigned_invitation_id && !selected.setu_assigned_name;
@@ -345,6 +352,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
           {inboxScopes}
           {actionTabs}
         </div>
+        <ReturningInquiryPreview compact result={returningData} search={searchParams} />
         <div className="divide-y divide-slate-100">
           {rows.map((row) => {
             const active = row.id === selected.id;
@@ -478,7 +486,7 @@ export default async function InboundLeadsPage({ searchParams = {} }: { searchPa
 }
 
 function Header({ canWorkInbound, canManageAssignments, canSeePending }: { canWorkInbound: boolean; canManageAssignments: boolean; canSeePending: boolean }) {
-  return <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm"><div><div className="flex items-center gap-2"><span className="rounded-full bg-blue-600 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-white">Inbound</span><h1 className="text-lg font-black text-slate-950">Sales Inbox</h1></div><p className="mt-1 text-xs text-slate-500">Review Interakt and IndiaMART buyer inquiries, qualify them, and move the right opportunities into the permanent Lead pipeline.</p></div><div className="flex flex-wrap items-center gap-2"><Link prefetch={false} href="/leads" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600">Lead Queue</Link><Link prefetch={false} href="/leads/meetings" className="rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700">Customer Meetings</Link>{canSeePending ? <Link prefetch={false} href="/leads/inbound/pending-assignment" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">Pending assignment</Link> : null}{canManageAssignments ? <Link prefetch={false} href="/leads/inbound/assignments" className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">Manage assignments</Link> : null}{canWorkInbound ? <form action={refreshStarkInteraktStaging}><PendingSubmitButton idleLabel="↻ Sync Interakt" pendingLabel="Syncing Interakt…" pendingDetail="Checking Interakt for new or updated contacts" className="rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white" /></form> : null}</div></div>;
+  return <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm"><div><div className="flex items-center gap-2"><span className="rounded-full bg-blue-600 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-white">Inbound</span><h1 className="text-lg font-black text-slate-950">Sales Inbox</h1></div><p className="mt-1 text-xs text-slate-500">Review Interakt and IndiaMART buyer inquiries, qualify them, and move the right opportunities into the permanent Lead pipeline.</p></div><div className="flex flex-wrap items-center gap-2"><Link prefetch={false} href="/leads" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600">Lead Queue</Link><Link prefetch={false} href="/leads/meetings" className="rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700">Customer Meetings</Link>{canSeePending ? <Link prefetch={false} href={returningHref({})} className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">Returning customers</Link> : null}{canSeePending ? <Link prefetch={false} href="/leads/inbound/pending-assignment" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">Pending assignment</Link> : null}{canManageAssignments ? <Link prefetch={false} href="/leads/inbound/assignments" className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">Manage assignments</Link> : null}{canWorkInbound ? <form action={refreshStarkInteraktStaging}><PendingSubmitButton idleLabel="↻ Sync Interakt" pendingLabel="Syncing Interakt…" pendingDetail="Checking Interakt for new or updated contacts" className="rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white" /></form> : null}</div></div>;
 }
 
 function Kpis({ kpis, searchParams }: { kpis: Awaited<ReturnType<typeof readInboundWorkspaceV2>>['kpis']; searchParams: SearchParams }) {
