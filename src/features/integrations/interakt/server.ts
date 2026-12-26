@@ -19,7 +19,7 @@ const INBOUND_PATH = '/leads/inbound';
 const SOURCE_PROVIDER = 'interakt';
 const SUPPORTED_INBOUND_PROVIDERS = ['interakt', 'indiamart'];
 const SOURCE_ACCOUNT = 'stark-packmate';
-const WRITE_ROLES = new Set(['owner', 'admin', 'manager', 'sales', 'field_sales']);
+const WRITE_ROLES = new Set(['owner', 'admin', 'manager', 'sales']);
 const TERMINAL_INBOUND_STATUSES = new Set(['qualified', 'duplicate', 'existing_customer', 'not_relevant', 'ignored']);
 const ALLOWED_INTAKE_STATUSES = new Set([
   'new', 'staged', 'reviewed', 'needs_info', 'ready_to_qualify', 'nurture', 'not_relevant',
@@ -45,6 +45,11 @@ async function requireStarkPackmateAccess(write = false) {
   if (!isStark || !workspace.user || !workspace.membership || !workspace.organization) throw new Error('This inbound connector is restricted to Stark Packmate.');
   if (write && !workspace.currentRoles.some((role) => WRITE_ROLES.has(String(role)))) throw new Error('Sales, Field Sales, Manager, Admin or Owner permission is required.');
   return workspace;
+}
+
+function assignedInboundWriteScope(query: any, workspace: Awaited<ReturnType<typeof requireWorkspace>>) {
+  const scoped = query.is('qualified_lead_id', null);
+  return workspace.currentRoles.some(role => ['owner','admin','manager'].includes(String(role).toLowerCase())) ? scoped : scoped.eq('setu_assigned_user_id', workspace.user!.id);
 }
 
 function newestSourceWatermark(rows: ExistingIntakeRow[]) {
@@ -185,8 +190,8 @@ export async function updateStarkInteraktIntakeStatus(formData: FormData): Promi
   const rowId = clean(formData.get('rowId'));
   const status = clean(formData.get('status'));
   if (!rowId || !ALLOWED_INTAKE_STATUSES.has(status)) throw new Error('Unsupported inbound status.');
-  const { error } = await admin.from('lead_intake_staging').update({ intake_status: status, updated_at: nowIso() })
-    .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS);
+  const { error } = await assignedInboundWriteScope(admin.from('lead_intake_staging').update({ intake_status: status, updated_at: nowIso() })
+    .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS), workspace);
   if (error) throw new Error(`Unable to update inbound status: ${String(error.message ?? 'unknown database error')}`);
   revalidateInboundWork(workspace.organization!.id);
 }
@@ -248,8 +253,8 @@ export async function saveStarkInteraktQualification(formData: FormData): Promis
     intake_status: clean(formData.get('status')) === 'ready_to_qualify' ? 'ready_to_qualify' : 'reviewed',
     updated_at: nowIso(),
   };
-  const { data: current, error: loadError } = await db.from('lead_intake_staging').select('*')
-    .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS).maybeSingle();
+  const { data: current, error: loadError } = await assignedInboundWriteScope(db.from('lead_intake_staging').select('*')
+    .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS), workspace).maybeSingle();
   if (loadError || !current?.id) throw new Error('Inbound inquiry not found.');
   const merged = { ...current, ...patch };
   const score = assessInteraktContact(contactFromRow(merged), new Date(), evidenceFromRow(merged)).score;
@@ -257,8 +262,8 @@ export async function saveStarkInteraktQualification(formData: FormData): Promis
     ...(companyName && companyName === current.proposed_company_name ? { proposed_company_name: null } : {}),
     ...(brandName && brandName === current.proposed_brand_name ? { proposed_brand_name: null } : {}),
   };
-  const { error } = await db.from('lead_intake_staging').update({ ...patch, ...confirmationPatch, qualification_score: score })
-    .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS);
+  const { error } = await assignedInboundWriteScope(db.from('lead_intake_staging').update({ ...patch, ...confirmationPatch, qualification_score: score })
+    .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS), workspace);
   if (error) throw new Error(`Unable to save qualification: ${String(error.message ?? 'unknown database error')}`);
   revalidateInboundWork(workspace.organization!.id);
 }
@@ -271,8 +276,8 @@ export async function acceptStarkInteraktCompanySuggestion(formData: FormData): 
   const kind = clean(formData.get('kind'));
   if (!rowId || !['company', 'brand'].includes(kind)) throw new Error('A valid company intelligence suggestion is required.');
 
-  const { data: row, error: loadError } = await db.from('lead_intake_staging').select('*')
-    .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS).maybeSingle();
+  const { data: row, error: loadError } = await assignedInboundWriteScope(db.from('lead_intake_staging').select('*')
+    .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS), workspace).maybeSingle();
   if (loadError || !row?.id) throw new Error('Inbound inquiry not found.');
 
   const proposed = kind === 'company' ? row.proposed_company_name : row.proposed_brand_name;
@@ -282,8 +287,8 @@ export async function acceptStarkInteraktCompanySuggestion(formData: FormData): 
     : { brand_name: proposed, proposed_brand_name: null, updated_at: nowIso() };
   const merged = { ...row, ...patch };
   const score = assessInteraktContact(contactFromRow(merged), new Date(), evidenceFromRow(merged)).score;
-  const { error } = await db.from('lead_intake_staging').update({ ...patch, qualification_score: score })
-    .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS);
+  const { error } = await assignedInboundWriteScope(db.from('lead_intake_staging').update({ ...patch, qualification_score: score })
+    .eq('id', rowId).eq('organization_id', workspace.organization!.id).in('source_provider', SUPPORTED_INBOUND_PROVIDERS), workspace);
   if (error) throw new Error(`Unable to confirm Setu Guru ${kind} suggestion: ${String(error.message ?? 'unknown database error')}`);
   revalidateInboundWork(workspace.organization!.id);
 }
@@ -301,8 +306,8 @@ export async function sendStarkInteraktTemplate(formData: FormData): Promise<voi
   const languageCode = clean(formData.get('languageCode')) || 'en';
   if (!rowId || !templateName) throw new Error('Inquiry and approved Interakt template name are required.');
 
-  const { data: row, error } = await db.from('lead_intake_staging').select('*')
-    .eq('id', rowId).eq('organization_id', workspace.organization!.id).eq('source_provider', SOURCE_PROVIDER).maybeSingle();
+  const { data: row, error } = await assignedInboundWriteScope(db.from('lead_intake_staging').select('*')
+    .eq('id', rowId).eq('organization_id', workspace.organization!.id).eq('source_provider', SOURCE_PROVIDER), workspace).maybeSingle();
   if (error || !row?.id) throw new Error('Inbound inquiry not found.');
   if (!row.phone_number || !row.country_code) throw new Error('Interakt phone number/country code is missing for this contact.');
 
@@ -330,6 +335,8 @@ export async function sendStarkInteraktTemplate(formData: FormData): Promise<voi
 export async function readStarkInteraktConversation(intakeId: string) {
   const workspace = await requireStarkPackmateAccess(false);
   const db: any = await createClient();
+  const {data: visible} = await db.from('lead_intake_staging').select('id').eq('organization_id', workspace.organization!.id).eq('id',intakeId).maybeSingle();
+  if (!visible?.id) return {messages: [], answers: [], error: 'Inbound inquiry unavailable.'};
   const [messagesResult, answersResult] = await Promise.all([
     db.from('lead_intake_messages').select('*').eq('organization_id', workspace.organization!.id).eq('intake_id', intakeId).order('created_at', { ascending: true }).limit(500),
     db.from('lead_intake_workflow_answers').select('*').eq('organization_id', workspace.organization!.id).eq('intake_id', intakeId).order('answered_at', { ascending: true }).limit(500),
@@ -358,8 +365,8 @@ export async function qualifyStarkInteraktAsLead(formData: FormData): Promise<vo
   if (!db) throw new Error('Database admin client unavailable.');
   const rowId = clean(formData.get('rowId'));
   if (!rowId) throw new Error('Inbound inquiry is required.');
-  const { data: row, error } = await db.from('lead_intake_staging').select('*')
-    .eq('id', rowId).eq('organization_id', workspace.organization!.id).eq('source_provider', SOURCE_PROVIDER).maybeSingle();
+  const { data: row, error } = await assignedInboundWriteScope(db.from('lead_intake_staging').select('*')
+    .eq('id', rowId).eq('organization_id', workspace.organization!.id).eq('source_provider', SOURCE_PROVIDER), workspace).maybeSingle();
   if (error || !row?.id) throw new Error('Inbound inquiry not found.');
   if (row.intake_status !== 'ready_to_qualify') throw new Error('Mark this inquiry Ready to qualify before creating a Lead.');
   if (row.qualified_lead_id) redirect(`/leads/${row.qualified_lead_id}`);

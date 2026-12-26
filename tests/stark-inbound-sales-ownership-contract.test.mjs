@@ -16,8 +16,9 @@ test('automatic inbound ownership excludes support and stays sales-only', () => 
   assert.doesNotMatch(migration, /lower\(r\.name\) = 'field_sales'/);
 });
 
-test('manual assignment supports Sales and Field Sales across inbound providers', () => {
-  assert.match(assignment, /\['sales', 'field_sales'\]/);
+test('manual inbound assignment is limited to active Sales, not Field Sales', () => {
+  assert.match(assignment, /\.in\('name', \['sales'\]\)/);
+  assert.doesNotMatch(assignment, /\['sales', 'field_sales'\]/);
   assert.match(assignment, /SUPPORTED_PROVIDERS = \['interakt', 'indiamart'\]/);
   assert.match(assignment, /!isInboundSupportAssignee\(item\)/);
   assert.match(ownerPolicy, /internalSupport === true/);
@@ -26,7 +27,8 @@ test('manual assignment supports Sales and Field Sales across inbound providers'
 
 test('converted Setu lead keeps the validated inbound sales owner', () => {
   assert.match(inboundActions, /resolveInboundLeadOwnerUserId/);
-  assert.match(inboundActions, /\['sales', 'field_sales'\]/);
+  assert.match(inboundActions, /clean\(role.name\).toLowerCase\(\) === 'sales'/);
+  assert.doesNotMatch(inboundActions, /\['sales', 'field_sales'\]/);
   assert.match(inboundActions, /owner_user_id: leadOwnerUserId/);
   assert.match(inboundActions, /Support accounts cannot own converted leads/);
 });

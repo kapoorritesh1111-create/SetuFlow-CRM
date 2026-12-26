@@ -1,5 +1,6 @@
 import { unstable_cache } from 'next/cache';
 import * as React from 'react';
+import { canReadSharedStarkInbound } from './pending-assignment-access';
 import { inboundWorkCacheTag } from './inbound-work-cache';
 
 import { assessInteraktContact } from '@/features/integrations/interakt/qualification';
@@ -51,12 +52,17 @@ async function requireStark(verifiedWorkspace?: WorkspaceAccess): Promise<StarkW
   return { ...workspace, organization, user } as StarkWorkspace;
 }
 
-function inboundAssignmentScope(workspace: StarkWorkspace): string | null {
+function inboundAssignmentScope(workspace: StarkWorkspace, sharedActive = false): string | null {
   const roles = workspace.currentRoles.map(role => String(role).toLowerCase());
   const canSeeTeam = Boolean(workspace.canAccessAdmin) || roles.some(role => MANAGEMENT_ROLES.has(role));
   if (canSeeTeam) return null;
-  if (roles.includes('sales') || roles.includes('field_sales')) return workspace.user.id;
-  throw new Error('Sales, Field Sales, Manager, Admin or Owner permission is required.');
+  if (roles.includes('field_sales')) {
+    if (sharedActive) throw new Error('Inbound Sales access is required.');
+    return workspace.user.id;
+  }
+  if (sharedActive && canReadSharedStarkInbound(workspace)) return null;
+  if (roles.includes('sales')) return workspace.user.id;
+  throw new Error('Sales, Manager, Admin or Owner permission is required.');
 }
 
 function tagsFrom(value: unknown) {
@@ -228,7 +234,7 @@ export async function readInboundWorkCounts(verifiedWorkspace?: WorkspaceAccess)
 export async function readInboundWorkspace(input: InboundWorkspaceQuery = {}, verifiedWorkspace?: WorkspaceAccess) {
   const workspace = await requireStark(verifiedWorkspace);
   const organizationId = workspace.organization.id;
-  const scopedUserId = inboundAssignmentScope(workspace);
+  const scopedUserId = inboundAssignmentScope(workspace, true);
   const canSeeAll = scopedUserId === null;
   const unassignedOnly = canSeeAll && input.inboxScope === 'unassigned';
   const effectiveUserId = canSeeAll && input.inboxScope === 'mine' ? workspace.user.id : scopedUserId;
@@ -368,7 +374,7 @@ export async function readExactActiveInboundInquiry(rawId: string) {
   const id = clean(rawId);
   if (!inboundId.test(id)) return null;
   const workspace = await requireStark();
-  const assignedUserId = inboundAssignmentScope(workspace);
+  const assignedUserId = inboundAssignmentScope(workspace, true);
   const db = await createClient();
   let query = db.from('lead_intake_staging')
     .select('*')
@@ -438,6 +444,7 @@ export async function readLinkedInboundHistory(rawId: string) {
   const linked = await db.from('leads').select('id')
     .eq('organization_id', workspace.organization.id).eq('id', row.qualified_lead_id).maybeSingle();
   const visible = linked.data as { id: string } | null;
+  if (linked.error || visible?.id !== row.qualified_lead_id) return null;
   return { id: row.id, customerName: row.person_name || row.contact_name || 'Customer',
     leadId: !linked.error && visible?.id === row.qualified_lead_id ? visible.id : null };
 }

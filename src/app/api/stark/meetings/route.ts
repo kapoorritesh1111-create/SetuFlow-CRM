@@ -40,6 +40,7 @@ async function meetingAccess(db: any, workspace: any, user: any, kind: string, i
       canReadHandoff: !!data && (manager || data.owner_user_id === user.id || data.coordinator_user_id === user.id),
     };
   }
+  if (!manager && !workspace.currentRoles.some((role: string) => role === 'sales')) return {allowed: false, canReadHandoff: false};
   const {data} = await db.from('lead_intake_staging').select('setu_assigned_user_id')
     .eq('organization_id', STARK).eq('id', id).maybeSingle();
   return {allowed: !!data && (manager || data.setu_assigned_user_id === user.id), canReadHandoff: false};

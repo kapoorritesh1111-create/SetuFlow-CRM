@@ -9,7 +9,7 @@ import { requireWorkspace } from '@/lib/workspace/auth';
 const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const STARK_PACKMATE_SLUG = 'starkpackmate';
 const SUPPORTED_PROVIDERS = ['interakt', 'indiamart'];
-const WRITE_ROLES = new Set(['owner', 'admin', 'manager', 'sales', 'field_sales']);
+const WRITE_ROLES = new Set(['owner', 'admin', 'manager', 'sales']);
 const MANAGER_ROLES = new Set(['owner', 'admin', 'manager']);
 const CALL_OUTCOMES = new Set(['Connected', 'No answer', 'Call back requested', 'Wrong number']);
 const ACTIVE_EXCLUSIONS = new Set(['qualified', 'converted', 'duplicate', 'existing_customer', 'not_relevant', 'ignored', 'archived', 'closed']);

@@ -132,6 +132,7 @@ function canOverrideAssignment(workspace: Awaited<ReturnType<typeof requireStark
 
 function assertInboundOwner(workspace: Awaited<ReturnType<typeof requireStarkSalesAccess>>, row: any) {
   if (canOverrideAssignment(workspace)) return;
+  if (!workspace.currentRoles.some(role => String(role).toLowerCase() === 'sales')) throw new Error('Inbound Sales access is required.');
   const assignedUserId = clean(row?.setu_assigned_user_id);
   if (!assignedUserId || assignedUserId !== workspace.user!.id) {
     throw new Error('This inquiry is assigned to another salesperson. Only the assigned salesperson, Owner, or Admin can message it.');

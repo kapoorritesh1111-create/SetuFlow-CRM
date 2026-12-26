@@ -330,7 +330,9 @@ async function preserveUnknownInteraktReplyContext(db: any, input: { intakeId: s
 }
 
 async function notifyInboundLeadRecipients(db: any, input: { intake: any; messageId: string; customerName: string | null; visibleText: string; mediaUrl: string | null }) {
-  const assignedUserIds = [input.intake.setu_assigned_user_id ?? null];
+  const inboundTeam = new Set(['4898db58-98ec-487f-a11f-15e2ed30d102','f5f75158-493a-4827-8b6c-721d440ebd85']);
+  const assignedUserIds: string[] = [];
+  if (!input.intake.qualified_lead_id && inboundTeam.has(input.intake.setu_assigned_user_id)) assignedUserIds.push(input.intake.setu_assigned_user_id);
   if (input.intake.qualified_lead_id) {
     const { data: lead } = await db
       .from('leads')
@@ -344,7 +346,7 @@ async function notifyInboundLeadRecipients(db: any, input: { intake: any; messag
   const customer = input.customerName || input.intake.person_name || input.intake.contact_name || input.intake.full_phone_number || 'WhatsApp customer';
   const snippet = (input.visibleText || (input.mediaUrl ? 'Sent an attachment.' : 'Sent a new WhatsApp message.')).replace(/\s+/g, ' ').trim().slice(0, 180);
   const title = `New WhatsApp message · ${customer}`;
-  const actionUrl = `/leads/inbound?review=${encodeURIComponent(String(input.intake.id))}`;
+  const actionUrl = input.intake.qualified_lead_id ? `/leads/${encodeURIComponent(String(input.intake.qualified_lead_id))}` : `/leads/inbound?review=${encodeURIComponent(String(input.intake.id))}`;
   await dispatchLeadNotification(db, {
     organizationId: STARK_PACKMATE_ORG_ID,
     assignedUserIds,

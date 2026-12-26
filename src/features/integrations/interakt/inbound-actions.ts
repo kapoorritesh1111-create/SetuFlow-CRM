@@ -1,5 +1,6 @@
 'use server';
 
+import { canReadSharedStarkInbound } from './pending-assignment-access';
 import { revalidatePath } from 'next/cache';
 import { revalidateInboundWork } from './inbound-work-cache';
 import { isInboundSupportAssignee } from '@/features/integrations/interakt/inbound-owner-policy';
@@ -14,7 +15,7 @@ const STARK_PACKMATE_ORG_ID = 'b97913cb-3b95-4247-8ced-ffdc0d392d2a';
 const STARK_PACKMATE_SLUG = 'starkpackmate';
 const SUPPORTED_PROVIDERS = ['interakt', 'indiamart'] as const;
 const INBOUND_PATH = '/leads/inbound';
-const WRITE_ROLES = new Set(['owner', 'admin', 'manager', 'sales', 'field_sales']);
+const WRITE_ROLES = new Set(['owner', 'admin', 'manager', 'sales']);
 const MANAGER_ROLES = new Set(['owner', 'admin', 'manager']);
 
 type WorkspaceAccess = Awaited<ReturnType<typeof requireWorkspace>>;
@@ -140,7 +141,7 @@ async function requireStarkWriteAccess(): Promise<StarkWorkspace> {
   const user = workspace.user;
   const isStark = organization?.id === STARK_PACKMATE_ORG_ID || String(organization?.slug ?? '').toLowerCase() === STARK_PACKMATE_SLUG;
   if (!isStark || !user || !organization) throw new Error('This inbound lead workspace is restricted to Stark Packmate.');
-  if (!workspace.currentRoles.some((role) => WRITE_ROLES.has(String(role)))) throw new Error('Sales, Field Sales, Manager, Admin or Owner permission is required.');
+  if (!workspace.currentRoles.some((role) => WRITE_ROLES.has(String(role)))) throw new Error('Sales, Manager, Admin or Owner permission is required.');
   return { ...workspace, organization, user } as StarkWorkspace;
 }
 
@@ -211,7 +212,7 @@ export async function evaluateStarkInteraktPage(formData: FormData): Promise<voi
   if (error) throw new Error(`Unable to load inquiries for Setu Guru: ${String(error.message ?? 'unknown database error')}`);
   const now = nowIso();
   for (const row of rows ?? []) {
-    if (row.sales_queue_suppressed) continue;
+    if (row.sales_queue_suppressed || row.qualified_lead_id || (!canManageInboundAssignments(workspace) && row.setu_assigned_user_id !== workspace.user.id)) continue;
     const hasConversationEvidence = Boolean(row.first_inquiry_at || row.last_inbound_at || row.packaging_type || row.pouch_type || row.quantity_text || row.industry || row.company_intelligence_updated_at || row.traits?.query_product_name || row.traits?.query_message);
     const assessment = assessInteraktContact(contactFromRow(row), new Date(), evidenceFromRow(row));
     if (!hasConversationEvidence) {
@@ -253,7 +254,7 @@ async function findDuplicateLead(db: any, organizationId: string, email: string 
 async function resolveInboundLeadOwnerUserId(db: any, organizationId: string, row: any) {
   const assignedUserId = clean(row.setu_assigned_user_id);
   if (!assignedUserId) {
-    throw new Error('Assign this inbound inquiry to an active Sales or Field Sales user before creating a Setu Lead.');
+    throw new Error('Assign this inbound inquiry to an active Sales user before creating a Setu Lead.');
   }
 
   const { data: member, error: memberError } = await db
@@ -279,12 +280,12 @@ async function resolveInboundLeadOwnerUserId(db: any, organizationId: string, ro
     : { data: [], error: null };
   if (rolesError) throw new Error('Unable to validate the assigned sales owner.');
 
-  const eligibleRole = (roles ?? []).some((role: any) => ['sales', 'field_sales'].includes(clean(role.name).toLowerCase()));
+  const eligibleRole = (roles ?? []).some((role: any) => clean(role.name).toLowerCase() === 'sales') && ["4898db58-98ec-487f-a11f-15e2ed30d102","f5f75158-493a-4827-8b6c-721d440ebd85"].includes(assignedUserId);
   const { data: profile, error: profileError } = await db.from('profiles').select('id,email,full_name').eq('id', assignedUserId).maybeSingle();
   if (profileError || !profile?.id) throw new Error('Unable to validate the assigned sales owner.');
   // Support can perform the action under its workspace role, but may never receive ownership.
   if (!eligibleRole || isInboundSupportAssignee({ internalSupport: member.is_internal_support, email: profile.email, name: profile.full_name })) {
-    throw new Error('The inbound owner must be an active Sales or Field Sales user. Support accounts cannot own converted leads.');
+    throw new Error('The inbound owner must be an active Sales user. Support accounts cannot own converted leads.');
   }
 
   return assignedUserId;
@@ -305,7 +306,7 @@ export async function createStarkInteraktLeadOverride(formData: FormData): Promi
   const canManageAllInbound = canManageInboundAssignments(workspace);
   if (!canManageAllInbound) {
     const assignedUserId = clean(row.setu_assigned_user_id);
-    if (!assignedUserId) throw new Error('Assign this inbound inquiry to an active Sales or Field Sales user before creating a Setu Lead.');
+    if (!assignedUserId) throw new Error('Assign this inbound inquiry to an active Sales user before creating a Setu Lead.');
     if (assignedUserId !== userId) {
       const assignedName = clean(row.setu_assigned_name) || clean(row.interakt_assignee_name) || 'another Sales user';
       redirect(`${INBOUND_PATH}?assignmentChanged=1&assigned=${encodeURIComponent(assignedName)}`);
@@ -504,4 +505,21 @@ export async function markStarkInboundBadInquiry(formData: FormData): Promise<vo
 
   revalidateInboundWork(workspace.organization.id);
   redirect(`${INBOUND_PATH}?view=list&badInquiry=1`);
+}
+
+/** Explicit opt-in claim; the database atomically rejects claims on assigned or converted inquiries. */
+export async function claimStarkSharedInboundInquiry(formData: FormData): Promise<void> {
+  const workspace = await requireStarkWriteAccess();
+  if (!canReadSharedStarkInbound(workspace)) throw new Error('Shared inbound Sales access is required.');
+  const rowId = clean(formData.get('rowId'));
+  if (!/^[0-9a-f-]{36}$/i.test(rowId)) throw new Error('Inbound inquiry is required.');
+  const db = createAdminSupabaseClient() as any;
+  if (!db) throw new Error('Database admin client unavailable.');
+  const { data, error } = await db.rpc('claim_stark_shared_inbound_inquiry', {
+    p_organization_id: workspace.organization.id, p_intake_id: rowId, p_user_id: workspace.user.id,
+  });
+  if (error || data !== true) throw new Error('This inquiry was already assigned or is no longer available. Refresh the inbox.');
+  revalidateInboundWork(workspace.organization.id);
+  revalidatePath(INBOUND_PATH);
+  redirect(`${INBOUND_PATH}?review=${encodeURIComponent(rowId)}`);
 }

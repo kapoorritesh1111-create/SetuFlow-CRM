@@ -12,3 +12,11 @@ export function canReadPendingInteraktAssignment(workspace: PendingWorkspace): b
   if (['owner', 'admin', 'manager'].some(role => roles.has(role))) return true;
   return roles.has('sales') && workspace.membership.is_internal_support !== true && INBOUND_VIEWERS.has(workspace.user.id);
 }
+
+/** Only the two active Stark inbound Sales staff get shared inquiry access. */
+export function canReadSharedStarkInbound(workspace: PendingWorkspace): boolean {
+  return workspace.organization?.id === STARK_ORG && Boolean(workspace.user && workspace.membership?.is_active
+    && workspace.membership.is_internal_support !== true && INBOUND_VIEWERS.has(workspace.user.id)
+    && workspace.currentRoles.some(role => role.toLowerCase() === 'sales')
+    && !workspace.currentRoles.some(role => role.toLowerCase() === 'field_sales'));
+}

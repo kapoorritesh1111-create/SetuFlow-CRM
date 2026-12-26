@@ -60,8 +60,8 @@ async function loadEligibleSalesAssignees(organizationId: string): Promise<Sales
   const { data: salesRoles, error: roleError } = await db
     .from('roles')
     .select('id, name, organization_id')
-    .in('name', ['sales', 'field_sales']);
-  if (roleError) throw new Error(`Unable to load Sales / Field Sales roles: ${String(roleError.message ?? 'unknown database error')}`);
+    .in('name', ['sales']);
+  if (roleError) throw new Error(`Unable to load Sales roles: ${String(roleError.message ?? 'unknown database error')}`);
 
   const salesRoleIds = (salesRoles ?? [])
     .filter((role: any) => !role.organization_id || role.organization_id === organizationId)
@@ -137,7 +137,7 @@ async function loadEligibleSalesAssignees(organizationId: string): Promise<Sales
     });
 
   return [...active, ...pending]
-    .filter((item) => !isInboundSupportAssignee(item))
+    .filter((item) => !isInboundSupportAssignee(item) && item.kind === "user" && ["4898db58-98ec-487f-a11f-15e2ed30d102", "f5f75158-493a-4827-8b6c-721d440ebd85"].includes(item.userId ?? ""))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -191,7 +191,7 @@ export async function reassignStarkInboundLead(formData: FormData): Promise<void
 
   const assignees = await loadEligibleSalesAssignees(organization.id);
   const target = assignees.find((item) => item.key === targetKey);
-  if (!target) throw new Error('Selected assignee is not an eligible Stark Packmate Sales or Field Sales user.');
+  if (!target) throw new Error('Selected assignee is not an eligible Stark Packmate Sales user.');
 
   const { data: row, error: rowError } = await db
     .from('lead_intake_staging')
@@ -203,7 +203,7 @@ export async function reassignStarkInboundLead(formData: FormData): Promise<void
   if (rowError || !row?.id) throw new Error('Inbound lead was not found.');
 
   if (row.qualified_lead_id && target.kind === 'invitation') {
-    throw new Error('A qualified Lead can only be assigned to an active Sales or Field Sales user.');
+    throw new Error('A qualified Lead can only be assigned to an active Sales user.');
   }
 
   const previous = {
