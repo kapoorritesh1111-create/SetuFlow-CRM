@@ -7,7 +7,6 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const CRON_SECRET = process.env.CRON_SECRET;
-const PROVIDER = 'indiamart';
 const PROVIDER_COOLDOWN_MS = 6 * 60 * 1000;
 
 function authorized(request: NextRequest) {
@@ -21,10 +20,6 @@ function asConfig(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : {};
-}
-
-function enabledFlag(value: unknown) {
-  return value === true || String(value ?? '').trim().toLowerCase() === 'true';
 }
 
 function mostRecentSyncAttempt(configuration: Record<string, unknown>) {
@@ -76,16 +71,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Unauthorized.' }, { status: 401 });
   }
 
-  const db = createServiceRoleClient();
+  const db = createServiceRoleClient({ fresh: true });
   if (!db) {
     console.error('[IndiaMART cron] Service role unavailable');
     return NextResponse.json({ ok: false, error: 'Service role unavailable.' }, { status: 500 });
   }
 
-  const { data: integrations, error } = await db
-    .from('integrations')
-    .select('id,organization_id,configuration,is_active')
-    .eq('provider', PROVIDER);
+  // Read the eligibility decision from Postgres on every tick. This POST RPC
+  // avoids a cached REST projection and returns only scheduling metadata.
+  const { data: integrations, error } = await db.rpc('indiamart_cron_candidates');
 
   if (error) {
     console.error('[IndiaMART cron] Integration lookup failed', error.message);
@@ -93,9 +87,7 @@ export async function GET(request: NextRequest) {
   }
 
   const providerRows = integrations ?? [];
-  const enabled = providerRows.filter((row: any) =>
-    row?.is_active === true && enabledFlag(row?.configuration?.sync_enabled),
-  );
+  const enabled = providerRows.filter((row: any) => row?.enabled === true);
 
   console.info('[IndiaMART cron] Tick', {
     requestStartedAt,
@@ -128,7 +120,7 @@ export async function GET(request: NextRequest) {
         cron_last_error: null,
       });
 
-      const result = await syncIndiaMartOrganization(integration.organization_id, { lookbackMinutes: 24 * 60 });
+      const result = await syncIndiaMartOrganization(integration.organization_id, { lookbackMinutes: 24 * 60, catchUp: true });
       const successAt = new Date().toISOString();
 
       await updateCronHeartbeat(db, integration.id, {
@@ -146,6 +138,8 @@ export async function GET(request: NextRequest) {
         fetched: result.fetched,
         inserted: result.inserted,
         updated: result.updated,
+        windowStart: result.windowStart,
+        windowEnd: result.windowEnd,
       });
 
       results.push({

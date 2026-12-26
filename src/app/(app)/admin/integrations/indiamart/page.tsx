@@ -85,7 +85,7 @@ async function syncNow(): Promise<void> {
   if (!organization) return;
   let result: Awaited<ReturnType<typeof syncIndiaMartOrganization>>;
   try {
-    result = await syncIndiaMartOrganization(organization.id, { activateAfterSuccess: true, lookbackMinutes: 24 * 60 });
+    result = await syncIndiaMartOrganization(organization.id, { activateAfterSuccess: true, lookbackMinutes: 24 * 60, catchUp: true });
   } catch (error) {
     const message = encodeURIComponent(error instanceof Error ? error.message : 'IndiaMART synchronization failed.');
     redirect(`/admin/integrations/indiamart?notice=sync-failed&message=${message}`);

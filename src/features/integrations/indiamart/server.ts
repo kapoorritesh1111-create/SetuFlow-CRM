@@ -101,7 +101,7 @@ function parseApiPayload(payload: unknown): IndiaMartApiResult {
   const records = response.filter((item): item is JsonRecord => Boolean(item && typeof item === 'object' && !Array.isArray(item)));
   const totalRecords = numberValue(body.TOTAL_RECORDS ?? body.total_records ?? body.totalRecords) ?? records.length;
   const noRecords = totalRecords === 0 && /no\s+(record|data|lead|enquir)/i.test(message);
-  const ok = code === null ? records.length >= 0 : code === 200 || (code === 204 && noRecords);
+  const ok = code === 200 || (code === 204 && noRecords);
   return { ok, code, message, totalRecords, records };
 }
 
@@ -204,6 +204,9 @@ async function fetchIndiaMart(crmKey: string, windowStart: Date, windowEnd: Date
     if (!response.ok || !parsed.ok) {
       throw new Error(`IndiaMART API rejected the request (HTTP ${response.status}, code ${parsed.code ?? 'unknown'}): ${parsed.message}`);
     }
+    if (parsed.totalRecords > parsed.records.length) {
+      throw new Error('IndiaMART returned an incomplete lead window; the checkpoint was not advanced.');
+    }
     return parsed;
   } finally {
     clearTimeout(timeout);
@@ -263,23 +266,32 @@ async function readLatestConfiguration(
   return (data?.configuration ?? fallback ?? {}) as Record<string, unknown>;
 }
 
-function resolveWindow(configuration: Record<string, unknown> | null, now = new Date(), lookbackMinutes = DEFAULT_LOOKBACK_MINUTES) {
+export function resolveWindow(configuration: Record<string, unknown> | null, now = new Date(), lookbackMinutes = DEFAULT_LOOKBACK_MINUTES, catchUp = false) {
   const requestedLookbackMinutes = Math.max(15, Math.min(Number(lookbackMinutes) || DEFAULT_LOOKBACK_MINUTES, MAX_LIVE_LOOKBACK_MINUTES));
   const windowFloor = new Date(now.getTime() - requestedLookbackMinutes * 60_000);
-  const configuredLastSync = text(configuration?.last_successful_sync_at);
+  // The last completed window end (not the wall-clock time it was written)
+  // is the durable coverage cursor. Preserve a five-minute overlap.
+  const configuredLastSync = text(configuration?.last_window_end) ?? text(configuration?.last_successful_sync_at);
   let start = configuredLastSync ? new Date(configuredLastSync) : windowFloor;
-  if (!Number.isFinite(start.getTime())) start = windowFloor;
+  if (!Number.isFinite(start.getTime()) || start.getTime() > now.getTime()) {
+    if (catchUp && configuredLastSync) throw new Error('IndiaMART coverage cursor is invalid; review before importing.');
+    start = windowFloor;
+  }
   start = new Date(start.getTime() - OVERLAP_MINUTES * 60_000);
 
-  // Never let a stale checkpoint turn a live poll into a multi-day request.
-  // IndiaMART caps large responses, which can hide the newest enquiries.
+  // Each automatic catch-up tick takes at most 24h of the oldest gap.
+  // Do not jump the cursor to now, or the missed part can never be recovered.
+  if (catchUp && configuredLastSync && start.getTime() < windowFloor.getTime()) {
+    const oldestAllowed = now.getTime() - 365 * 24 * 60 * 60_000;
+    if (start.getTime() < oldestAllowed) throw new Error('IndiaMART coverage cursor exceeds provider retention; review the missing interval.');
+    return { start, end: new Date(Math.min(now.getTime(), start.getTime() + requestedLookbackMinutes * 60_000)) };
+  }
   if (start.getTime() < windowFloor.getTime()) start = windowFloor;
-
   return { start, end: now };
 }
 
 export async function testIndiaMartConnection(organizationId: string) {
-  const admin = createServiceRoleClient();
+  const admin = createServiceRoleClient({ fresh: true });
   if (!admin) throw new Error('Service-role database client is unavailable.');
   const integration = await loadIntegration(admin, organizationId);
   const credential = await getCredential(admin, organizationId);
@@ -322,20 +334,28 @@ export async function testIndiaMartConnection(organizationId: string) {
 
 export async function syncIndiaMartOrganization(
   organizationId: string,
-  options: { activateAfterSuccess?: boolean; lookbackMinutes?: number } = {},
+  options: { activateAfterSuccess?: boolean; lookbackMinutes?: number; catchUp?: boolean } = {},
 ): Promise<IndiaMartSyncResult> {
-  const admin = createServiceRoleClient();
+  const admin = createServiceRoleClient({ fresh: true });
   if (!admin) throw new Error('Service-role database client is unavailable.');
   const integration = await loadIntegration(admin, organizationId);
+  if (options.catchUp && !options.activateAfterSuccess &&
+      (integration.is_active !== true || String(integration.configuration?.sync_enabled ?? '').trim().toLowerCase() !== 'true')) {
+    throw new Error('IndiaMART integration is paused or runtime eligibility changed; no provider request was made.');
+  }
   const credential = await getCredential(admin, organizationId);
-  const { start, end } = resolveWindow(integration.configuration, new Date(), options.lookbackMinutes);
+  const { start, end } = resolveWindow(integration.configuration, new Date(), options.lookbackMinutes, options.catchUp);
   const fetchedAt = new Date().toISOString();
 
   try {
     const response = await fetchIndiaMart(credential, start, end);
-    const normalized = response.records
+    const parsedRecords = response.records
       .map((record) => normalizeRecord(organizationId, record, fetchedAt))
       .filter((record): record is NonNullable<typeof record> => Boolean(record));
+    if (parsedRecords.length !== response.records.length) {
+      throw new Error('IndiaMART returned an enquiry without a provider ID; the checkpoint was not advanced.');
+    }
+    const normalized = [...new Map(parsedRecords.map((row) => [row.external_contact_id, row])).values()];
     const uniqueIds = Array.from(new Set(normalized.map((row) => row.external_contact_id)));
 
     let existingIds = new Set<string>();
@@ -370,7 +390,7 @@ export async function syncIndiaMartOrganization(
       prepared_for: 'inbound_leads',
       connection_validated: true,
       connection_validated_at: text(latestConfiguration.connection_validated_at) ?? now,
-      sync_enabled: options.activateAfterSuccess ? true : Boolean(latestConfiguration.sync_enabled),
+      sync_enabled: options.activateAfterSuccess ? true : String(latestConfiguration.sync_enabled ?? '').trim().toLowerCase() === 'true',
       last_successful_sync_at: now,
       last_window_start: start.toISOString(),
       last_window_end: end.toISOString(),
@@ -383,7 +403,7 @@ export async function syncIndiaMartOrganization(
       .from('integrations')
       .update({
         configuration: nextConfiguration,
-        is_active: options.activateAfterSuccess ? true : integration.is_active,
+        is_active: options.activateAfterSuccess ? true : undefined,
         updated_at: now,
       })
       .eq('id', integration.id);
@@ -397,7 +417,8 @@ export async function syncIndiaMartOrganization(
       staged: uniqueIds.length,
       inserted,
       updated,
-      skipped_without_external_id: response.records.length - normalized.length,
+      skipped_without_external_id: response.records.length - parsedRecords.length,
+      duplicate_provider_ids: parsedRecords.length - normalized.length,
       window_start: start.toISOString(),
       window_end: end.toISOString(),
     });
